@@ -10,7 +10,7 @@ class RynnecWithExpertConfig(PretrainedConfig):
     def __init__(
         self,
         model_size: str = "2B",
-        max_action_dim: int = 10,
+        max_action_dim: int = 31,
         ):
         self.model_size = model_size
         self.max_action_dim = max_action_dim

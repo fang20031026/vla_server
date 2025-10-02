@@ -11,13 +11,9 @@ import dataclasses
 from termcolor import colored
 from vla.datasets.lerobot_dataset import transforms as _transforms
 from vla.utils import normalize as _normalize
-from vla.utils import download as _download
 from transformers import PretrainedConfig
 from vla.datasets.lerobot_dataset import input_transforms as in_trans
 
-def default_dataset_root() -> str:
-    """Default location for the dataset cache."""
-    return str(_download.get_cache_dir() / "datasets")
 
 @dataclasses.dataclass(frozen=True)
 class DataConfig:
@@ -25,7 +21,7 @@ class DataConfig:
     # List of dataset subfolders to be loaded and merged
     repo_id_list: list[str] = dataclasses.field(default_factory=list)
     # custom dataset_root like /share_space/data/right_arm_pick_place_lerobot_so3_30hz_250118/lerobot_so3_data_30hz/
-    dataset_root: str | None = dataclasses.field(default_factory=default_dataset_root)
+    dataset_root: str = dataclasses.field(default_factory=str)
     # Contains precomputed normalization stats. If None, normalization will not be performed.
     norm_stats: dict[str, _transforms.NormStats] | None = None
     # Per-dataset train split ratios

@@ -28,10 +28,13 @@ def train(agrs):
 
     # 4. trainer
     trainer = VlaTrainer(
+        model=model,
+        train_dataset=train_dataset,
+        training_args=training_args,
     )
 
     # 5. train
-    # trainer.train(resume_from_checkpoint=cfgs.resume_from_checkpoint)
+    trainer.train()
 
 
 def main(config_path):
@@ -43,8 +46,10 @@ def main(config_path):
 
     repo_root = Path(__file__).resolve().parents[2]
     cfgs.setdefault("output_dir", str(repo_root / "outputs"))
+    cfgs.setdefault("assets_base_dir", str(repo_root / "assets"))
     cfgs["output_dir"] = f"{cfgs['output_dir']}/{task_name}"
-
+    cfgs["assets_base_dir"] = f"{cfgs['assets_base_dir']}/{task_name}"
+    
     train(cfgs)
 
 if __name__ == "__main__":

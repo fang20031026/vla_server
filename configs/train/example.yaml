@@ -22,6 +22,8 @@ robot_datasets:
     delta_action_mask: [9, 1, 9, 1]
     skip_frames: 0
 
+assets_base_dir: "/kpfs-regular/xavier/norm"
+
 # training:
 output_dir: "checkpoints"
 seed: 42

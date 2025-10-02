@@ -1,11 +1,32 @@
 import os
 import logging
 import math
+import pathlib
 import third_parts.lerobot.lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 from torch.utils.data import Dataset
 import vla.datasets.lerobot_dataset.transforms as _transforms
 from transformers import PretrainedConfig
+
+
+def _get_lerobot_dataset_config(
+    robot_datasets: List[Dict[str, Any]],
+    assets_base_dir: pathlib.Path | None,
+    model_config: PretrainedConfig,
+):
+    """
+    Get the lerobot dataset config.
+    """
+    data_config = []
+    for robot_dataset in robot_datasets:
+        ds_type = robot_dataset.pop("type")
+        norm_stats_path = assets_base_dir / ds_type / "norm_stats.json"
+        if ds_type == "astribot":
+            from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
+            data_config.append(LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model=model_config))
+        else:
+            raise ValueError(f"Invalid dataset type: {ds_type}")
+    return data_config
 
 class TransformedDataset(Dataset):
     def __init__(self, dataset: Dataset, transforms: Sequence[_transforms.DataTransformFn]):
@@ -39,7 +60,7 @@ class VlaDataset(Dataset):
         self.compute_norm_stats = compute_norm_stats
         if robot_datasets is not None:
             self.robot_datasets = robot_datasets
-            self.create_lerobot_dataconfig()
+            self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.model_config)
             self.action_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
         self.num_frames = self.get_num_frames()
         self.num_episodes = self.get_num_episodes()

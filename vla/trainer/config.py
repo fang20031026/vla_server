@@ -1,6 +1,7 @@
 
 from dataclasses import asdict, dataclass, field
 from typing import Dict, Any, List
+import pathlib
 
 @dataclass
 class ModelArguments:
@@ -21,3 +22,4 @@ class ModelArguments:
 @dataclass
 class DataArguments:
     robot_datasets: List[Dict[str, Any]] = field(default_factory=list)
+    assets_base_dir: pathlib.Path = field(default_factory=pathlib.Path)
