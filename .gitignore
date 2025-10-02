@@ -1,2 +1,10 @@
+# python cache
+*__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+
 # outputs
 outputs/
