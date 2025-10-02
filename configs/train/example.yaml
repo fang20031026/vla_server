@@ -1,22 +1,27 @@
+# model:
 model_name_or_path: "rynnec_with_expert"
-dataset_name: "rynnec_with_expert"
+
+# data:
+robot_datasets:
+  - type: "astribot"
+    repo_id_list:
+      - "Pick_fruits/lerobot_so3_data_30hz"
+    repack_transforms:
+      images:
+        cam_high: "images_dict.head.rgb"
+        cam_left_wrist: "images_dict.left.rgb"
+        cam_right_wrist: "images_dict.right.rgb"
+      state: "cartesian_so3_dict.cartesian_pose_state"
+      actions: "cartesian_so3_dict.cartesian_pose_command"
+      prompt: "prompt"
+    dataset_root: "/kpfs-regular/xavier/data/astribot-s1/temp"
+    train_ratios: [1.0]
+    local_files_only: true
+    action_range: [9, 29]
+    action_type: "delta_so3"
+    delta_action_mask: [9, 1, 9, 1]
+    skip_frames: 0
+
+# training:
 output_dir: "checkpoints"
 seed: 42
-per_device_train_batch_size: 2
-per_device_eval_batch_size: 2
-learning_rate: 5e-5
-num_train_epochs: 1
-max_steps: -1
-save_steps: 500
-eval_steps: 500
-logging_steps: 10
-evaluation_strategy: "steps"
-save_strategy: "steps"
-load_best_model_at_end: true
-metric_for_best_model: "eval_loss"
-greater_is_better: false
-report_to: []
-fp16: false
-bf16: false
-dataloader_num_workers: 0
-remove_unused_columns: false

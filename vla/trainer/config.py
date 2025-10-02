@@ -1,6 +1,6 @@
 
 from dataclasses import asdict, dataclass, field
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 @dataclass
 class ModelArguments:
@@ -20,4 +20,4 @@ class ModelArguments:
         
 @dataclass
 class DataArguments:
-    dataset_name: str = field(default="pi0")
+    robot_datasets: List[Dict[str, Any]] = field(default_factory=list)
