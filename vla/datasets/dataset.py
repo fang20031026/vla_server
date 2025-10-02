@@ -5,6 +5,7 @@ import third_parts.lerobot.lerobot.common.datasets.lerobot_dataset as lerobot_da
 from typing import Sequence, SupportsIndex, Any, List, Dict
 from torch.utils.data import Dataset
 import vla.datasets.lerobot_dataset.transforms as _transforms
+from transformers import PretrainedConfig
 
 class TransformedDataset(Dataset):
     def __init__(self, dataset: Dataset, transforms: Sequence[_transforms.DataTransformFn]):
@@ -29,12 +30,15 @@ class VlaDataset(Dataset):
     """
     def __init__(
         self,
+        model_config: PretrainedConfig,
         robot_datasets: List[Dict[str, Any]] = None,
         *,
         compute_norm_stats: bool = False,
     ):
+        self.model_config = model_config
         self.compute_norm_stats = compute_norm_stats
         if robot_datasets is not None:
+            self.robot_datasets = robot_datasets
             self.create_lerobot_dataconfig()
             self.action_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
         self.num_frames = self.get_num_frames()
@@ -46,17 +50,14 @@ class VlaDataset(Dataset):
             ds_type = robot_dataset.pop("type")
             if ds_type == "astribot":
                 from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
-                self.data_config.append(LerobotAstribotDataconfig(**robot_dataset))
+                self.data_config.append(LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=None, model=self.model_config))
             else:
                 raise ValueError(f"Invalid dataset type: {ds_type}")
 
     def load_lerobot_dataset(self):
-        data_config = self.config.dataset
-        model_config = self.config.policy
-
         datasets = []
         dataset_skip_frames = []
-        for data_config in self.config.dataset:
+        for data_config in self.data_config:
             assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
             tasks_list = []
             info_dict = {}
@@ -92,12 +93,12 @@ class VlaDataset(Dataset):
             # 3. create multi lerobot dataset
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
-                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(model_config.chunk_size)]},
+                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(32)]},
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
-                use_coarse_task=model_config.use_coarse_task,
-                replace_state_with_action=model_config.replace_state_with_action
+                # use_coarse_task=model_config.use_coarse_task,
+                # replace_state_with_action=model_config.replace_state_with_action
             )
 
             logging.info(f"{data_config.type} lerobot dataset total frames num: {dataset.num_frames}")
@@ -106,14 +107,14 @@ class VlaDataset(Dataset):
             dataset = TransformedDataset(dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
 
             # 5. if using cross-embodied, pad the action with info
-            if model_config.using_cross_embodied:
-                dataset = TransformedDataset(dataset, [_transforms.ActionIsPad(info_dict, action_key)])
+            # if model_config.using_cross_embodied:
+            #     dataset = TransformedDataset(dataset, [_transforms.ActionIsPad(info_dict, action_key)])
             
             # 6. prepare dataset for model input
             norm_stats = {}
-            if data_config.norm_stats is None and not self.compute_norm_stats:
-                raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
-            norm_stats = data_config.norm_stats
+            # if data_config.norm_stats is None and not self.compute_norm_stats:
+            #     raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
+            # norm_stats = data_config.norm_stats
 
             transforms_list = [
                 *data_config.repack_transforms.inputs,

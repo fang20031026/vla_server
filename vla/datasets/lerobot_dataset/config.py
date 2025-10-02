@@ -1,5 +1,6 @@
 import pathlib
 import abc
+from tkinter import E
 import tyro
 import logging
 from typing import Protocol
@@ -56,14 +57,18 @@ class DataConfig:
 
 
 class GroupFactory(Protocol):
-    def __call__(self, model_config: PreTrainedConfig) -> _transforms.Group:
+    def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         """Create a group."""
 
 @dataclasses.dataclass(frozen=True)
 class ModelTransformFactory(GroupFactory):
     """Creates model transforms for standard models."""
 
+<<<<<<< HEAD
     def __call__(self, model_config: PreTrainedConfig) -> _transforms.Group:
+=======
+    def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
+>>>>>>> 62bd768 (update)
         match model_config.model_type:
             case "pi0" | "pi0-infer":
                 return _transforms.Group(
@@ -74,7 +79,11 @@ class ModelTransformFactory(GroupFactory):
                         # _transforms.TokenizePrompt(tokenizer=_tokenizer.PaligemmaTokenizer()),
                     ],
                 )
+<<<<<<< HEAD
             case "rynnec":
+=======
+            case "rynnec_with_expert":
+>>>>>>> 62bd768 (update)
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(90, 160),
@@ -110,7 +119,11 @@ class DataConfigFactory(abc.ABC):
     base_config: tyro.conf.Suppress[DataConfig | None] = None
 
     @abc.abstractmethod
+<<<<<<< HEAD
     def create(self, norm_stats_path: pathlib.Path | None, model_config: PreTrainedConfig) -> DataConfig:
+=======
+    def create(self, norm_stats_path: pathlib.Path | None, model_config: PretrainedConfig) -> DataConfig:
+>>>>>>> 62bd768 (update)
         """Create a data config.
 
         Args:
@@ -130,7 +143,11 @@ class DataConfigFactory(abc.ABC):
             logging.info(f"repo_id_list: {self.repo_id_list}")
             norm_stats = _normalize.deserialize_json(norm_stats_path.read_text())
             return norm_stats
+<<<<<<< HEAD
         except FileNotFoundError:
+=======
+        except Exception as e:
+>>>>>>> 62bd768 (update)
             logging.warning(colored(f"Norm stats not found in {norm_stats_path}, skipping.", "red", attrs=["bold"]))
         return None
 
@@ -155,7 +172,11 @@ class LerobotAstribotDataconfig(DataConfigFactory):
     skip_frames: int = 0
 
     @override
+<<<<<<< HEAD
     def create(self, norm_stats_path: pathlib.Path | None, model: PreTrainedConfig) -> DataConfig:
+=======
+    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
+>>>>>>> 62bd768 (update)
         if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
             raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
 
@@ -255,7 +276,11 @@ class LerobotAgibotDataconfig(DataConfigFactory):
     skip_frames: int = 0
 
     @override
+<<<<<<< HEAD
     def create(self, norm_stats_path: pathlib.Path | None, model: PreTrainedConfig) -> DataConfig:
+=======
+    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
+>>>>>>> 62bd768 (update)
         if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
             raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
 
@@ -355,7 +380,11 @@ class LerobotAgibotDataconfig(DataConfigFactory):
     skip_frames: int = 0
 
     @override
+<<<<<<< HEAD
     def create(self, norm_stats_path: pathlib.Path | None, model: PreTrainedConfig) -> DataConfig:
+=======
+    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
+>>>>>>> 62bd768 (update)
         if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
             raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
 
@@ -455,7 +484,11 @@ class LerobotARXR5Dataconfig(DataConfigFactory):
     skip_frames: int = 0
 
     @override
+<<<<<<< HEAD
     def create(self, norm_stats_path: pathlib.Path | None, model: PreTrainedConfig) -> DataConfig:
+=======
+    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
+>>>>>>> 62bd768 (update)
         if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
             raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
 

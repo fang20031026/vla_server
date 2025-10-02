@@ -2,7 +2,7 @@ import dataclasses
 import numpy as np
 import einops
 from typing import ClassVar
-from vla.datasets.lerobot_data import transforms
+from vla.datasets.lerobot_dataset import transforms
 
 @dataclasses.dataclass(frozen=True)
 class AstribotS1Inputs(transforms.DataTransformFn):

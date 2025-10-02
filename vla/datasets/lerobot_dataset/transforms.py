@@ -3,7 +3,7 @@ import numpy as np
 import einops
 from typing import Any, Protocol, TypeAlias, TypeVar, runtime_checkable
 from collections.abc import Sequence
-# import albumentations as A
+import albumentations as A
 import cv2
 from vla.utils import normalize as _normalize
 from vla.utils import image_tools
