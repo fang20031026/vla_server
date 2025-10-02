@@ -1,25 +1,32 @@
+import sys
+import yaml
+from pathlib import Path
 
+from vla import models
 from vla.trainer.vla_trainer import VlaTrainer
-from transformers import TrainingArguments, HfArgumentParser
+from transformers import (
+    TrainingArguments, HfArgumentParser, AutoConfig, AutoModel
+)
 from vla.trainer.config import ModelArguments, DataArguments
 
-def train(cfgs):
-    
-    # 1. models
 
+def train(agrs):
+    parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
+    model_args, data_args, training_args = parser.parse_args_into_dataclasses(agrs)
+    # 1. models
+    config = AutoConfig.from_pretrained(model_args.model_name_or_path)
+    model = AutoModel.from_pretrained(model_args.model_name_or_path, config=config)
+    
     # 2. data
 
     # 3. training arguments
-    training_args = TrainingArguments(
-
-    )
-
+    
     # 4. trainer
     trainer = VlaTrainer(
     )
 
     # 5. train
-    trainer.train(resume_from_checkpoint=cfgs.resume_from_checkpoint)
+    # trainer.train(resume_from_checkpoint=cfgs.resume_from_checkpoint)
 
 
 
@@ -37,15 +44,19 @@ def dict_to_cli(d):
             args += [f"--{k}", str(v)]
     return args
 
-def main():
-    with open("configs/train/example.yaml", "r") as f:
+def main(config_path):
+    task_name = Path(config_path).stem
+    print(f"Task name: {task_name}")
+    
+    with open(config_path, "r") as f:
         cfgs = yaml.load(f, Loader=yaml.FullLoader)
 
-    parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
-    model_args, data_args, training_args = parser.parse_args_into_dataclasses()
+    repo_root = Path(__file__).resolve().parents[2]
+    cfgs.setdefault("output_dir", str(repo_root / "outputs"))
+    cfgs["output_dir"] = f"{cfgs['output_dir']}/{task_name}"
 
-    train(model_args, data_args, training_args)
-
+    args = dict_to_cli(cfgs)
+    train(args)
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1])

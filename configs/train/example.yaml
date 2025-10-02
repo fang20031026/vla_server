@@ -1,11 +1,7 @@
 model:
-  model_name_or_path: "pi0"
+  model_name_or_path: "rynnec_with_expert"
 data:
-  dataset_name: "pi0"
+  dataset_name: "rynnec_with_expert"
 training:
-  train_batch_size: 4
-  eval_batch_size: 4
-  num_train_epochs: 1
-  max_train_steps: -1
   output_dir: "checkpoints"
   seed: 42
