@@ -22,9 +22,10 @@ def train(agrs):
         model = AutoModel.from_config(config)
 
     # 2. data
-    train_dataset = VlaDataset(robot_datasets=data_args.robot_datasets)
-    # 3. training arguments
     import ipdb; ipdb.set_trace()
+    train_dataset = VlaDataset(robot_datasets=data_args.robot_datasets, model_config=model.config)
+    # 3. training arguments
+
     # 4. trainer
     trainer = VlaTrainer(
     )
