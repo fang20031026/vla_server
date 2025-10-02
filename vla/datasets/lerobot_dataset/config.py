@@ -8,11 +8,11 @@ from collections.abc import Sequence
 from typing_extensions import override
 import dataclasses
 from termcolor import colored
-from vla.datasets.lerobot_data import transforms as _transforms
+from vla.datasets.lerobot_dataset import transforms as _transforms
 from vla.utils import normalize as _normalize
 from vla.utils import download as _download
 from vla.training.pretrained import PreTrainedConfig
-from vla.datasets.lerobot_data import input_transforms as in_trans
+from vla.datasets.lerobot_dataset import input_transforms as in_trans
 
 def default_dataset_root() -> str:
     """Default location for the dataset cache."""

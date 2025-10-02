@@ -4,7 +4,7 @@ import math
 import third_parts.lerobot.lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 from torch.utils.data import Dataset
-import vla.datasets.lerobot_data.transforms as _transforms
+import vla.datasets.lerobot_dataset.transforms as _transforms
 
 class TransformedDataset(Dataset):
     def __init__(self, dataset: Dataset, transforms: Sequence[_transforms.DataTransformFn]):
