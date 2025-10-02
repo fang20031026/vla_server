@@ -14,9 +14,12 @@ def train(agrs):
     parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
     model_args, data_args, training_args = parser.parse_args_into_dataclasses(agrs)
     # 1. models
-    config = AutoConfig.from_pretrained(model_args.model_name_or_path)
-    model = AutoModel.from_pretrained(model_args.model_name_or_path, config=config)
-    
+    try:
+        model = AutoModel.from_pretrained(model_args.model_name_or_path)
+    except Exception as e:
+        config = AutoConfig.for_model(model_type=model_args.model_name_or_path, **model_args.to_config_kwargs())
+        model = AutoModel.from_config(config)
+
     # 2. data
 
     # 3. training arguments

@@ -1,4 +1,6 @@
 from transformers import AutoConfig, AutoModel
 from .configuration_rynnec_with_expert import RynnecWithExpertConfig
+from .modeling_rynnec_with_expert import RynnecWithExpertModel
 
 AutoConfig.register("rynnec_with_expert", RynnecWithExpertConfig)
+AutoModel.register(RynnecWithExpertConfig, RynnecWithExpertModel)
