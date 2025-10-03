@@ -51,164 +51,6 @@ class MlpGeluProjector(nn.Module):
         width  = input_size[1]
         return height * width
 
-class RynnecWithExpertConfig_(PretrainedConfig):
-    model_type = "RynnecWithExpertModel"
-    sub_configs = {"rynnec_config": RynnecQwen2Config, "rynnec_expert_config": Qwen2FlexConfig}
-
-    def __init__(
-        self,
-        freeze_vision_encoder: bool = True,
-        train_expert_only: bool = True,
-        attention_implementation: str = "eager",
-        model_size: str = "2B",
-        # vlm_lora_config: Optional[LoRAConfig] = None,
-        # expert_lora_config: Optional[LoRAConfig] = None,
-        **kwargs,
-    ):
-        self.freeze_vision_encoder = freeze_vision_encoder
-        self.train_expert_only = train_expert_only
-        self.attention_implementation = attention_implementation
-        # self.vlm_lora_config = vlm_lora_config
-        # self.expert_lora_config = expert_lora_config
-        self.model_size = model_size
-
-        if model_size == "2B":
-            self.mm_projector_config = {
-                "mm_hidden_size": 1152,
-                "mm_output_size": 1536,
-                "mm_projector_type": "mlp2x_gelu",
-            }
-            self.rynnec_config = RynnecQwen2Config(
-                model_type="rynnec_qwen2",
-                architectures=["Videollama3Qwen2ForCausalLM"],
-                bos_token_id=151643,
-                eos_token_id=151645,
-                vocab_size=151672,
-                hidden_act="silu",
-                hidden_size=1536,
-                intermediate_size=8960,
-                num_hidden_layers=28,
-                num_attention_heads=12,
-                num_key_value_heads=2,
-                attention_dropout=0.0,
-                initializer_range=0.02,
-                rms_norm_eps=1e-6,
-                max_position_embeddings=32768,
-                rope_theta=1_000_000.0,
-                torch_dtype="bfloat16",
-                image_token_index=151665,
-                use_cache=True,
-                use_token_compression=True,
-                _attn_implementation=self.attention_implementation,
-                vision_encoder_config={
-                    "model_type": "videollama3_vision_encoder",
-                    "hidden_size": 1152,
-                    "intermediate_size": 4304,
-                    "num_hidden_layers": 27,
-                    "num_attention_heads": 16,
-                    "patch_size": 14,
-                },
-            )
-
-            self.rynnec_expert_config = Qwen2FlexConfig(
-                model_type="qwen2_flex",
-                bos_token_id=151643,
-                eos_token_id=151645,
-                vocab_size=151672,
-                hidden_act="silu",
-                hidden_size=768,
-                head_dim=128,
-                intermediate_size=4480,
-                num_hidden_layers=28,
-                num_attention_heads=12,
-                num_key_value_heads=2,
-                attention_dropout=0.0,
-                initializer_range=0.02,
-                rms_norm_eps=1e-6,
-                max_position_embeddings=32768,
-                rope_theta=1_000_000.0,
-                torch_dtype="bfloat16",
-                image_token_index=151665,
-                use_cache=True,
-                use_token_compression=True,
-                _attn_implementation=self.attention_implementation,
-            )
-        elif model_size == "7B":
-            self.mm_projector_config = {
-                "mm_hidden_size": 1152,
-                "mm_output_size": 3584,
-                "mm_projector_type": "mlp2x_gelu",
-            }
-            self.rynnec_config = RynnecQwen2Config(
-                model_type="rynnec_qwen2",
-                architectures=["Videollama3Qwen2ForCausalLM"],
-                bos_token_id=151643,
-                eos_token_id=151645,
-                vocab_size=151672,
-                hidden_act="silu",
-                hidden_size=3584,
-                intermediate_size=18944,
-                num_hidden_layers=28,
-                num_attention_heads=28,
-                num_key_value_heads=4,
-                attention_dropout=0.0,
-                initializer_range=0.02,
-                rms_norm_eps=1e-6,
-                max_position_embeddings=32768,
-                rope_theta=1_000_000.0,
-                torch_dtype="bfloat16",
-                image_token_index=151665,
-                use_cache=True,
-                use_token_compression=True,
-                _attn_implementation=self.attention_implementation,
-                vision_encoder_config={
-                    "model_type": "videollama3_vision_encoder",
-                    "hidden_size": 1152,
-                    "intermediate_size": 4304,
-                    "num_hidden_layers": 27,
-                    "num_attention_heads": 16,
-                    "patch_size": 14,
-                },
-            )
-            self.rynnec_expert_config = Qwen2FlexConfig(
-                model_type="qwen2_flex",
-                bos_token_id=151643,
-                eos_token_id=151645,
-                vocab_size=151672,
-                hidden_act="silu",
-                hidden_size=896,
-                head_dim=128,
-                intermediate_size=4480,
-                num_hidden_layers=28,
-                num_attention_heads=28,
-                num_key_value_heads=4,
-                attention_dropout=0.0,
-                initializer_range=0.02,
-                rms_norm_eps=1e-6,
-                max_position_embeddings=32768,
-                rope_theta=1_000_000.0,
-                torch_dtype="bfloat16",
-                image_token_index=151665,
-                use_cache=True,
-                use_token_compression=True,
-                _attn_implementation=self.attention_implementation,
-            )
-        else:
-            raise ValueError(f"Invalid model size: {model_size}, expected 2B or 7B")
-
-        super().__init__(**kwargs)
-        self.__post_init__()
-
-    def __post_init__(self):
-        if self.train_expert_only and not self.freeze_vision_encoder:
-            raise ValueError(
-                "You set `freeze_vision_encoder=False` and `train_expert_only=True` which are not compatible."
-            )
-        if self.attention_implementation not in ["eager", "sdpa"]:
-            raise ValueError(
-                f"Wrong value provided for `attention_implementation` ({self.attention_implementation}). Expected 'eager', or 'sdpa'."
-            )
-
 class RynnecWithExpertModel_(PreTrainedModel):
     config_class = RynnecWithExpertConfig_
 
@@ -261,19 +103,7 @@ class RynnecWithExpertModel_(PreTrainedModel):
             if any(selector in name for selector in params_to_keep_float32):
                 param.data = param.data.to(dtype=torch.float32)
 
-    def set_requires_grad(self):
-        if self.config.freeze_vision_encoder:
-            self.vision_encoder.eval()
-            for params in self.vision_encoder.parameters():
-                params.requires_grad = False
-            self.mm_projector.eval()
-            for params in self.mm_projector.parameters():
-                params.requires_grad = False
 
-        if self.config.train_expert_only:
-            self.rynnec.eval()
-            for params in self.rynnec.parameters():
-                params.requires_grad = False
 
     # def apply_lora(self, model, lora_config: LoRAConfig):
     #     if lora_config.target_modules is None:
@@ -298,6 +128,136 @@ class RynnecWithExpertModel_(PreTrainedModel):
         if self.config.train_expert_only:
             self.rynnec.eval()
 
+
+
+    
+
+class RynnecFlowMatching(nn.Module):
+    def __init__(self, config: RynnecWithExpertConfig):
+        super().__init__()
+        self.config = config
+
+        self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="eager", torch_dtype=torch.bfloat16)
+        self.mm_projector = MlpGeluProjector(
+            self.config.mm_projector_config["mm_hidden_size"],
+            self.config.mm_projector_config["mm_output_size"],
+            self.config.mm_projector_config["mm_projector_type"],
+        )
+
+        self.rynnec = Qwen2ForCausalLM(config=config.rynnec_config)
+        self.rynnec_expert = Qwen2FlexForCausalLM(config=config.rynnec_expert_config)
+        # Remove unused embed_tokens
+        self.rynnec_expert.model.embed_tokens = None
+
+        # Projections are float32
+        self.state_proj = nn.Linear(self.config.max_state_dim, self.config.proj_width)
+        self.action_in_proj = nn.Linear(self.config.max_action_dim, self.config.proj_width)
+        self.action_out_proj = nn.Linear(self.config.proj_width, self.config.max_action_dim)
+
+        self.action_time_mlp_in = nn.Linear(self.config.proj_width * 2, self.config.proj_width)
+        self.action_time_mlp_out = nn.Linear(self.config.proj_width, self.config.proj_width)
+
+        self.set_requires_grad()
+
+    def set_requires_grad(self):
+        if self.config.freeze_vision_encoder:
+            self.vision_encoder.eval()
+            for params in self.vision_encoder.parameters():
+                params.requires_grad = False
+            self.mm_projector.eval()
+            for params in self.mm_projector.parameters():
+                params.requires_grad = False
+
+        if self.config.train_expert_only:
+            self.rynnec.eval()
+            for params in self.rynnec.parameters():
+                params.requires_grad = False
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        if self.config.freeze_vision_encoder:
+            self.vision_encoder.eval()
+        if self.config.train_expert_only:
+            self.rynnec.eval()
+            
+    def make_att_2d_masks(self, pad_masks, att_masks):
+        """Copied from big_vision.
+
+        Tokens can attend to valid inputs tokens which have a cumulative mask_ar
+        smaller or equal to theirs. This way `mask_ar` int[B, N] can be used to
+        setup several types of attention, for example:
+
+        [[1 1 1 1 1 1]]: pure causal attention.
+
+        [[0 0 0 1 1 1]]: prefix-lm attention. The first 3 tokens can attend between
+            themselves and the last 3 tokens have a causal attention. The first
+            entry could also be a 1 without changing behaviour.
+
+        [[1 0 1 0 1 0 0 1 0 0]]: causal attention between 4 blocks. Tokens of a
+            block can attend all previous blocks and all tokens on the same block.
+
+        Args:
+        input_mask: bool[B, N] true if its part of the input, false if padding.
+        mask_ar: int32[B, N] mask that's 1 where previous tokens cannot depend on
+            it and 0 where it shares the same attention mask as the previous token.
+        """
+        if att_masks.ndim != 2:
+            raise ValueError(att_masks.ndim)
+        if pad_masks.ndim != 2:
+            raise ValueError(pad_masks.ndim)
+
+        cumsum = torch.cumsum(att_masks, dim=1)
+        att_2d_masks = cumsum[:, None, :] <= cumsum[:, :, None]
+        pad_2d_masks = pad_masks[:, None, :] * pad_masks[:, :, None]
+        att_2d_masks = att_2d_masks & pad_2d_masks
+        return att_2d_masks
+
+    def _prepare_attention_masks_4d(self, att_2d_masks):
+        """Helper method to prepare 4D attention masks for transformer."""
+        att_2d_masks_4d = att_2d_masks[:, None, :, :]
+        return torch.where(att_2d_masks_4d, 0.0, -2.3819763e38)
+
+    def sample_noise(self, shape, device):
+        noise = torch.normal(
+            mean=0.0,
+            std=1.0,
+            size=shape,
+            dtype=torch.float32,
+            device=device,
+        )
+        return noise
+
+    def sample_beta(self, alpha, beta, bsize, device):
+        alpha_t = torch.as_tensor(alpha, dtype=torch.float32, device=device)
+        beta_t = torch.as_tensor(beta, dtype=torch.float32, device=device)
+        dist = torch.distributions.Beta(alpha_t, beta_t)
+        return dist.sample((bsize,))
+
+    def sample_time(self, bsize, device):
+        time_beta = self.sample_beta(1.5, 1.0, bsize, device)
+        time = time_beta * 0.999 + 0.001
+        return time.to(dtype=torch.float32, device=device)
+
+    def create_sinusoidal_pos_embedding(
+        self, time: torch.tensor, dimension: int, min_period: float, max_period: float, device="cpu"
+    ) -> Tensor:
+        """Computes sine-cosine positional embedding vectors for scalar positions."""
+        if dimension % 2 != 0:
+            raise ValueError(f"dimension ({dimension}) must be divisible by 2")
+
+        if time.ndim != 1:
+            raise ValueError("The time tensor is expected to be of shape `(batch_size, )`.")
+
+        dtype = get_safe_dtype(torch.float64, device.type)
+        fraction = torch.linspace(0.0, 1.0, dimension // 2, dtype=dtype, device=device)
+        period = min_period * (max_period / min_period) ** fraction
+
+        # Compute the outer product
+        scaling_factor = 1.0 / period * 2 * math.pi
+        sin_input = scaling_factor[None, :] * time[:, None]
+        pos_emb = torch.cat([torch.sin(sin_input), torch.cos(sin_input)], dim=1)
+        return pos_emb
+
     def embed_image(self, images_inputs: dict[str, torch.Tensor]):
         """
         """
@@ -316,7 +276,86 @@ class RynnecWithExpertModel_(PreTrainedModel):
     def embed_language_tokens(self, tokens: torch.Tensor):
         return self.rynnec.model.embed_tokens(tokens).clone()
 
-    def forward(
+    def embed_prefix(self, image_inputs, img_masks, image_tok_pos, lang_tokens, lang_masks):
+        """Embed images with NaViT and language tokens with embedding layer to prepare
+        for Rynnec transformer processing.
+        """
+        lang_emb = self.embed_language_tokens(lang_tokens)
+        embs = lang_emb
+        bsize = lang_emb.shape[0]
+        num_lang_embs = lang_emb.shape[1]
+        att_masks = [0] * num_lang_embs
+        att_masks = torch.tensor(att_masks, dtype=torch.int32, device=embs.device)
+        att_masks = att_masks[None, :].expand(bsize, len(att_masks))
+        pad_masks = lang_masks
+
+        for key, image_input in image_inputs.items():
+            img_mask = img_masks[key]
+            img_pos = image_tok_pos[key][0]
+            img_emb = self.embed_image(image_input)
+            bsize, num_img_embs = img_emb.shape[:2]
+            img_mask = img_mask[:, None].expand(bsize, num_img_embs)
+            # replace image tokens
+            embs[:, img_pos] = img_emb
+            pad_masks[:, img_pos] = img_mask
+
+        return embs, pad_masks, att_masks
+
+
+    def embed_suffix(self, state, noisy_actions, timestep):
+        """Embed state, noisy_actions, timestep to prepare for Expert Gemma processing."""
+        embs = []
+        pad_masks = []
+        att_masks = []
+
+        # Embed state
+        state_emb = self.state_proj(state)
+        state_emb = state_emb
+        embs.append(state_emb[:, None, :])
+        bsize = state_emb.shape[0]
+        dtype = state_emb.dtype
+        device = state_emb.device
+
+        state_mask = torch.ones(bsize, 1, dtype=torch.bool, device=device)
+        pad_masks.append(state_mask)
+
+        # Set attention masks so that image and language inputs do not attend to state or actions
+        att_masks += [1]
+
+        # Embed timestep using sine-cosine positional encoding with sensitivity in the range [0, 1]
+        time_emb = self.create_sinusoidal_pos_embedding(
+            timestep, self.config.proj_width, min_period=4e-3, max_period=4.0, device=device
+        )
+        time_emb = time_emb.type(dtype=dtype)
+
+        # Fuse timestep + action information using an MLP
+        action_emb = self.action_in_proj(noisy_actions)
+
+        time_emb = time_emb[:, None, :].expand_as(action_emb)
+        action_time_emb = torch.cat([action_emb, time_emb], dim=2)
+
+        action_time_emb = self.action_time_mlp_in(action_time_emb)
+        action_time_emb = F.silu(action_time_emb)  # swish == silu
+        action_time_emb = self.action_time_mlp_out(action_time_emb)
+
+        # Add to input tokens
+        embs.append(action_time_emb)
+
+        bsize, action_time_dim = action_time_emb.shape[:2]
+        action_time_mask = torch.ones(bsize, action_time_dim, dtype=torch.bool, device=device)
+        pad_masks.append(action_time_mask)
+
+        # Set attention masks so that image, language and state inputs do not attend to action tokens
+        att_masks += [1] + ([0] * (self.config.chunk_size - 1))
+
+        embs = torch.cat(embs, dim=1)
+        pad_masks = torch.cat(pad_masks, dim=1)
+        att_masks = torch.tensor(att_masks, dtype=torch.int32, device=embs.device)
+        att_masks = att_masks[None, :].expand(bsize, len(att_masks))
+
+        return embs, pad_masks, att_masks
+
+    def forward_atten(
         self,
         attention_mask: torch.Tensor = None,
         position_ids: torch.LongTensor = None,
@@ -443,188 +482,6 @@ class RynnecWithExpertModel_(PreTrainedModel):
             prefix_past_key_values = None
         return [prefix_output, suffix_output], prefix_past_key_values
 
-class RynnecFlowMatching(nn.Module):
-    def __init__(self, config: RynnecWithExpertConfig):
-        super().__init__()
-        self.config = config
-
-        rynnec_with_export_config = RynnecWithExpertConfig_(
-            freeze_vision_encoder=self.config.freeze_vision_encoder,
-            train_expert_only=self.config.train_expert_only,
-            attention_implementation=self.config.attention_implementation,
-            model_size=self.config.model_size,
-        )
-
-        self.rynnec_with_expert = RynnecWithExpertModel_(rynnec_with_export_config, precision=config.precision)
-
-        # Projections are float32
-        self.state_proj = nn.Linear(self.config.max_state_dim, self.config.proj_width)
-        self.action_in_proj = nn.Linear(self.config.max_action_dim, self.config.proj_width)
-        self.action_out_proj = nn.Linear(self.config.proj_width, self.config.max_action_dim)
-
-        self.action_time_mlp_in = nn.Linear(self.config.proj_width * 2, self.config.proj_width)
-        self.action_time_mlp_out = nn.Linear(self.config.proj_width, self.config.proj_width)
-
-    def make_att_2d_masks(self, pad_masks, att_masks):
-        """Copied from big_vision.
-
-        Tokens can attend to valid inputs tokens which have a cumulative mask_ar
-        smaller or equal to theirs. This way `mask_ar` int[B, N] can be used to
-        setup several types of attention, for example:
-
-        [[1 1 1 1 1 1]]: pure causal attention.
-
-        [[0 0 0 1 1 1]]: prefix-lm attention. The first 3 tokens can attend between
-            themselves and the last 3 tokens have a causal attention. The first
-            entry could also be a 1 without changing behaviour.
-
-        [[1 0 1 0 1 0 0 1 0 0]]: causal attention between 4 blocks. Tokens of a
-            block can attend all previous blocks and all tokens on the same block.
-
-        Args:
-        input_mask: bool[B, N] true if its part of the input, false if padding.
-        mask_ar: int32[B, N] mask that's 1 where previous tokens cannot depend on
-            it and 0 where it shares the same attention mask as the previous token.
-        """
-        if att_masks.ndim != 2:
-            raise ValueError(att_masks.ndim)
-        if pad_masks.ndim != 2:
-            raise ValueError(pad_masks.ndim)
-
-        cumsum = torch.cumsum(att_masks, dim=1)
-        att_2d_masks = cumsum[:, None, :] <= cumsum[:, :, None]
-        pad_2d_masks = pad_masks[:, None, :] * pad_masks[:, :, None]
-        att_2d_masks = att_2d_masks & pad_2d_masks
-        return att_2d_masks
-
-    def _prepare_attention_masks_4d(self, att_2d_masks):
-        """Helper method to prepare 4D attention masks for transformer."""
-        att_2d_masks_4d = att_2d_masks[:, None, :, :]
-        return torch.where(att_2d_masks_4d, 0.0, -2.3819763e38)
-
-    def sample_noise(self, shape, device):
-        noise = torch.normal(
-            mean=0.0,
-            std=1.0,
-            size=shape,
-            dtype=torch.float32,
-            device=device,
-        )
-        return noise
-
-    def sample_beta(self, alpha, beta, bsize, device):
-        alpha_t = torch.as_tensor(alpha, dtype=torch.float32, device=device)
-        beta_t = torch.as_tensor(beta, dtype=torch.float32, device=device)
-        dist = torch.distributions.Beta(alpha_t, beta_t)
-        return dist.sample((bsize,))
-
-    def sample_time(self, bsize, device):
-        time_beta = self.sample_beta(1.5, 1.0, bsize, device)
-        time = time_beta * 0.999 + 0.001
-        return time.to(dtype=torch.float32, device=device)
-
-    def create_sinusoidal_pos_embedding(
-        self, time: torch.tensor, dimension: int, min_period: float, max_period: float, device="cpu"
-    ) -> Tensor:
-        """Computes sine-cosine positional embedding vectors for scalar positions."""
-        if dimension % 2 != 0:
-            raise ValueError(f"dimension ({dimension}) must be divisible by 2")
-
-        if time.ndim != 1:
-            raise ValueError("The time tensor is expected to be of shape `(batch_size, )`.")
-
-        dtype = get_safe_dtype(torch.float64, device.type)
-        fraction = torch.linspace(0.0, 1.0, dimension // 2, dtype=dtype, device=device)
-        period = min_period * (max_period / min_period) ** fraction
-
-        # Compute the outer product
-        scaling_factor = 1.0 / period * 2 * math.pi
-        sin_input = scaling_factor[None, :] * time[:, None]
-        pos_emb = torch.cat([torch.sin(sin_input), torch.cos(sin_input)], dim=1)
-        return pos_emb
-        
-    def embed_prefix(self, image_inputs, img_masks, image_tok_pos, lang_tokens, lang_masks):
-        """Embed images with NaViT and language tokens with embedding layer to prepare
-        for Rynnec transformer processing.
-        """
-        lang_emb = self.rynnec_with_expert.embed_language_tokens(lang_tokens)
-        embs = lang_emb
-        bsize = lang_emb.shape[0]
-        num_lang_embs = lang_emb.shape[1]
-        att_masks = [0] * num_lang_embs
-        att_masks = torch.tensor(att_masks, dtype=torch.int32, device=embs.device)
-        att_masks = att_masks[None, :].expand(bsize, len(att_masks))
-        pad_masks = lang_masks
-
-        for key, image_input in image_inputs.items():
-            img_mask = img_masks[key]
-            img_pos = image_tok_pos[key][0]
-            img_emb = self.rynnec_with_expert.embed_image(image_input)
-            bsize, num_img_embs = img_emb.shape[:2]
-            img_mask = img_mask[:, None].expand(bsize, num_img_embs)
-            # replace image tokens
-            embs[:, img_pos] = img_emb
-            pad_masks[:, img_pos] = img_mask
-
-        return embs, pad_masks, att_masks
-
-
-    def embed_suffix(self, state, noisy_actions, timestep):
-        """Embed state, noisy_actions, timestep to prepare for Expert Gemma processing."""
-        embs = []
-        pad_masks = []
-        att_masks = []
-
-        # Embed state
-        state_emb = self.state_proj(state)
-        state_emb = state_emb
-        embs.append(state_emb[:, None, :])
-        bsize = state_emb.shape[0]
-        dtype = state_emb.dtype
-        device = state_emb.device
-
-        state_mask = torch.ones(bsize, 1, dtype=torch.bool, device=device)
-        pad_masks.append(state_mask)
-
-        # Set attention masks so that image and language inputs do not attend to state or actions
-        att_masks += [1]
-
-        # Embed timestep using sine-cosine positional encoding with sensitivity in the range [0, 1]
-        time_emb = self.create_sinusoidal_pos_embedding(
-            timestep, self.config.proj_width, min_period=4e-3, max_period=4.0, device=device
-        )
-        time_emb = time_emb.type(dtype=dtype)
-
-        # Fuse timestep + action information using an MLP
-        action_emb = self.action_in_proj(noisy_actions)
-
-        time_emb = time_emb[:, None, :].expand_as(action_emb)
-        action_time_emb = torch.cat([action_emb, time_emb], dim=2)
-
-        action_time_emb = self.action_time_mlp_in(action_time_emb)
-        action_time_emb = F.silu(action_time_emb)  # swish == silu
-        action_time_emb = self.action_time_mlp_out(action_time_emb)
-
-        # Add to input tokens
-        embs.append(action_time_emb)
-
-        bsize, action_time_dim = action_time_emb.shape[:2]
-        action_time_mask = torch.ones(bsize, action_time_dim, dtype=torch.bool, device=device)
-        pad_masks.append(action_time_mask)
-
-        # Set attention masks so that image, language and state inputs do not attend to action tokens
-        att_masks += [1] + ([0] * (self.config.chunk_size - 1))
-
-        embs = torch.cat(embs, dim=1)
-        pad_masks = torch.cat(pad_masks, dim=1)
-        att_masks = torch.tensor(att_masks, dtype=torch.int32, device=embs.device)
-        att_masks = att_masks[None, :].expand(bsize, len(att_masks))
-
-        return embs, pad_masks, att_masks
-
-    def get_time(self):
-        return time.perf_counter()
-
     def forward(
         self, image_inputs, img_masks, image_tok_pos, lang_tokens, lang_masks, state, actions, noise=None, time=None
     ) -> Tensor:
@@ -653,7 +510,7 @@ class RynnecFlowMatching(nn.Module):
         # Prepare attention masks
         att_2d_masks_4d = self._prepare_attention_masks_4d(att_2d_masks)
  
-        (_, suffix_out), _ = self.rynnec_with_expert.forward(
+        (_, suffix_out), _ = self.forward_atten(
             attention_mask=att_2d_masks_4d,
             position_ids=position_ids,
             past_key_values=None,
@@ -688,7 +545,7 @@ class RynnecFlowMatching(nn.Module):
         prefix_att_2d_masks_4d = self._prepare_attention_masks_4d(prefix_att_2d_masks)
 
         # Compute image and language key value cache
-        _, past_key_values = self.rynnec_with_expert.forward(
+        _, past_key_values = self.forward_atten(
             attention_mask=prefix_att_2d_masks_4d,
             position_ids=prefix_position_ids,
             past_key_values=None,
@@ -742,7 +599,7 @@ class RynnecFlowMatching(nn.Module):
         # Prepare attention masks
         full_att_2d_masks_4d = self._prepare_attention_masks_4d(full_att_2d_masks)
 
-        outputs_embeds, _ = self.rynnec_with_expert.forward(
+        outputs_embeds, _ = self.forward_atten(
             attention_mask=full_att_2d_masks_4d,
             position_ids=position_ids,
             past_key_values=past_key_values,
@@ -763,9 +620,6 @@ class RynnecWithExpertModel(PreTrainedModel):
 
         self.model = RynnecFlowMatching(config)
         self.vl_processor: RynnecVlaProcessor | None = None
-
-    def get_optim_params(self) -> dict: # type: ignore  
-        return self.parameters()
 
     @torch.no_grad
     def select_action(self, batch: dict[str, Tensor], noise: Tensor | None = None) -> Tensor:

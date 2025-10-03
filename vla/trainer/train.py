@@ -1,4 +1,3 @@
-from ast import arg
 import sys
 
 import yaml
