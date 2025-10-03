@@ -49,88 +49,7 @@ class MlpGeluProjector(nn.Module):
             input_size = (input_size, input_size)
         height = input_size[0]
         width  = input_size[1]
-        return height * width
-
-class RynnecWithExpertModel_(PreTrainedModel):
-    config_class = RynnecWithExpertConfig_
-
-    def __init__(self, config: RynnecWithExpertConfig_, precision: Literal["bfloat16", "float32"] = "bfloat16"):
-        super().__init__(config=config)
-        self.config = config
-
-        # self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="flash_attention_2", torch_dtype=torch.bfloat16)
-        self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="eager", torch_dtype=torch.bfloat16)
-        self.mm_projector = MlpGeluProjector(
-            self.config.mm_projector_config["mm_hidden_size"],
-            self.config.mm_projector_config["mm_output_size"],
-            self.config.mm_projector_config["mm_projector_type"],
-        )
-
-        self.rynnec = Qwen2ForCausalLM(config=config.rynnec_config)
-        self.rynnec_expert = Qwen2FlexForCausalLM(config=config.rynnec_expert_config)
-
-        # Remove unused embed_tokens
-        self.rynnec_expert.model.embed_tokens = None
-
-        self.to_bfloat16_for_selected_params(precision)
-        self.set_requires_grad()
-
-        # if self.config.vlm_lora_config is not None:
-        #     self.rynnec = self.apply_lora(self.rynnec, self.config.vlm_lora_config)
-
-        # if self.config.expert_lora_config is not None:
-        #     self.rynnec_expert = self.apply_lora(self.rynnec_expert, self.config.expert_lora_config)
-
-    def to_bfloat16_for_selected_params(self, precision: Literal["bfloat16", "float32"] = "bfloat16"):
-        if precision == "bfloat16":
-            self.to(dtype=torch.bfloat16)
-        elif precision == "float32":
-            self.to(dtype=torch.float32)
-            return
-        else:
-            raise ValueError(f"Invalid precision: {precision}")
-
-        params_to_keep_float32 = [
-            "vision_encoder.embeddings.patch_embedding.weight",
-            "vision_encoder.embeddings.patch_embedding.bias",
-            "vision_encoder.encoder.rotary_pos_emb.weight",
-            "input_layernorm",
-            "post_attention_layernorm",
-            "model.norm",
-        ]
-
-        for name, param in self.named_parameters():
-            if any(selector in name for selector in params_to_keep_float32):
-                param.data = param.data.to(dtype=torch.float32)
-
-
-
-    # def apply_lora(self, model, lora_config: LoRAConfig):
-    #     if lora_config.target_modules is None:
-    #         lora_config.target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
-
-    #     peft_config = LoraConfig(
-    #         r=lora_config.r,
-    #         lora_alpha=lora_config.alpha,
-    #         target_modules=lora_config.target_modules,
-    #         lora_dropout=lora_config.dropout,
-    #         bias=lora_config.bias,
-    #         task_type=TaskType.CAUSAL_LM,
-    #         inference_mode=lora_config.inference_mode,
-    #     )
-
-    #     return get_peft_model(model, peft_config)
-
-    def train(self, mode: bool = True):
-        super().train(mode)
-        if self.config.freeze_vision_encoder:
-            self.vision_encoder.eval()
-        if self.config.train_expert_only:
-            self.rynnec.eval()
-
-
-
-    
+        return height * width    
 
 class RynnecFlowMatching(nn.Module):
     def __init__(self, config: RynnecWithExpertConfig):
@@ -179,7 +98,7 @@ class RynnecFlowMatching(nn.Module):
             self.vision_encoder.eval()
         if self.config.train_expert_only:
             self.rynnec.eval()
-            
+
     def make_att_2d_masks(self, pad_masks, att_masks):
         """Copied from big_vision.
 
