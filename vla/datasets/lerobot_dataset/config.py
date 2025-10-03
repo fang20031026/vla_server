@@ -74,7 +74,7 @@ class ModelTransformFactory(GroupFactory):
             case "rynnec_with_expert":
                 return _transforms.Group(
                     inputs=[
-                        _transforms.ResizeImages(90, 160),
+                        _transforms.ResizeImages(180, 320),
                         _transforms.AugmentImages(),
                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
                         _transforms.ConvertHWCToCHW(),

@@ -8,7 +8,6 @@ import torch.nn.functional as F  # noqa: N812
 from torch import Tensor, nn
 from transformers import (
     PreTrainedModel,
-    PretrainedConfig,
     Qwen2ForCausalLM,
 )
 from transformers.cache_utils import Cache
@@ -18,8 +17,8 @@ from .configuration_rynnec_with_expert import RynnecWithExpertConfig
 from vla.models.rynnecvla.vlaprocessor import RynnecVlaProcessor
 from vla.utils.utils import get_safe_dtype
 from transformers.models.qwen2 import modeling_qwen2
-from third_parts.qwen2.modeling_qwen2 import Qwen2FlexConfig, Qwen2FlexForCausalLM
-from third_parts.rynnec.model.rynnec_qwen2 import RynnecQwen2Config
+from third_parts.qwen2.modeling_qwen2 import Qwen2FlexForCausalLM
+
 from third_parts.rynnec.model.videollama3_encoder import (
     Videollama3VisionEncoderModel,
 )
@@ -211,7 +210,7 @@ class RynnecFlowMatching(nn.Module):
         for key, image_input in image_inputs.items():
             img_mask = img_masks[key]
             img_pos = image_tok_pos[key][0]
-            img_emb = self.embed_image(image_input)
+            img_emb = self.embed_image(image_input).to(embs.dtype)  # ensure same dtype
             bsize, num_img_embs = img_emb.shape[:2]
             img_mask = img_mask[:, None].expand(bsize, num_img_embs)
             # replace image tokens
@@ -248,7 +247,7 @@ class RynnecFlowMatching(nn.Module):
         time_emb = time_emb.type(dtype=dtype)
 
         # Fuse timestep + action information using an MLP
-        action_emb = self.action_in_proj(noisy_actions)
+        action_emb = self.action_in_proj(noisy_actions.to(dtype=self.action_in_proj.weight.dtype))
 
         time_emb = time_emb[:, None, :].expand_as(action_emb)
         action_time_emb = torch.cat([action_emb, time_emb], dim=2)
@@ -340,7 +339,7 @@ class RynnecFlowMatching(nn.Module):
                 key_states = modeling_qwen2.repeat_kv(key_states, num_key_value_groups)
                 value_states = modeling_qwen2.repeat_kv(value_states, num_key_value_groups)
 
-                causal_mask = attention_mask
+                causal_mask = attention_mask.to(dtype=query_states.dtype)
 
                 # SDPA with memory-efficient backend is currently (torch==2.1.2) bugged with non-contiguous inputs with custom attn_mask,
                 # Reference: https://github.com/pytorch/pytorch/issues/112577.
@@ -439,10 +438,10 @@ class RynnecFlowMatching(nn.Module):
 
         suffix_out = suffix_out[:, -self.config.chunk_size :]
         # Upcast attention output
-        suffix_out = suffix_out.to(dtype=torch.float32)
+        suffix_out = suffix_out.to(dtype=self.action_out_proj.weight.dtype)
         v_t = self.action_out_proj(suffix_out)
 
-        losses = F.mse_loss(u_t, v_t, reduction="none")
+        losses = F.mse_loss(u_t.to(dtype=v_t.dtype), v_t, reduction="none")
         return losses
 
     def sample_actions(self, image_inputs, img_masks, image_tok_pos, lang_tokens, lang_masks, state, noise=None) -> Tensor:

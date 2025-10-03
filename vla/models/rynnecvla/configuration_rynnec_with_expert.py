@@ -1,5 +1,7 @@
 from typing import Optional, Dict, Any
 from transformers import PretrainedConfig
+from third_parts.qwen2.modeling_qwen2 import Qwen2FlexConfig
+from third_parts.rynnec.model.rynnec_qwen2 import RynnecQwen2Config
 
 class RynnecWithExpertConfig(PretrainedConfig):
     """

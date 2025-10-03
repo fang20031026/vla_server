@@ -25,10 +25,10 @@ robot_datasets:
 assets_base_dir: "/kpfs-regular/xavier/norm"
 
 # training:
-# deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/train/zero1.json"
+deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/train/zero1.json"
 max_steps: 100000
 dataloader_num_workers: 16
-per_device_train_batch_size: 2
+per_device_train_batch_size: 40
 gradient_accumulation_steps: 2
 warmup_steps: 1000
 optim: "adamw_torch"
@@ -41,7 +41,7 @@ learning_rate: !!float "1e-4"
 lr_scheduler_type: "cosine"
 logging_steps: 100
 save_strategy: "steps"
-save_steps: 100
+save_steps: 1000
 save_total_limit: 2
 gradient_checkpointing: false
 fp16: false
