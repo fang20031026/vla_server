@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from typing import Optional, Tuple
+from typing import Optional, Tuple, List, Union
 from transformers.utils import logging
 from transformers.models.qwen2.modeling_qwen2 import Cache, repeat_kv, apply_rotary_pos_emb
 import math

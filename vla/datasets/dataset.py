@@ -11,7 +11,7 @@ from transformers import PretrainedConfig
 
 def _get_lerobot_dataset_config(
     robot_datasets: List[Dict[str, Any]],
-    assets_base_dir: pathlib.Path | None,
+    assets_base_dir: str,
     model_config: PretrainedConfig,
 ):
     """
@@ -20,7 +20,7 @@ def _get_lerobot_dataset_config(
     data_config = []
     for robot_dataset in robot_datasets:
         ds_type = robot_dataset.pop("type")
-        norm_stats_path = assets_base_dir / ds_type / "norm_stats.json"
+        norm_stats_path = pathlib.Path(assets_base_dir) / ds_type / "norm_stats.json"
         if ds_type == "astribot":
             from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
             data_config.append(LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model=model_config))
@@ -52,15 +52,17 @@ class VlaDataset(Dataset):
     def __init__(
         self,
         model_config: PretrainedConfig,
+        assets_base_dir: str = None,
         robot_datasets: List[Dict[str, Any]] = None,
         *,
         compute_norm_stats: bool = False,
     ):
         self.model_config = model_config
+        self.assets_base_dir = assets_base_dir
         self.compute_norm_stats = compute_norm_stats
         if robot_datasets is not None:
             self.robot_datasets = robot_datasets
-            self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.model_config)
+            self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.assets_base_dir, self.model_config)
             self.action_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
         self.num_frames = self.get_num_frames()
         self.num_episodes = self.get_num_episodes()
@@ -133,9 +135,9 @@ class VlaDataset(Dataset):
             
             # 6. prepare dataset for model input
             norm_stats = {}
-            # if data_config.norm_stats is None and not self.compute_norm_stats:
-            #     raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
-            # norm_stats = data_config.norm_stats
+            if data_config.norm_stats is None and not self.compute_norm_stats:
+                raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
+            norm_stats = data_config.norm_stats
 
             transforms_list = [
                 *data_config.repack_transforms.inputs,

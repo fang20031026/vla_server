@@ -15,9 +15,7 @@ from transformers.cache_utils import Cache
 from peft import LoraConfig, TaskType, get_peft_model
 
 from .configuration_rynnec_with_expert import RynnecWithExpertConfig
-from vla.models.rynnec_vla.vlaprocessor import RynnecVlaProcessor
-from vla.optim import LoRAConfig
-from vla.training.pretrained import PreTrainedPolicy
+from vla.models.rynnecvla.vlaprocessor import RynnecVlaProcessor
 from vla.utils.utils import get_safe_dtype
 from transformers.models.qwen2 import modeling_qwen2
 from third_parts.qwen2.modeling_qwen2 import Qwen2FlexConfig, Qwen2FlexForCausalLM
@@ -53,7 +51,7 @@ class MlpGeluProjector(nn.Module):
         width  = input_size[1]
         return height * width
 
-class RynnecWithExpertConfig(PretrainedConfig):
+class RynnecWithExpertConfig_(PretrainedConfig):
     model_type = "RynnecWithExpertModel"
     sub_configs = {"rynnec_config": RynnecQwen2Config, "rynnec_expert_config": Qwen2FlexConfig}
 
@@ -63,15 +61,15 @@ class RynnecWithExpertConfig(PretrainedConfig):
         train_expert_only: bool = True,
         attention_implementation: str = "eager",
         model_size: str = "2B",
-        vlm_lora_config: Optional[LoRAConfig] = None,
-        expert_lora_config: Optional[LoRAConfig] = None,
+        # vlm_lora_config: Optional[LoRAConfig] = None,
+        # expert_lora_config: Optional[LoRAConfig] = None,
         **kwargs,
     ):
         self.freeze_vision_encoder = freeze_vision_encoder
         self.train_expert_only = train_expert_only
         self.attention_implementation = attention_implementation
-        self.vlm_lora_config = vlm_lora_config
-        self.expert_lora_config = expert_lora_config
+        # self.vlm_lora_config = vlm_lora_config
+        # self.expert_lora_config = expert_lora_config
         self.model_size = model_size
 
         if model_size == "2B":
@@ -211,14 +209,15 @@ class RynnecWithExpertConfig(PretrainedConfig):
                 f"Wrong value provided for `attention_implementation` ({self.attention_implementation}). Expected 'eager', or 'sdpa'."
             )
 
-class RynnecWithExpertModel(PreTrainedModel):
-    config_class = RynnecWithExpertConfig
+class RynnecWithExpertModel_(PreTrainedModel):
+    config_class = RynnecWithExpertConfig_
 
-    def __init__(self, config: RynnecWithExpertConfig, precision: Literal["bfloat16", "float32"] = "bfloat16"):
+    def __init__(self, config: RynnecWithExpertConfig_, precision: Literal["bfloat16", "float32"] = "bfloat16"):
         super().__init__(config=config)
         self.config = config
 
-        self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="flash_attention_2", torch_dtype=torch.bfloat16)
+        # self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="flash_attention_2", torch_dtype=torch.bfloat16)
+        self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="eager", torch_dtype=torch.bfloat16)
         self.mm_projector = MlpGeluProjector(
             self.config.mm_projector_config["mm_hidden_size"],
             self.config.mm_projector_config["mm_output_size"],
@@ -234,11 +233,11 @@ class RynnecWithExpertModel(PreTrainedModel):
         self.to_bfloat16_for_selected_params(precision)
         self.set_requires_grad()
 
-        if self.config.vlm_lora_config is not None:
-            self.rynnec = self.apply_lora(self.rynnec, self.config.vlm_lora_config)
+        # if self.config.vlm_lora_config is not None:
+        #     self.rynnec = self.apply_lora(self.rynnec, self.config.vlm_lora_config)
 
-        if self.config.expert_lora_config is not None:
-            self.rynnec_expert = self.apply_lora(self.rynnec_expert, self.config.expert_lora_config)
+        # if self.config.expert_lora_config is not None:
+        #     self.rynnec_expert = self.apply_lora(self.rynnec_expert, self.config.expert_lora_config)
 
     def to_bfloat16_for_selected_params(self, precision: Literal["bfloat16", "float32"] = "bfloat16"):
         if precision == "bfloat16":
@@ -276,21 +275,21 @@ class RynnecWithExpertModel(PreTrainedModel):
             for params in self.rynnec.parameters():
                 params.requires_grad = False
 
-    def apply_lora(self, model, lora_config: LoRAConfig):
-        if lora_config.target_modules is None:
-            lora_config.target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
+    # def apply_lora(self, model, lora_config: LoRAConfig):
+    #     if lora_config.target_modules is None:
+    #         lora_config.target_modules = ["q_proj", "k_proj", "v_proj", "o_proj"]
 
-        peft_config = LoraConfig(
-            r=lora_config.r,
-            lora_alpha=lora_config.alpha,
-            target_modules=lora_config.target_modules,
-            lora_dropout=lora_config.dropout,
-            bias=lora_config.bias,
-            task_type=TaskType.CAUSAL_LM,
-            inference_mode=lora_config.inference_mode,
-        )
+    #     peft_config = LoraConfig(
+    #         r=lora_config.r,
+    #         lora_alpha=lora_config.alpha,
+    #         target_modules=lora_config.target_modules,
+    #         lora_dropout=lora_config.dropout,
+    #         bias=lora_config.bias,
+    #         task_type=TaskType.CAUSAL_LM,
+    #         inference_mode=lora_config.inference_mode,
+    #     )
 
-        return get_peft_model(model, peft_config)
+    #     return get_peft_model(model, peft_config)
 
     def train(self, mode: bool = True):
         super().train(mode)
@@ -445,18 +444,18 @@ class RynnecWithExpertModel(PreTrainedModel):
         return [prefix_output, suffix_output], prefix_past_key_values
 
 class RynnecFlowMatching(nn.Module):
-    def __init__(self, config: RynnecConfig):
+    def __init__(self, config: RynnecWithExpertConfig):
         super().__init__()
         self.config = config
 
-        rynnec_with_export_config = RynnecWithExpertConfig(
+        rynnec_with_export_config = RynnecWithExpertConfig_(
             freeze_vision_encoder=self.config.freeze_vision_encoder,
             train_expert_only=self.config.train_expert_only,
             attention_implementation=self.config.attention_implementation,
             model_size=self.config.model_size,
         )
 
-        self.rynnec_with_expert = RynnecWithExpertModel(rynnec_with_export_config, precision=config.precision)
+        self.rynnec_with_expert = RynnecWithExpertModel_(rynnec_with_export_config, precision=config.precision)
 
         # Projections are float32
         self.state_proj = nn.Linear(self.config.max_state_dim, self.config.proj_width)
@@ -782,13 +781,14 @@ class RynnecWithExpertModel(PreTrainedModel):
             )
         return actions
     
-    def forward(self, batch: dict[str, Tensor], noise=None, time=None) -> tuple[Tensor, dict[str, Tensor]]:
+    def forward(self, **batch) -> dict:
         """Do a full training forward pass to compute the loss"""
-
+        noise=None
+        time=None
         image_inputs, img_masks, image_tok_pos = batch["image_inputs"], batch["image_masks"], batch["image_tok_pos"]
-        state = batch[constants.OBS_ROBOT]
+        state = batch["state"]
         lang_tokens, lang_masks = batch["tokenized_prompt"], batch["tokenized_prompt_mask"]
-        actions = batch[constants.ACTION]
+        actions = batch["actions"]
 
         loss_dict = {}
         losses = self.model.forward(image_inputs, img_masks, image_tok_pos, lang_tokens, lang_masks, state, actions, noise, time)
@@ -806,8 +806,12 @@ class RynnecWithExpertModel(PreTrainedModel):
         loss = losses.mean()
         # For logging
         loss_dict["l2_loss"] = loss.item()
+        output = {
+            "loss": loss,
+            "loss_dict": loss_dict,
+        }
+        return output
 
-        return loss, loss_dict
 
     def prepare_vl_inputs(self, batch):
         """Apply Rynnec preprocessing to the vl inputs
