@@ -56,7 +56,7 @@ class RynnecFlowMatching(nn.Module):
         super().__init__()
         self.config = config
 
-        self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="eager", torch_dtype=torch.bfloat16)
+        self.vision_encoder = Videollama3VisionEncoderModel.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT", attn_implementation="flash_attention_2", torch_dtype=torch.bfloat16)
         self.mm_projector = MlpGeluProjector(
             self.config.mm_projector_config["mm_hidden_size"],
             self.config.mm_projector_config["mm_output_size"],
@@ -538,7 +538,7 @@ class RynnecWithExpertModel(PreTrainedModel):
         super().__init__(config=config)
 
         self.model = RynnecFlowMatching(config)
-        self.vl_processor: RynnecVlaProcessor()
+        self.vl_processor = RynnecVlaProcessor()
 
     @torch.no_grad
     def select_action(self, batch: dict[str, Tensor], noise: Tensor | None = None) -> Tensor:
@@ -615,12 +615,12 @@ class RynnecWithExpertModel(PreTrainedModel):
     def collect_fn(self, examples):
         batch: Dict = {}
         for example in examples:
-            input_ids, image_inputs, image_tok_pos = self.vlaprocessor(
+            input_ids, image_inputs, image_tok_pos = self.vl_processor(
                 example["prompt"], example["images"], merge_size=2
             )
             example["image_inputs"] = image_inputs
             example["input_ids"] = input_ids
-            example["pad_token_id"] = vlaprocessor.tokenizer.pad_token_id
+            example["pad_token_id"] = self.vl_processor.tokenizer.pad_token_id
             example["image_tok_pos"] = image_tok_pos
 
         example = examples[0]
