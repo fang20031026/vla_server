@@ -1,8 +1,17 @@
-# model:
+# model args:
 # model_name_or_path: "rynnec_with_expert"
 model_name_or_path: "rdt2"
+model_specific_args:
+  chunk_size: 32
+processor_kwargs:
+  image_processor_kwargs:
+    size: 224
+    do_resize: true
+    do_center_crop: true
+    crop_size: 224
+  tokenizer_text_kwargs:
 
-# data:
+# dataset args:
 robot_datasets:
   - type: "astribot"
     repo_id_list:
@@ -27,7 +36,7 @@ robot_datasets:
 
 assets_base_dir: "/kpfs-regular/xavier/norm"
 
-# training:
+# training args:
 deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json"
 max_steps: 100000
 dataloader_num_workers: 16

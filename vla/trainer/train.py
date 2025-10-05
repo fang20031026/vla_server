@@ -1,4 +1,5 @@
 import sys
+import argparse
 
 import yaml
 from pathlib import Path
@@ -6,16 +7,18 @@ from pathlib import Path
 from vla import models
 from vla.trainer.vla_trainer import VlaTrainer
 from transformers import (
-    TrainingArguments, HfArgumentParser, AutoConfig, AutoModel
+    TrainingArguments, HfArgumentParser, AutoConfig, AutoModel, AutoProcessor
 )
-from vla.trainer.config import ModelArguments, DataArguments
+from vla.trainer.config import DataArguments, ModelArgumentsFactory
 from vla.datasets.dataset import VlaDataset
 
 
-def train(agrs):
+def train(cfgs):
+    # 1. model
+    ModelArguments = ModelArgumentsFactory.get_model_arguments(cfgs['model_name_or_path'])
     parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
-    model_args, data_args, training_args = parser.parse_dict(agrs)
-    
+    model_args, data_args, training_args = parser.parse_dict(cfgs)
+
     try:
         model = AutoModel.from_pretrained(model_args.model_name_or_path)
     except Exception as e:
@@ -23,22 +26,30 @@ def train(agrs):
         model = AutoModel.from_config(config)
 
     # 2. data
-    train_dataset = VlaDataset(robot_datasets=data_args.robot_datasets, assets_base_dir=data_args.assets_base_dir, model_config=model.config)
-    # 3. training arguments
+    train_dataset = VlaDataset(
+        robot_datasets=data_args.robot_datasets,
+        assets_base_dir=data_args.assets_base_dir,
+        model_config=model.config
+    )
+    
+    # 3. processor
+    from vla.models.rynnecvla.processor_rynnec_with_expert import RynnecVlaProcessor
+    processor = RynnecVlaProcessor()
 
     # 4. trainer
     trainer = VlaTrainer(
         model=model,
         train_dataset=train_dataset,
         args=training_args,
-        data_collator=model.collect_fn,
+        data_collator=processor.process_batch if processor is not None else None,
     )
 
     # 5. train
     trainer.train()
 
 
-def main(config_path):
+def main(args):
+    config_path = args.config_path
     task_name = Path(config_path).stem
     print(f"Task name: {task_name}")
     
@@ -52,7 +63,37 @@ def main(config_path):
     cfgs["logging_dir"] = cfgs["output_dir"]
     cfgs["assets_base_dir"] = f"{cfgs['assets_base_dir']}/{task_name}"
     
+    # 处理 resume 参数
+    cfgs["resume_from_checkpoint"] = args.resume_from_checkpoint
+    if args.resume_from_checkpoint == "latest":
+        cfgs["resume_from_checkpoint"] = True
+    
+    # 
     train(cfgs)
 
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="VLA Training Script")
+    parser.add_argument(
+        "--config_path", 
+        type=str, 
+        help="Path to the training configuration YAML file"
+    )
+
+    parser.add_argument(
+        "--resume_from_checkpoint",
+        type=str,
+        default=None,
+        help=(
+            "Whether training should be resumed from a previous checkpoint. Use a path saved by"
+            ' `--checkpointing_steps`, or `"latest"` to automatically select the last available checkpoint.'
+        ),
+    )
+
+    args = parser.parse_args()
+    return args
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    args = parse_args()
+    main(args)

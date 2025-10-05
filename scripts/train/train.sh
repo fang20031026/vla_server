@@ -12,4 +12,7 @@ cd "$REPO_ROOT"
 
 accelerate launch \
   --config_file configs/runtime/node_config.yaml \
-  vla/trainer/train.py /kpfs-regular/xavier/code/debug/vla/configs/train/example.yaml
+  vla/trainer/train.py\
+  --config_path /kpfs-regular/xavier/code/debug/vla/configs/train/example.yaml \
+  # --resume 
+  
