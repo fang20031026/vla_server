@@ -16,6 +16,7 @@ class ModelArguments:
         meta_keys = {
             "model_name_or_path",
             "model_specific_args",
+            "processor_kwargs",
         }
         for k in list(d.keys()):
             if k in meta_keys:
@@ -24,34 +25,6 @@ class ModelArguments:
         if drop_none:
             d = {k: v for k, v in d.items() if v is not None}
         return d
-
-class RynnecWithExpertArguments(ModelArguments):
-    model_size: str = field(default="2B")
-    max_action_dim: int = field(default=32)
-    max_state_dim: int = field(default=32)
-    chunk_size: int = field(default=32)
-    project_width: int = field(default=768)
-    freeze_vision_encoder: bool = field(default=True)
-    train_expert_only: bool = field(default=True)
-    attention_implementation: str = field(default="eager")
-    precision: str = field(default="bfloat16")
-    
-class RDT2Arguments(ModelArguments):
-    use_fm_expert: bool = field(default=False)
-    n_obs_steps: int = field(default=1)
-    chunk_size: int = field(default=24)
-    max_state_dim: int = field(default=20)
-    max_action_dim: int = field(default=20)
-    selected_layers: List[int] = field(default_factory=lambda: list(range(14)))
-    normalizer_path: str = field(default="")
-
-class ModelArgumentsFactory:
-    MODEL_CONFIGS = {
-        "rynnec_with_expert": RynnecWithExpertArguments,
-        "rdt2": RDT2Arguments,
-    }
-    def create_modelarguments(self, model_name_or_path: str) -> ModelArguments:
-        return self.MODEL_CONFIGS[model_name_or_path]
 
 class ProcessorFactory:
     PROCESSOR_CONFIGS = {

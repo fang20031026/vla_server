@@ -15,7 +15,6 @@ from vla.datasets.dataset import VlaDataset
 
 def train(cfgs):
     # 1. model
-    ModelArguments = ModelArgumentsFactory.get_model_arguments(cfgs['model_name_or_path'])
     parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
 
