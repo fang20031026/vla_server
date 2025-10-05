@@ -21,19 +21,19 @@ class ModelArguments:
         for k in list(d.keys()):
             if k in meta_keys:
                 d.pop(k)
-        d.update(self.model_specific_args)
+        d.update(**self.model_specific_args)
         if drop_none:
             d = {k: v for k, v in d.items() if v is not None}
         return d
 
-class ProcessorFactory:
-    PROCESSOR_CONFIGS = {
-        "rynnec_with_expert": RynnecVlaProcessor,
-    }
-    def create_processorarguments(self, processor_name_or_path: str) -> Any:
-        if processor_name_or_path not in self.PROCESSOR_CONFIGS:
-            return None
-        return self.PROCESSOR_CONFIGS[processor_name_or_path]
+# class ProcessorFactory:
+#     PROCESSOR_CONFIGS = {
+#         "rynnec_with_expert": RynnecVlaProcessor,
+#     }
+#     def create_processorarguments(self, processor_name_or_path: str) -> Any:
+#         if processor_name_or_path not in self.PROCESSOR_CONFIGS:
+#             return None
+#         return self.PROCESSOR_CONFIGS[processor_name_or_path]
 
 @dataclass
 class DataArguments:

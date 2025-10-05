@@ -9,7 +9,7 @@ from vla.trainer.vla_trainer import VlaTrainer
 from transformers import (
     TrainingArguments, HfArgumentParser, AutoConfig, AutoModel, AutoProcessor
 )
-from vla.trainer.config import DataArguments, ModelArgumentsFactory
+from vla.trainer.config import DataArguments, ModelArguments
 from vla.datasets.dataset import VlaDataset
 
 
@@ -18,6 +18,7 @@ def train(cfgs):
     parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
 
+    import ipdb; ipdb.set_trace()
     try:
         model = AutoModel.from_pretrained(model_args.model_name_or_path)
     except Exception as e:

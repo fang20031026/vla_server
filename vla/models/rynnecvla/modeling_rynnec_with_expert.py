@@ -15,7 +15,6 @@ from transformers.cache_utils import Cache
 from peft import LoraConfig, TaskType, get_peft_model
 
 from .configuration_rynnec_with_expert import RynnecWithExpertConfig
-from vla.models.rynnecvla.vlaprocessor import RynnecVlaProcessor
 from vla.utils.utils import get_safe_dtype
 from transformers.models.qwen2 import modeling_qwen2
 from third_parts.qwen2.modeling_qwen2 import Qwen2FlexForCausalLM
