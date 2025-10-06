@@ -6,6 +6,7 @@ from pathlib import Path
 
 from vla import models
 from vla.trainer.vla_trainer import VlaTrainer
+from vla.trainer.callbacks import DataArgsSaveCallback
 from transformers import (
     TrainingArguments, HfArgumentParser, AutoConfig, AutoModel, AutoProcessor
 )
@@ -43,8 +44,13 @@ def train(cfgs):
         args=training_args,
         data_collator=processor.process_batch if processor is not None else None,
     )
-
-    # 5. train
+    
+    # 添加各种回调函数
+    trainer.add_callback(DataArgsSaveCallback(
+        data_args=data_args,
+    ))
+    
+    # 6. train
     trainer.train()
 
 

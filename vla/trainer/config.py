@@ -6,7 +6,6 @@ import pathlib
 
 @dataclass
 class ModelArguments:
-    """通用模型参数基类"""
     model_name_or_path: str = field(default="pi0")
     model_specific_args: dict = field(default_factory=dict)
     processor_kwargs: dict = field(default_factory=dict)
