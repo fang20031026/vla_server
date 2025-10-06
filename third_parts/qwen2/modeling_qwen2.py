@@ -14,7 +14,7 @@ _CONFIG_FOR_DOC = "Qwen2FlexConfig"
 
 class Qwen2FlexConfig(Qwen2Config):
     model_type = "qwen2_flex"
-    def __init__(self, head_dim, **kwargs):
+    def __init__(self, head_dim=128, **kwargs):
         super().__init__(**kwargs)
         self.model_type = "qwen2_flex"
         self.head_dim = head_dim
