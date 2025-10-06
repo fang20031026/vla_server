@@ -6,6 +6,7 @@ import vla.datasets.lerobot_data.transforms as transforms
 from vla.training.pretrained import get_policy_class
 from serving import policy as _policy
 from transformers import AutoModel
+from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
 
 def create_trained_policy(
     checkpoint_dir: pathlib.Path | str,
@@ -18,15 +19,14 @@ def create_trained_policy(
     repack_transforms = repack_transforms or transforms.Group()
     logging.info("Loading model...")
     model = AutoModel.from_pretrained(checkpoint_dir)
+    
+    norm_stats_path = Path(checkpoint_dir) / "data_args" / "assets" / "astribot" / "norm_stats.json"
+    with open(pathlib.Path(checkpoint_dir) / "data_args" / "config.json", "r") as f:
+        data_args = json.load(f)
+        for robot_dataset in data_args["robot_datasets"]:
+            if robot_dataset["type"] == "astribot":
+                data_config = LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model=model.config)
 
-    assets_dirs = pathlib.Path(checkpoint_dir) / "assets"
-    norm_stats_path = assets_dirs / "astribot" / "norm_stats.json"
-    data_config_factories = train_config.dataset
-    data_config = None
-    for data_config_factory in data_config_factories:
-        if data_config_factory.type == "astribot":
-            data_config = data_config_factory.create(norm_stats_path, policy_cfg)
-            break
     if data_config is None:
         raise ValueError(f"Data config factory not found for type: astribot")
         
