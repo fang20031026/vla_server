@@ -55,7 +55,7 @@ def train(cfgs):
         model=model,
         train_dataset=train_dataset,
         args=training_args,
-        collator=processor.process_batch,
+        collate_fn=processor.process_batch,
     )
     
     # 6. callback
