@@ -1,12 +1,12 @@
 from transformers import PretrainedConfig, ProcessorMixin, AutoTokenizer
 from third_parts.rynnec.model.videollama3_encoder import Videollama3ImageProcessor
-from typing import Optional, Dict, List, Any
+from typing import Optional, Dict, List, Any, TypeAlias
 from transformers.tokenization_utils_base import TextInput
 from transformers.image_utils import ImageInput
 import torch
 import logging
 from torch.utils.data import default_collate
-from vla.datasets.lerobot_dataset.data_dict import DataDict
+DataDict: TypeAlias = dict[str, Any]
 
 class RynnecVlaProcessorConfig(PretrainedConfig):
     model_type = "rynnec_vla_processor"

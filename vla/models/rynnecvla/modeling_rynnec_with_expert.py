@@ -553,6 +553,7 @@ class RynnecWithExpertModel(PreTrainedModel):
     
     def forward(self, **batch) -> dict:
         """Do a full training forward pass to compute the loss"""
+        import ipdb; ipdb.set_trace()
         noise=None
         time=None
         image_inputs, img_masks, image_tok_pos = batch["image_inputs"], batch["image_masks"], batch["image_tok_pos"]
