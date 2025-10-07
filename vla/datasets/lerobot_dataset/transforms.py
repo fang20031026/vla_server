@@ -10,6 +10,8 @@ from vla.utils import image_tools
 from vla.utils import geometry as _geometry
 from vla.utils import tree as _tree
 from vla.utils import tokenizer as _tokenizer
+from transformers import AutoProcessor
+
 DataDict: TypeAlias = dict[str, Any]
 NormStats: TypeAlias = _normalize.NormStats
 
@@ -177,6 +179,16 @@ class TokenizePrompt(DataTransformFn):
 
         tokens, token_masks = self.tokenizer.tokenize(prompt, state)
         return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks}
+
+
+@dataclasses.dataclass(frozen=True)
+class ProcessorInput(DataTransformFn):
+    processor: AutoProcessor | None
+
+    def __call__(self, data: DataDict) -> DataDict:
+        if self.processor is None:
+            return data
+        return self.processor(data)
 
 @dataclasses.dataclass(frozen=True)
 class ActionIsPad(DataTransformFn):

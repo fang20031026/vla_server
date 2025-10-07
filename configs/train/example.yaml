@@ -1,7 +1,7 @@
 # model args:
 model_name_or_path: "rynnec_with_expert"
 # model_name_or_path: "rdt2"
-model_specific_args:
+model_kwargs:
   chunk_size: 32
 processor_kwargs:
   image_processor_kwargs:
@@ -33,7 +33,6 @@ robot_datasets:
     delta_action_mask: [9, 9, 1, 9, 1, 5]
     # delta_action_mask: [9, 1, 9, 1]
     skip_frames: 0
-
 assets_base_dir: "/kpfs-regular/xavier/norm"
 
 # training args:
@@ -51,7 +50,6 @@ weight_decay: 0.05
 max_grad_norm: 1.0
 learning_rate: !!float "1e-4"
 lr_scheduler_type: "cosine"
-logging_steps: 100
 save_strategy: "steps"
 save_steps: 1000
 save_total_limit: 2
@@ -61,5 +59,8 @@ bf16: true
 remove_unused_columns: false
 output_dir: "/kpfs-regular/xavier/code/checkpoints"
 log_level: "info"
+logging_strategy: "steps"
+logging_steps: 100
+report_to: "wandb"
 overwrite_output_dir: true
 seed: 42

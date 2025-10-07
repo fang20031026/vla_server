@@ -1,84 +1,49 @@
-from typing import Optional, Dict
+from transformers import PretrainedConfig, ProcessorMixin, AutoTokenizer
+from third_parts.rynnec.model.videollama3_encoder import Videollama3ImageProcessor
+from typing import Optional, Dict, List, Any
 from transformers.tokenization_utils_base import TextInput
 from transformers.image_utils import ImageInput
-from transformers.processing_utils import ProcessorMixin
-from abc import ABCMeta
 import torch
-from transformers import AutoTokenizer
-from third_parts.rynnec.model.videollama3_encoder import Videollama3ImageProcessor
 import logging
-from typing import List, Any
 from torch.utils.data import default_collate
 
-CHAT_TEMPLATE = """
-{%- set identifier = 'im' %}
-{% for message in messages %}
-    {% if message['role'] == 'stream' %}
-        {% set identifier = 'stream' %}
-    {% else %}
-        {% set identifier = 'im' %}
-    {% endif %}
-    {% if message['role'] is not none %}
-        {{- '<|' + identifier + '_start|>' + message['role'] + '\n' -}}
-    {% endif %}
-    {% if message['content'] is string %}
-        {{- message['content'] + '<|' + identifier + '_end|>\n' -}}
-    {% else %}
-        {% for content in message['content'] %}
-            {% if content['type'] == 'image' or 'image' in content or 'image_url' in content %}
-                {% if 'time' in content %}
-                    {{- 'Time ' + content['time'] | round(1) | string + 's: ' -}}
-                {% endif %}
-                {{- image_token + '\n' -}}
-            {% elif content['type'] == 'video' or 'video' in content or 'video_url' in content %}
-                {% for i in range(content['num_frames']) %}
-                    {% if 'timestamps' in content %}
-                        {{- 'Time ' + content['timestamps'][i] | round(1) | string + 's:' -}}
-                    {% endif %}
-                    {% if i < content['num_frames'] - 1 %}
-                        {{- image_token + ',' -}}
-                    {% else %}
-                        {{- image_token + '\n' -}}
-                    {% endif %}
-                {% endfor %}
-            {% elif content['type'] == 'text' or 'text' in content %}
-                {{- content['text'] -}}
-            {% endif %}
-        {% endfor %}
-        {% if message['role'] is not none %}
-            {{- '<|' + identifier + '_end|>\n' -}}
-        {% endif %}
-    {% endif %}
-{% endfor %}
-{% if add_generation_prompt %}
-    {{- '<|im_start|>assistant\n' -}}
-    {% if add_think_prompt %}
-        {{- '<think>\n' -}}
-    {% endif %}
-{% endif %}
-"""
+class RynnecVlaProcessorConfig(PretrainedConfig):
+    model_type = "rynnec_vla_processor"
 
-class RynnecVlaProcessor(ProcessorMixin, metaclass=ABCMeta):
-    """
-    Processor for Rynnec VLA.
-    Modified from Videollama3Qwen2Processor
-    """
     def __init__(
         self,
-    ):
-        self.image_processor = Videollama3ImageProcessor.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT")
-        self.tokenizer = AutoTokenizer.from_pretrained("DAMO-NLP-SG/VideoLLaMA3-2B-Image", use_fast=True)
+        vision_model="DAMO-NLP-SG/VL3-SigLIP-NaViT",
+        text_model="DAMO-NLP-SG/VideoLLaMA3-2B-Image",
+        **kwargs):
+        super().__init__(**kwargs)
+        self.vision_model = vision_model
+        self.text_model = text_model
 
-        self.chat_template = CHAT_TEMPLATE
+class RynnecVlaProcessor(ProcessorMixin):
+    attributes = ["image_processor", "tokenizer"]
+    image_processor_class = "Videollama3ImageProcessor"
+    tokenizer_class = ("Qwen2Tokenizer","Qwen2TokenizerFast")
+
+    def __init__(self, image_processor=None, tokenizer=None,
+                 config=None, chat_template=None, **kwargs):
+        super().__init__(image_processor, tokenizer, chat_template, **kwargs)
+        self.config = config or RynnecVlaProcessorConfig()
+        if image_processor is None:
+            self.image_processor = Videollama3ImageProcessor.from_pretrained(self.config.vision_model)
+        if tokenizer is None:
+            self.tokenizer = AutoTokenizer.from_pretrained(self.config.text_model, use_fast=True)
+        
         self.image_token = "<image>"
-        self.tokenizer.add_tokens([self.image_token], special_tokens=True)
+        if self.image_token not in self.tokenizer.get_vocab():
+            self.tokenizer.add_tokens([self.image_token], special_tokens=True)
 
-    def process_text_with_label(
-        self,
-        text: TextInput,
-        image_inputs: Dict[str, Dict[str, torch.Tensor]] = {},
-    ):
-        pass
+    def save_pretrained(self, save_directory, **kwargs):
+        super().save_pretrained(save_directory, **kwargs)
+        self.config.save_pretrained(save_directory)
+
+    @classmethod
+    def register_auto(cls):
+        cls.register_for_auto_class("AutoProcessor")
 
     def process_text(
         self,
@@ -224,3 +189,55 @@ class RynnecVlaProcessor(ProcessorMixin, metaclass=ABCMeta):
         batch["tokenized_prompt"] = input_ids
         batch["tokenized_prompt_mask"] = input_ids.ne(padding_value)
         return batch
+
+CHAT_TEMPLATE = """
+{%- set identifier = 'im' %}
+{% for message in messages %}
+    {% if message['role'] == 'stream' %}
+        {% set identifier = 'stream' %}
+    {% else %}
+        {% set identifier = 'im' %}
+    {% endif %}
+    {% if message['role'] is not none %}
+        {{- '<|' + identifier + '_start|>' + message['role'] + '\n' -}}
+    {% endif %}
+    {% if message['content'] is string %}
+        {{- message['content'] + '<|' + identifier + '_end|>\n' -}}
+    {% else %}
+        {% for content in message['content'] %}
+            {% if content['type'] == 'image' or 'image' in content or 'image_url' in content %}
+                {% if 'time' in content %}
+                    {{- 'Time ' + content['time'] | round(1) | string + 's: ' -}}
+                {% endif %}
+                {{- image_token + '\n' -}}
+            {% elif content['type'] == 'video' or 'video' in content or 'video_url' in content %}
+                {% for i in range(content['num_frames']) %}
+                    {% if 'timestamps' in content %}
+                        {{- 'Time ' + content['timestamps'][i] | round(1) | string + 's:' -}}
+                    {% endif %}
+                    {% if i < content['num_frames'] - 1 %}
+                        {{- image_token + ',' -}}
+                    {% else %}
+                        {{- image_token + '\n' -}}
+                    {% endif %}
+                {% endfor %}
+            {% elif content['type'] == 'text' or 'text' in content %}
+                {{- content['text'] -}}
+            {% endif %}
+        {% endfor %}
+        {% if message['role'] is not none %}
+            {{- '<|' + identifier + '_end|>\n' -}}
+        {% endif %}
+    {% endif %}
+{% endfor %}
+{% if add_generation_prompt %}
+    {{- '<|im_start|>assistant\n' -}}
+    {% if add_think_prompt %}
+        {{- '<think>\n' -}}
+    {% endif %}
+{% endif %}
+"""
+
+
+
+    

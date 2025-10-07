@@ -11,50 +11,56 @@ from transformers import (
     TrainingArguments, HfArgumentParser, AutoConfig, AutoModel, AutoProcessor
 )
 from vla.trainer.config import DataArguments, ModelArguments
-from vla.datasets.dataset import VlaDataset
-
+from vla.datasets import VlaDataset, TransformedDataset
+import vla.datasets.lerobot_dataset.transforms as _transforms
+from vla.utils.utils import init_logging
 
 def train(cfgs):
-    # 1. model
+    # 1. args
     parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
 
-    import ipdb; ipdb.set_trace()
+    # 2. model
     try:
         model = AutoModel.from_pretrained(model_args.model_name_or_path)
     except Exception as e:
         config = AutoConfig.for_model(model_type=model_args.model_name_or_path, **model_args.to_config_kwargs())
         model = AutoModel.from_config(config)
-
-    # 2. data
-    train_dataset = VlaDataset(
-        robot_datasets=data_args.robot_datasets,
-        assets_base_dir=data_args.assets_base_dir,
-        model_config=model.config
-    )
     
     # 3. processor
-    from vla.models.rynnecvla.processor_rynnec_with_expert import RynnecVlaProcessor
-    processor = RynnecVlaProcessor()
+    try:
+        processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
+    except Exception as e:
+        processor = None
 
-    # 4. trainer
+    # 4. data
+    train_dataset = TransformedDataset(
+        dataset=VlaDataset(
+            robot_datasets=data_args.robot_datasets,
+            assets_base_dir=data_args.assets_base_dir,
+            model_config=model.config
+        ),
+        transforms=[_transforms.ProcessorInput(processor)]
+    )
+
+    # 5. trainer
     trainer = VlaTrainer(
         model=model,
         train_dataset=train_dataset,
         args=training_args,
-        data_collator=processor.process_batch if processor is not None else None,
     )
     
-    # 添加各种回调函数
+    # 6. callback
     trainer.add_callback(DataArgsSaveCallback(
         data_args=data_args,
     ))
     
-    # 6. train
+    # 8. train
     trainer.train()
 
 
 def main(args):
+
     config_path = args.config_path
     task_name = Path(config_path).stem
     print(f"Task name: {task_name}")
@@ -69,12 +75,15 @@ def main(args):
     cfgs["logging_dir"] = cfgs["output_dir"]
     cfgs["assets_base_dir"] = f"{cfgs['assets_base_dir']}/{task_name}"
     
-    # 处理 resume 参数
+    # resume from checkpoint
     cfgs["resume_from_checkpoint"] = args.resume_from_checkpoint
     if args.resume_from_checkpoint == "latest":
         cfgs["resume_from_checkpoint"] = True
     
-    # 
+    # logging
+    init_logging(cfgs["logging_dir"])
+    
+    # train
     train(cfgs)
 
 
