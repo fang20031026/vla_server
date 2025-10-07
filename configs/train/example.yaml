@@ -1,15 +1,16 @@
 # model args:
 model_name_or_path: "rynnec_with_expert"
+processor_name_or_path: "/kpfs-regular/xavier/code/processors/rynnecvlaprocessor"
 # model_name_or_path: "rdt2"
 model_kwargs:
   chunk_size: 32
-processor_kwargs:
-  image_processor_kwargs:
-    size: 224
-    do_resize: true
-    do_center_crop: true
-    crop_size: 224
-  tokenizer_text_kwargs:
+# processor_kwargs:
+#   image_processor_kwargs:
+#     size: 224
+#     do_resize: true
+#     do_center_crop: true
+#     crop_size: 224
+#   tokenizer_text_kwargs:
 
 # dataset args:
 robot_datasets:

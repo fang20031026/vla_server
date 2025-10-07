@@ -2,7 +2,7 @@
 
 export HF_HOME=/kpfs-regular/xavier/cache/hf
 export CUDA_HOME=/usr/local/cuda-12.4
-export NCCL_DEBUG=INFO
+# export NCCL_DEBUG=INFO
 export PYTHONWARNINGS="ignore:The video decoding and encoding capabilities of torchvision are deprecated:UserWarning"
 export WANDB_API_KEY=bd0811ac3e7bca9e697c08948cc360cd5f3ec570
 export WANDB_DIR=/kpfs-regular/xavier/wandb

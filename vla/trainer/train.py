@@ -28,10 +28,17 @@ def train(cfgs):
         model = AutoModel.from_config(config)
     
     # 3. processor
-    try:
-        processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
-    except Exception as e:
-        processor = None
+    from third_parts.rynnec.model.videollama3_encoder import Videollama3ImageProcessor
+    from transformers import AutoTokenizer
+    from vla.models.rynnecvla.processor_rynnec_with_expert import RynnecVlaProcessorConfig, RynnecVlaProcessor
+    image_processor = Videollama3ImageProcessor.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT")
+    tokenizer = AutoTokenizer.from_pretrained("DAMO-NLP-SG/VideoLLaMA3-2B-Image", use_fast=True)
+    config = RynnecVlaProcessorConfig()
+    processor = RynnecVlaProcessor(image_processor=image_processor, tokenizer=tokenizer, config=config)
+    # try:
+    #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
+    # except Exception as e:
+    #     processor = None
 
     # 4. data
     train_dataset = TransformedDataset(
