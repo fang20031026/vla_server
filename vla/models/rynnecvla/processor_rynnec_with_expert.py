@@ -133,7 +133,6 @@ class RynnecVlaProcessor(ProcessorMixin):
         return image_inputs
 
     def __call__(self, data: DataDict) -> DataDict:
-        results = DataDict()  
         image_inputs = self.process_images(
                 images=data["images"],
                 merge_size=2,
@@ -141,10 +140,10 @@ class RynnecVlaProcessor(ProcessorMixin):
                 return_tensors="pt",
             )
         input_ids, image_tok_pos = self.process_text(data["prompt"], image_inputs)
-        results["input_ids"] = input_ids
-        results["image_tok_pos"] = image_tok_pos
-        results["image_inputs"] = image_inputs
-        return results
+        data["input_ids"] = input_ids
+        data["image_tok_pos"] = image_tok_pos
+        data["image_inputs"] = image_inputs
+        return data
     
     def process_batch(self, examples: Sequence[Dict]) -> Dict[str, torch.Tensor]:
         batch = {}
