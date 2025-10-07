@@ -6,6 +6,7 @@ from transformers.image_utils import ImageInput
 import torch
 import logging
 from torch.utils.data import default_collate
+from vla.datasets.lerobot_dataset.data_dict import DataDict
 
 class RynnecVlaProcessorConfig(PretrainedConfig):
     model_type = "rynnec_vla_processor"
@@ -131,22 +132,24 @@ class RynnecVlaProcessor(ProcessorMixin):
             image_inputs[key] = self.image_processor(images=img, merge_size=merge_size, **kwargs)
         return image_inputs
 
-
-    def __call__(self,
-        text: TextInput,
-        images: Dict[str, ImageInput] = {},
-        merge_size: Optional[int] = 1,
-    ):
-        
+    def __call__(self, data: DataDict) -> DataDict:
+        results = DataDict()  
         image_inputs = self.process_images(
-                images=images,
-                merge_size=merge_size,
+                images=data["images"],
+                merge_size=self.merge_size,
                 do_rescale=False,
                 return_tensors="pt",
             )
-        
-        input_ids, image_tok_pos = self.process_text(text, image_inputs)
-        return input_ids, image_inputs, image_tok_pos
+        input_ids, image_tok_pos = self.process_text(data["prompt"], image_inputs)
+        results["input_ids"] = input_ids
+        results["image_tok_pos"] = image_tok_pos
+        results["image_inputs"] = image_inputs
+
+        results["pad_token_id"] = self.tokenizer.pad_token_id
+        results["image_masks"] = image_inputs["pixel_values"].ne(self.tokenizer.pad_token_id)
+        results["tokenized_prompt"] = input_ids
+        results["tokenized_prompt_mask"] = input_ids.ne(self.tokenizer.pad_token_id)
+        return results
 
     def process_batch(self, examples: List[Dict[str, Any]]) -> Dict[str, Any]:
         batch: Dict = {}

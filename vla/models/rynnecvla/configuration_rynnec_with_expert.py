@@ -21,6 +21,7 @@ class RynnecWithExpertConfig(PretrainedConfig):
         train_expert_only: bool = True,
         attention_implementation: str = "eager",
         precision: str = "bfloat16",
+        **kwargs,
         ):
         self.model_size = model_size
         self.max_action_dim = max_action_dim
@@ -156,4 +157,4 @@ class RynnecWithExpertConfig(PretrainedConfig):
         else:
             raise ValueError(f"Invalid model size: {model_size}, expected 2B or 7B")
 
-        super().__init__()
+        super().__init__(**kwargs)

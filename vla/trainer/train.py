@@ -71,6 +71,7 @@ def main(args):
     repo_root = Path(__file__).resolve().parents[2]
     cfgs.setdefault("output_dir", str(repo_root / "outputs"))
     cfgs.setdefault("assets_base_dir", str(repo_root / "assets"))
+    cfgs.setdefault("run_name", task_name)
     cfgs["output_dir"] = f"{cfgs['output_dir']}/{task_name}"
     cfgs["logging_dir"] = cfgs["output_dir"]
     cfgs["assets_base_dir"] = f"{cfgs['assets_base_dir']}/{task_name}"

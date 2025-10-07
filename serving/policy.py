@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from serving import base_policy as _base_policy
 from typing_extensions import override
 from vla.datasets.lerobot_data import transforms as _transforms
-from vla.training.pretrained import PreTrainedPolicy
 from vla.utils.tree import tree_map
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
@@ -72,7 +71,7 @@ def to_torch_singleton_batch(
 class Policy(BasePolicy):
     def __init__(
         self,
-        model: PreTrainedPolicy,
+        model: AutoModel,
         *,
         seed: int = 0,
         transforms: Sequence[_transforms.DataTransformFn] = (),

@@ -1,10 +1,17 @@
+#!/bin/bash
+
 export HF_HOME=/kpfs-regular/xavier/cache/hf
 export CUDA_HOME=/usr/local/cuda-12.4
-#export NCCL_DEBUG=INFO
+export NCCL_DEBUG=INFO
 export PYTHONWARNINGS="ignore:The video decoding and encoding capabilities of torchvision are deprecated:UserWarning"
+export WANDB_API_KEY=bd0811ac3e7bca9e697c08948cc360cd5f3ec570
 export WANDB_DIR=/kpfs-regular/xavier/wandb
 
-source /kpfs-regular/xavier/miniconda3/bin/activate debug
+export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
+export CONDA_ENV=debug
+
+source $CONDA_PREFIX
+conda activate $CONDA_ENV
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -13,6 +20,5 @@ cd "$REPO_ROOT"
 accelerate launch \
   --config_file configs/runtime/node_config.yaml \
   vla/trainer/train.py\
-  --config_path /kpfs-regular/xavier/code/debug/vla/configs/train/example.yaml \
-  # --resume 
-  
+  --config_path configs/train/example.yaml \
+  # --resume_from_checkpoint 
