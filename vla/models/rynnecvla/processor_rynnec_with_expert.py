@@ -1,6 +1,6 @@
 from transformers import PretrainedConfig, ProcessorMixin, AutoTokenizer
 from third_parts.rynnec.model.videollama3_encoder import Videollama3ImageProcessor
-from typing import Optional, Dict, List, Any, TypeAlias
+from typing import Optional, Dict, List, Any, TypeAlias, Sequence
 from transformers.tokenization_utils_base import TextInput
 from transformers.image_utils import ImageInput
 import torch
@@ -141,14 +141,48 @@ class RynnecVlaProcessor(ProcessorMixin):
                 return_tensors="pt",
             )
         input_ids, image_tok_pos = self.process_text(data["prompt"], image_inputs)
- 
+        results["input_ids"] = input_ids
         results["image_tok_pos"] = image_tok_pos
         results["image_inputs"] = image_inputs
-
-        padding_value = self.tokenizer.pad_token_id
-        results["tokenized_prompt"] = torch.nn.utils.rnn.pad_sequence(input_ids, batch_first=True, padding_value=padding_value)
-        results["tokenized_prompt_mask"] = results["tokenized_prompt"].ne(padding_value)
         return results
+    
+    def process_batch(self, examples: Sequence[Dict]) -> Dict[str, torch.Tensor]:
+        batch = {}
+        if len(examples) == 0:
+            return batch
+        
+        example = examples[0]
+        for key in examples[0].keys():
+            if key == "image_inputs" or key == "input_ids":
+                continue
+            batch[key] = default_collate([exp[key] for exp in examples])
+        
+        if "image_inputs" in example:
+            keys_ref = set(example["image_inputs"].keys())
+            batch_image_inputs: Dict[str, Dict[str, torch.Tensor]] = {}
+            for cam_key in keys_ref:
+                items = [exp["image_inputs"][cam_key] for exp in examples]
+
+                device = items[0]["pixel_values"].device
+                pixel_values = torch.cat([it["pixel_values"].to(device) for it in items], dim=0)
+                grid_sizes   = torch.cat([it["grid_sizes"].to(device) for it in items], dim=0)
+                merge_sizes  = torch.cat([it["merge_sizes"].to(device) for it in items], dim=0)
+                batch_image_inputs[cam_key] = {
+                    "pixel_values": pixel_values.contiguous(),
+                    "grid_sizes": grid_sizes.contiguous(),
+                    "merge_sizes": merge_sizes.contiguous(),
+                }
+
+            batch["image_inputs"] = batch_image_inputs
+        
+        input_ids = [exp["input_ids"] for exp in examples]
+        padding_value = self.tokenizer.pad_token_id
+        input_ids = torch.nn.utils.rnn.pad_sequence(input_ids, batch_first=True, padding_value=padding_value)
+        batch["tokenized_prompt"] = input_ids
+        batch["tokenized_prompt_mask"] = input_ids.ne(padding_value)
+
+        return batch
+
 
 CHAT_TEMPLATE = """
 {%- set identifier = 'im' %}
