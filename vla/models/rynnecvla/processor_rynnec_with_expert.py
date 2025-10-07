@@ -136,7 +136,7 @@ class RynnecVlaProcessor(ProcessorMixin):
         results = DataDict()  
         image_inputs = self.process_images(
                 images=data["images"],
-                merge_size=self.merge_size,
+                merge_size=2,
                 do_rescale=False,
                 return_tensors="pt",
             )
