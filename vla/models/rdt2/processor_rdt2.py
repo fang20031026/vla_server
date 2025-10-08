@@ -2,6 +2,7 @@ from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin
 from vla.models.rdt2.vqvae.multivqvae import MultiVQVAE
 from vla.models.rdt2.normalizer import LinearNormalizer
 from abc import ABCMeta
+import numpy as np
 import torch
 from typing import Dict, Sequence, Any, TypeAlias
 
@@ -57,49 +58,36 @@ class RDT2Processor(ProcessorMixin):
         """
         处理单个样本，返回包含处理结果的字典
         """
-        # 1. 处理图像：合并左右手腕图像
         image = [data["images"][cam] for cam in ["left wrist", "right wrist"]]
-        image = torch.cat(image, dim=1)  # (H, W * 2, C)
+        image = np.concatenate(image, axis=1)  # (H, W * 2, C)
         
-        # 2. 处理动作：编码为token
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": data["prompt"]},
+                ],
+            }
+        ]
         if "actions" in data:
             data["actions"] = self.normalizer["action"].normalize(data["actions"]).detach()
-            action_token = self.action_tokenizer.encode(data["actions"].detach().unsqueeze(0)).squeeze(0)  # 27
+            action_token = self.action_tokenizer.encode(data["actions"].unsqueeze(0)).squeeze(0)  # 27
             action_input_ids = self.vlprocessor.tokenizer.vocab_size - (action_token + 1)
-
-            # 3. 构建消息模板
-            messages = [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image"},
-                        {"type": "text", "text": data["prompt"]},
-                    ],
-                },
+            messages.append(
                 {
                     "role": "assistant",
                     "content": [
                         {"type": "text", "text": f"<|quad_start|>{'<action>' * len(action_input_ids)}<|quad_end|>"}
                     ],
                 },
-            ]
-        else:
-            messages = [
-                {
-                    "role": "user",
-                    "content": [{"type": "image"}, {"type": "text", "text": data["prompt"]}],
-                }
-            ]
+            )
 
-        # 4. 应用聊天模板
         text = self.vlprocessor.apply_chat_template(messages, add_generation_prompt=False)
-
-        # 5. 使用vlprocessor处理文本和图像
         processed = self.vlprocessor(text=[text.strip()], images=[[image]], return_tensors="pt", padding=True)
         
-        # 6. 替换action token为实际的action ids
         if "actions" in data:
-            input_ids = processed["input_ids"][0]  # 取第一个（也是唯一一个）样本
+            input_ids = processed["input_ids"][0]
             action_idx = (
                 input_ids
                 == self.vlprocessor.tokenizer.additional_special_tokens_ids[
@@ -108,11 +96,9 @@ class RDT2Processor(ProcessorMixin):
             )
             input_ids[action_idx] = action_input_ids
         
-            # 7. 创建labels
             labels = input_ids.clone()
             labels[labels == self.vlprocessor.tokenizer.pad_token_id] = -100
         
-            # 8. 设置assistant之前的token为-100（不计算loss）
             assistant_marker = "assistant"
             assistant_marker_id = self.vlprocessor.tokenizer.convert_tokens_to_ids(assistant_marker)
         
@@ -123,16 +109,13 @@ class RDT2Processor(ProcessorMixin):
                 # TODO(bangguo): inspect the occurrence of this error
                 start_index = len(input_ids_list)
             labels[:start_index - 1] = -100
+            data["labels"] = labels.unsqueeze(0)
             
-        # 9. 返回处理结果
-        result = DataDict()
-        result["input_ids"] = input_ids.unsqueeze(0)  # 保持batch维度
-        result["attention_mask"] = processed["attention_mask"]
-        result["pixel_values"] = processed["pixel_values"]
-        if "actions" in data:
-            result["labels"] = labels.unsqueeze(0)  # 保持batch维度
-        
-        return result
+        data["input_ids"] = input_ids.unsqueeze(0)
+        data["attention_mask"] = processed["attention_mask"]
+        data["pixel_values"] = processed["pixel_values"]
+
+        return data
         
     def process_batch(self, examples: Sequence[Dict]) -> Dict[str, torch.Tensor]:
         """

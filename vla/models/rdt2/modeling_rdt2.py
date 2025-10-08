@@ -1198,6 +1198,7 @@ class RDT2Model(PreTrainedModel):
             return self.select_action_vq(batch)
 
     def forward(self, **batch: dict[str, Tensor]) -> tuple[Tensor, dict[str, Tensor]]:
+        import ipdb; ipdb.set_trace()
         if self.config.use_fm_expert:
             return self.forward_fm(**batch)
         else:
