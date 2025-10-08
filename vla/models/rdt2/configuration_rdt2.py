@@ -17,7 +17,8 @@ class RDT2Config(PretrainedConfig):
         max_state_dim: int = 20,
         max_action_dim: int = 20,
         selected_layers: Optional[List[int]] = None,
-        normalizer_path: str = ""
+        normalizer_path: str = "",
+        **kwargs,
     ):
         self.use_fm_expert = use_fm_expert
         self.n_obs_steps = n_obs_steps
@@ -78,4 +79,4 @@ class RDT2Config(PretrainedConfig):
         )
         self.qwen2_5_vlconfig.attn_implementation = "flash_attention_2"
         self.qwen2_5_vlconfig._attn_implementation_autoset = False
-        super().__init__()
+        super().__init__(**kwargs)

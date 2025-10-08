@@ -4,6 +4,7 @@
 model_name_or_path: "rdt2"
 model_kwargs:
   chunk_size: 24
+  normalizer_path: "/kpfs-regular/xavier/code/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
 # processor_kwargs:
 #   image_processor_kwargs:
 #     size: 224
