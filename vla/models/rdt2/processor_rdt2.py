@@ -1,4 +1,4 @@
-from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin
+from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin, Qwen2_5_VLProcessor
 from vla.models.rdt2.vqvae.multivqvae import MultiVQVAE
 from vla.models.rdt2.normalizer import LinearNormalizer
 from abc import ABCMeta
@@ -84,9 +84,14 @@ class RDT2Processor(ProcessorMixin):
             )
 
         text = self.vlprocessor.apply_chat_template(messages, add_generation_prompt=False)
-        processed = self.vlprocessor(text=[text.strip()], images=[[image]], return_tensors="pt", padding=True)
-        # 始终拿到 input_ids（无动作分支也需要）
-        input_ids = processed["input_ids"][0]
+        print("text",text.strip())
+        processed = self.vlprocessor(text.strip(), images=image, return_tensors="pt", padding=True)
+
+        print("processed keys",processed.keys())
+        for key in processed.keys():
+            print(key, processed[key].shape)
+
+        input_ids = processed["input_ids"]
         
         if "actions" in data:
 
