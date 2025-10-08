@@ -3,7 +3,7 @@
 # processor_name_or_path: "/kpfs-regular/xavier/code/processors/rynnecvlaprocessor"
 model_name_or_path: "rdt2"
 model_kwargs:
-  # chunk_size: 32
+  chunk_size: 24
 # processor_kwargs:
 #   image_processor_kwargs:
 #     size: 224
