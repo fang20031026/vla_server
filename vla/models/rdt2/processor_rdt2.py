@@ -13,13 +13,11 @@ class RDT2ProcessorConfig(PretrainedConfig):
         self,
         vl_model="Qwen/Qwen2.5-VL-7B-Instruct",
         action_model="robotics-diffusion-transformer/RVQActionTokenizer",
+        normalizer_path="/kpfs-regular/xavier/code/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt",
         **kwargs):
         super().__init__(**kwargs)
         self.vl_model = vl_model
         self.action_model = action_model
-
-    def save_pretrained(self, save_directory, **kwargs):
-        super().save_pretrained(save_directory, **kwargs)
 
 class RDT2Processor(ProcessorMixin):
     attributes = ["vlprocessor"]
