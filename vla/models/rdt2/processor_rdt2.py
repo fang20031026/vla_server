@@ -16,20 +16,25 @@ class RDT2ProcessorConfig(PretrainedConfig):
         super().save_pretrained(save_directory, **kwargs)
 
 class RDT2Processor(ProcessorMixin):
-    attributes = ["vlprocessor", "action_tokenizer", "normalizer"]
+    attributes = ["vlprocessor"]
     vlprocessor_class = "Qwen2_5_VLProcessor"
-    action_tokenizer_class = "MultiVQVAE"
-    normalizer_class = "LinearNormalizer"
 
     def __init__(self, vlprocessor=None, action_tokenizer=None, normalizer=None, config=None, **kwargs):
-        super().__init__(vlprocessor, action_tokenizer, normalizer, **kwargs)
+        # 仅将 vlprocessor 交给 ProcessorMixin 做类型管理，
+        # 自定义组件在本类中自行管理，避免 transformers 的类型校验报错
+        super().__init__(vlprocessor, **kwargs)
         self.config = config or RDT2ProcessorConfig()
         if vlprocessor is None:
             self.vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
+        # 自行管理自定义组件的实例化
         if action_tokenizer is None:
             self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
+        else:
+            self.action_tokenizer = action_tokenizer
         if normalizer is None:
             self.normalizer = LinearNormalizer.load(self.config.normalizer_path)
+        else:
+            self.normalizer = normalizer
         self.action_token = "<action>"
         if self.action_token not in self.vlprocessor.tokenizer.get_vocab():
             self.vlprocessor.tokenizer.add_special_tokens(
