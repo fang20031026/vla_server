@@ -29,3 +29,4 @@ class ModelArguments:
 class DataArguments:
     robot_datasets: List[Dict[str, Any]] = field(default_factory=list)
     assets_base_dir: pathlib.Path = field(default_factory=pathlib.Path)
+    skip_norm: bool = False
