@@ -1138,59 +1138,6 @@ class RDTRunner(
     def forward(self, *args, **kwargs) -> torch.Tensor:
         return self.compute_loss(*args, **kwargs)
 
-def get_qwen2_5_vlconfig():
-    qwen2_5_vlconfig = Qwen2_5_VLConfig(
-        architectures=["Qwen2_5_VLForConditionalGeneration"],
-        hidden_act="silu",
-        hidden_size=3584,
-        intermediate_size=18944,
-        num_attention_heads=28,
-        num_key_value_heads=4,
-        num_hidden_layers=28,
-        max_position_embeddings=128000,
-        max_window_layers=28,
-        bos_token_id=151643,
-        eos_token_id=151645,
-        image_token_id=151655,
-        video_token_id=151656,
-        vision_token_id=151654,
-        vision_start_token_id=151652,
-        vision_end_token_id=151653,
-        vocab_size=152064,
-        rope_theta=1_000_000.0,
-        rope_scaling={"mrope_section":[16,24,24], "rope_type":"default", "type":"default"},
-        rms_norm_eps=1e-6,
-        attention_dropout=0.0,
-        initializer_range=0.02,
-        sliding_window=32768,
-        use_cache=False,
-        use_sliding_window=False,
-        torch_dtype="bfloat16",
-        vision_config={
-            "depth": 32,
-            "fullatt_block_indexes": [7, 15, 23, 31],
-            "hidden_act": "silu",
-            "hidden_size": 1280,
-            "in_channels": 3,
-            "in_chans": 3,
-            "intermediate_size": 3420,
-            "model_type": "qwen2_5_vl",
-            "num_heads": 16,
-            "out_hidden_size": 3584,
-            "patch_size": 14,
-            "spatial_merge_size": 2,
-            "spatial_patch_size": 14,
-            "temporal_patch_size": 2,
-            "tokens_per_second": 2,
-            "torch_dtype": "bfloat16",
-            "window_size": 112
-        }
-    )
-    # qwen2_5_vlconfig.attn_implementation = "flash_attention_2"
-    # qwen2_5_vlconfig._attn_implementation_autoset = False
-
-    return qwen2_5_vlconfig
-
 class RDT2Model(PreTrainedModel):
     """
     A wrapper class for RDT2 to be used as a policy model.
@@ -1208,15 +1155,13 @@ class RDT2Model(PreTrainedModel):
         #     attn_implementation="flash_attention_2",
         #     torch_dtype=torch.bfloat16,
         # )
-        self.vlm = Qwen2_5_VLForConditionalGeneration(config=get_qwen2_5_vlconfig())
+        self.vlm = Qwen2_5_VLForConditionalGeneration(config=self.config.qwen2_5_vlconfig)
 
         if self.config.use_fm_expert:
             self.vlm.eval()
             for param in self.vlm.parameters():
                 param.requires_grad = False
-            self.policy = RDTRunner.from_pretrained("robotics-diffusion-transformer/RDT2-FM")
-  
-        
+            self.action_expert = RDTRunner.from_pretrained("robotics-diffusion-transformer/RDT2-FM")
 
     # def apply_lora(self, model, lora_config):
     #     if lora_config.target_modules is None:
@@ -1252,11 +1197,11 @@ class RDT2Model(PreTrainedModel):
         else:
             return self.select_action_vq(batch)
 
-    def forward(self, batch: dict[str, Tensor]) -> tuple[Tensor, dict[str, Tensor]]:
+    def forward(self, **batch: dict[str, Tensor]) -> tuple[Tensor, dict[str, Tensor]]:
         if self.config.use_fm_expert:
-            return self.forward_fm(batch)
+            return self.forward_fm(**batch)
         else:
-            return self.forward_vq(batch)
+            return self.forward_vq(**batch)
 
     def select_action_vq(self, batch: dict[str, Tensor]) -> Tensor:
         if getattr(self, "vl_processor", None) is None:
@@ -1343,14 +1288,11 @@ class RDT2Model(PreTrainedModel):
         
         return trajectory
 
-    def forward_vq(self, batch: dict[str, Tensor]) -> tuple[Tensor, dict[str, Tensor]]:
-        loss_dict = {}
+    def forward_vq(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
         output = self.vlm(**batch)
-        loss = output.loss
-        loss_dict["ce_loss"] = loss
-        return loss, loss_dict
+        return output
 
-    def forward_fm(self, batch: dict[str, Tensor]) -> Tensor:
+    def forward_fm(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
         with torch.no_grad():
             image_embeds = None
             lang_attn_mask = batch["vision_language_model_inputs"]["attention_mask"].to(dtype=torch.bool)
@@ -1369,7 +1311,7 @@ class RDT2Model(PreTrainedModel):
                 vlang_kv_cache = [
                     outputs.past_key_values[selected_layers]]
         
-        loss = self.policy(
+        loss = self.action_expert(
             lang_kv_cache=vlang_kv_cache,
             lang_attn_mask=lang_attn_mask,
             img_tokens=image_embeds,
@@ -1377,9 +1319,11 @@ class RDT2Model(PreTrainedModel):
             action_gt=batch["actions"],
         )
 
-        loss_dict = {"mse_loss": loss}
+        outputs = {
+            "loss": loss,
+        }
 
-        return loss, loss_dict
+        return outputs
 
     def prepare_vl_inputs(self, batch: dict[str, Tensor]):
         image = [batch["images"][cam].squeeze(0) for cam in ("left wrist", "right wrist")]
