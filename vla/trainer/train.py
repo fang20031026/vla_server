@@ -41,7 +41,7 @@ def train(cfgs):
     config = RDT2ProcessorConfig()
     vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
     action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-    normalizer = LinearNormalizer.load(model_args.processor_kwargs.normalizer_path)
+    normalizer = LinearNormalizer.load(model_args.processor_kwargs["normalizer_path"])
     processor = RDT2Processor(config=config, vlprocessor=vlprocessor, action_tokenizer=action_tokenizer, normalizer=normalizer)
     # try:
     #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
