@@ -37,10 +37,12 @@ def train(cfgs):
     # processor = RynnecVlaProcessor(image_processor=image_processor, tokenizer=tokenizer, config=config)
     from vla.models.rdt2.processor_rdt2 import RDT2ProcessorConfig, RDT2Processor
     from vla.models.rdt2.vqvae.multivqvae import MultiVQVAE
+    from vla.models.rdt2.normalizer import LinearNormalizer
     config = RDT2ProcessorConfig()
     vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
     action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-    processor = RDT2Processor(config=config, vlprocessor=vlprocessor, action_tokenizer=action_tokenizer)
+    normalizer = LinearNormalizer.load(model_args.processor_kwargs.normalizer_path)
+    processor = RDT2Processor(config=config, vlprocessor=vlprocessor, action_tokenizer=action_tokenizer, normalizer=normalizer)
     # try:
     #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
     # except Exception as e:

@@ -17,7 +17,7 @@ class RDT2ProcessorConfig(PretrainedConfig):
 
 class RDT2Processor(ProcessorMixin):
     attributes = ["vlprocessor", "action_tokenizer", "normalizer"]
-    vlprocessor_class = "AutoProcessor"
+    vlprocessor_class = "Qwen2_5_VLProcessor"
     action_tokenizer_class = "MultiVQVAE"
     normalizer_class = "LinearNormalizer"
 
