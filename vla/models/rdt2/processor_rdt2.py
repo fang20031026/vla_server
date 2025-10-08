@@ -36,9 +36,9 @@ class RDT2Processor(ProcessorMixin):
         else:
             self._action_tokenizer = action_tokenizer
         if normalizer is None:
-            self.normalizer = LinearNormalizer.load(self.config.normalizer_path)
+            self._normalizer = LinearNormalizer.load(self.config.normalizer_path)
         else:
-            self.normalizer = normalizer
+            self._normalizer = normalizer
         self.action_token = "<action>"
         if self.action_token not in self.vlprocessor.tokenizer.get_vocab():
             self.vlprocessor.tokenizer.add_special_tokens(
@@ -47,7 +47,7 @@ class RDT2Processor(ProcessorMixin):
             )
 
         self._action_tokenizer.eval()
-        self.normalizer.eval()
+        self._normalizer.eval()
 
     def save_pretrained(self, save_directory, **kwargs):
         super().save_pretrained(save_directory, **kwargs)
@@ -78,7 +78,7 @@ class RDT2Processor(ProcessorMixin):
             ]
             
             if "actions" in example:
-                action = self.normalizer["action"].normalize(example["actions"]).detach()
+                action = self._normalizer["action"].normalize(example["actions"]).detach()
                 action_token = self._action_tokenizer.encode(action.unsqueeze(0)).squeeze(0)  # 27
                 action_input_ids = self.vlprocessor.tokenizer.vocab_size - (action_token + 1)
                 messages.append(
