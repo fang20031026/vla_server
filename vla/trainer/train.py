@@ -49,22 +49,28 @@ def train(cfgs):
     #     processor = None
 
     # 4. data
-    train_dataset = TransformedDataset(
-        dataset=VlaDataset(
-            robot_datasets=data_args.robot_datasets,
-            assets_base_dir=data_args.assets_base_dir,
-            skip_norm=data_args.skip_norm,
-            model_config=model.config
-        ),
-        transforms=[_transforms.ProcessorInput(processor)]
+    train_dataset=VlaDataset(
+        robot_datasets=data_args.robot_datasets,
+        assets_base_dir=data_args.assets_base_dir,
+        skip_norm=data_args.skip_norm,
+        model_config=model.config
     )
+    # train_dataset = TransformedDataset(
+    #     dataset=VlaDataset(
+    #         robot_datasets=data_args.robot_datasets,
+    #         assets_base_dir=data_args.assets_base_dir,
+    #         skip_norm=data_args.skip_norm,
+    #         model_config=model.config
+    #     ),
+    #     transforms=[_transforms.ProcessorInput(processor)]
+    # )
 
     # 5. trainer
     trainer = VlaTrainer(
         model=model,
         train_dataset=train_dataset,
         args=training_args,
-        data_collator=processor.process_batch,
+        data_collator=processor,
     )
     
     # 6. callback
