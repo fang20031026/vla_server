@@ -1,10 +1,10 @@
-from transformers import AutoProcessor
+from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin
 from vla.models.rdt2.vqvae.multivqvae import MultiVQVAE
-from vla.models.rdt2.processor import ProcessorMixin
+from vla.models.rdt2.normalizer import LinearNormalizer
 from abc import ABCMeta
 import torch
 from typing import Dict, Sequence, Any, TypeAlias
-from transformers.tokenization_utils_base import PretrainedConfig
+
 DataDict: TypeAlias = dict[str, Any]
 
 class RDT2ProcessorConfig(PretrainedConfig):
@@ -16,25 +16,29 @@ class RDT2ProcessorConfig(PretrainedConfig):
         super().save_pretrained(save_directory, **kwargs)
 
 class RDT2Processor(ProcessorMixin):
-    attributes = ["vlprocessor", "action_tokenizer"]
+    attributes = ["vlprocessor", "action_tokenizer", "normalizer"]
     vlprocessor_class = "AutoProcessor"
     action_tokenizer_class = "MultiVQVAE"
+    normalizer_class = "LinearNormalizer"
 
-    def __init__(self, vlprocessor=None, action_tokenizer=None, config=None, **kwargs):
-        super().__init__(vlprocessor, action_tokenizer, **kwargs)
+    def __init__(self, vlprocessor=None, action_tokenizer=None, normalizer=None, config=None, **kwargs):
+        super().__init__(vlprocessor, action_tokenizer, normalizer, **kwargs)
         self.config = config or RDT2ProcessorConfig()
         if vlprocessor is None:
             self.vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
         if action_tokenizer is None:
             self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-        
+        if normalizer is None:
+            self.normalizer = LinearNormalizer.load(self.config.normalizer_path)
         self.action_token = "<action>"
         if self.action_token not in self.vlprocessor.tokenizer.get_vocab():
             self.vlprocessor.tokenizer.add_special_tokens(
                 {"additional_special_tokens": [self.action_token]},
                 replace_additional_special_tokens=False,
             )
+
         self.action_tokenizer.eval()
+        self.normalizer.eval()
 
     def save_pretrained(self, save_directory, **kwargs):
         super().save_pretrained(save_directory, **kwargs)
@@ -54,6 +58,7 @@ class RDT2Processor(ProcessorMixin):
         
         # 2. 处理动作：编码为token
         if "actions" in data:
+            data["actions"] = self.normalizer["action"].normalize(data["actions"]).detach()
             action_token = self.action_tokenizer.encode(data["actions"].detach().unsqueeze(0)).squeeze(0)  # 27
             action_input_ids = self.vlprocessor.tokenizer.vocab_size - (action_token + 1)
 
