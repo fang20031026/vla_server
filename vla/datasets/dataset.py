@@ -54,12 +54,14 @@ class VlaDataset(Dataset):
         model_config: PretrainedConfig,
         assets_base_dir: str = None,
         robot_datasets: List[Dict[str, Any]] = None,
+        skip_norm: bool = False,
         *,
         compute_norm_stats: bool = False,
     ):
         self.model_config = model_config
         self.assets_base_dir = assets_base_dir
         self.compute_norm_stats = compute_norm_stats
+        self.skip_norm = skip_norm
         if robot_datasets is not None:
             self.robot_datasets = robot_datasets
             self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.assets_base_dir, self.model_config)
@@ -144,7 +146,8 @@ class VlaDataset(Dataset):
                 *data_config.data_transforms.inputs,
             ]
             if not self.compute_norm_stats:
-                transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
+                if not self.skip_norm:
+                    transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
                 transforms_list.extend([*data_config.model_transforms.inputs])
 
             dataset = TransformedDataset(dataset, transforms_list)

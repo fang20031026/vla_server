@@ -36,6 +36,7 @@ robot_datasets:
     delta_action_mask: [9, 1, 9, 1]
     skip_frames: 0
 assets_base_dir: "/kpfs-regular/xavier/norm"
+skip_norm: true
 
 # training args:
 deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json"
