@@ -85,9 +85,11 @@ class RDT2Processor(ProcessorMixin):
 
         text = self.vlprocessor.apply_chat_template(messages, add_generation_prompt=False)
         processed = self.vlprocessor(text=[text.strip()], images=[[image]], return_tensors="pt", padding=True)
+        # 始终拿到 input_ids（无动作分支也需要）
+        input_ids = processed["input_ids"][0]
         
         if "actions" in data:
-            input_ids = processed["input_ids"][0]
+
             action_idx = (
                 input_ids
                 == self.vlprocessor.tokenizer.additional_special_tokens_ids[
@@ -114,27 +116,28 @@ class RDT2Processor(ProcessorMixin):
         data["input_ids"] = input_ids.unsqueeze(0)
         data["attention_mask"] = processed["attention_mask"]
         data["pixel_values"] = processed["pixel_values"]
-
         return data
         
     def process_batch(self, examples: Sequence[Dict]) -> Dict[str, torch.Tensor]:
         """
         批量处理多个已处理的样本，主要负责对齐和合并操作
         """
-        # 批量对齐和合并
-        batch = {}
-        for key in examples[0].keys():
-            if key in ["input_ids", "labels"]:
-                # 对于需要padding的序列，使用pad_sequence
-                sequences = [example[key].squeeze(0) for example in examples]
-                batch[key] = torch.nn.utils.rnn.pad_sequence(
-                    sequences, 
-                    batch_first=True, 
-                    padding_value=self.vlprocessor.tokenizer.pad_token_id if key == "input_ids" else -100
-                )
-            else:
-                # 对于其他张量，直接stack
-                batch[key] = torch.stack([example[key].squeeze(0) for example in examples])
-        
+        batch: Dict[str, torch.Tensor] = {}
+        # 1) 需要 padding 的序列
+        if "input_ids" in examples[0]:
+            seqs = [ex["input_ids"].squeeze(0) for ex in examples]
+            batch["input_ids"] = torch.nn.utils.rnn.pad_sequence(
+                seqs, batch_first=True,
+                padding_value=self.vlprocessor.tokenizer.pad_token_id,
+            )
+        if "labels" in examples[0]:
+            seqs = [ex["labels"].squeeze(0) for ex in examples]
+            batch["labels"] = torch.nn.utils.rnn.pad_sequence(
+                seqs, batch_first=True, padding_value=-100,
+            )
+        # 2) 其他张量直接 stack
+        for key in ("attention_mask", "pixel_values"):
+            if key in examples[0]:
+                batch[key] = torch.stack([ex[key].squeeze(0) for ex in examples])
         return batch
 
