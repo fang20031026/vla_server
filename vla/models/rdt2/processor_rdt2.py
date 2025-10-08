@@ -116,6 +116,7 @@ class RDT2Processor(ProcessorMixin):
         data["input_ids"] = input_ids.unsqueeze(0)
         data["attention_mask"] = processed["attention_mask"]
         data["pixel_values"] = processed["pixel_values"]
+        data["image_grid_thw"] = processed["image_grid_thw"]
         return data
         
     def process_batch(self, examples: Sequence[Dict]) -> Dict[str, torch.Tensor]:
@@ -136,7 +137,7 @@ class RDT2Processor(ProcessorMixin):
                 seqs, batch_first=True, padding_value=-100,
             )
         # 2) 其他张量直接 stack
-        for key in ("attention_mask", "pixel_values"):
+        for key in ("attention_mask", "pixel_values", "image_grid_thw"):
             if key in examples[0]:
                 batch[key] = torch.stack([ex[key].squeeze(0) for ex in examples])
         return batch
