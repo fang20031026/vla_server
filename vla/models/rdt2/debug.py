@@ -7,7 +7,7 @@ from vla import models
 
 vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
 action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-normalizer = LinearNormalizer.load("/kpfs-regular/xavier/code/normalizers/normalizer.pkl")
+normalizer = LinearNormalizer.load("/kpfs-regular/xavier/code/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt")
 config = RDT2ProcessorConfig()
 processor = RDT2Processor(vlprocessor=vlprocessor, action_tokenizer=action_tokenizer, normalizer=normalizer, config=config)
 processor.save_pretrained("/kpfs-regular/xavier/code/processors/rdt2processor")
