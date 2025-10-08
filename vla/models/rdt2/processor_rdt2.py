@@ -60,6 +60,7 @@ class RDT2Processor(ProcessorMixin):
         actions = []
 
         for example in examples:
+            print("examples keys", example.keys())
             image = [example["images"][cam] for cam in ["left wrist", "right wrist"]]
             image = np.array(np.concatenate(image, axis=1))  # (H, W * 2, C)
 
