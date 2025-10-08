@@ -32,9 +32,9 @@ class RDT2Processor(ProcessorMixin):
             self.vlprocessor = AutoProcessor.from_pretrained(self.config.vl_model, use_fast=True)
         # 自行管理自定义组件的实例化
         if action_tokenizer is None:
-            self.action_tokenizer = MultiVQVAE.from_pretrained(self.config.action_model)
+            self._action_tokenizer = MultiVQVAE.from_pretrained(self.config.action_model)
         else:
-            self.action_tokenizer = action_tokenizer
+            self._action_tokenizer = action_tokenizer
         if normalizer is None:
             self.normalizer = LinearNormalizer.load(self.config.normalizer_path)
         else:
@@ -46,7 +46,7 @@ class RDT2Processor(ProcessorMixin):
                 replace_additional_special_tokens=False,
             )
 
-        self.action_tokenizer.eval()
+        self._action_tokenizer.eval()
         self.normalizer.eval()
 
     def save_pretrained(self, save_directory, **kwargs):
@@ -79,7 +79,7 @@ class RDT2Processor(ProcessorMixin):
             
             if "actions" in example:
                 action = self.normalizer["action"].normalize(example["actions"]).detach()
-                action_token = self.action_tokenizer.encode(action.unsqueeze(0)).squeeze(0)  # 27
+                action_token = self._action_tokenizer.encode(action.unsqueeze(0)).squeeze(0)  # 27
                 action_input_ids = self.vlprocessor.tokenizer.vocab_size - (action_token + 1)
                 messages.append(
                     {
