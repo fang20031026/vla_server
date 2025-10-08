@@ -7,8 +7,8 @@ from PIL import Image
 
 DataDict: TypeAlias = dict[str, Any]
 
-class RDT2ProcessorConfig(PretrainedConfig):
-    model_type = "rdt2_processor"
+class RDT2VQProcessorConfig(PretrainedConfig):
+    model_type = "rdt2vq_processor"
     def __init__(
         self,
         vl_model="Qwen/Qwen2.5-VL-7B-Instruct",
@@ -18,17 +18,18 @@ class RDT2ProcessorConfig(PretrainedConfig):
         super().__init__(**kwargs)
         self.vl_model = vl_model
         self.action_model = action_model
+        self.normalizer_path = normalizer_path
 
-class RDT2Processor(ProcessorMixin):
+class RDT2VQProcessor(ProcessorMixin):
     attributes = ["vlprocessor"]
     vlprocessor_class = "Qwen2_5_VLProcessor"
 
     def __init__(self, vlprocessor=None, action_tokenizer=None, normalizer=None, config=None, **kwargs):
         super().__init__(vlprocessor, **kwargs)
-        self.config = config or RDT2ProcessorConfig()
+        self.config = config or RDT2VQProcessorConfig()
         if vlprocessor is None:
             self.vlprocessor = AutoProcessor.from_pretrained(self.config.vl_model, use_fast=True)
-        # 自行管理自定义组件的实例化
+
         if action_tokenizer is None:
             self._action_tokenizer = MultiVQVAE.from_pretrained(self.config.action_model)
         else:
