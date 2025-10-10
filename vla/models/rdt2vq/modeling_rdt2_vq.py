@@ -1,4 +1,4 @@
-
+import os
 import torch
 from torch import Tensor
 from transformers import (
@@ -28,10 +28,16 @@ class RDT2VQModel(PreTrainedModel):
         #     attn_implementation="flash_attention_2",
         #     torch_dtype=torch.bfloat16,
         # )
-        self.normalizer = LinearNormalizer.load("/home/hlzeng/workspace/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt")
-        self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-        self.vlm = Qwen2_5_VLForConditionalGeneration(config=self.config.qwen2_5_vlconfig)
-
+        self.normalizer = LinearNormalizer.load(self.config.normalizer_path)
+        # self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
+        self.action_tokenizer = MultiVQVAE(**self.config.action_tokenizer_config, local_rank=os.environ.get("LOCAL_RANK", -1))
+        import ipdb; ipdb.set_trace()
+        self.vlm = Qwen2_5_VLForConditionalGeneration._from_config(
+            config=self.config.vl_config,
+            attn_implementation=self.config.attn_implementation,
+            # torch_dtype=torch.bfloat16 if self.config.attn_implementation == "flash_attention_2" else torch.float32,
+        )
+        print(4)
         self.action_tokenizer.eval()
         for param in self.action_tokenizer.parameters():
             param.requires_grad = False
@@ -69,7 +75,7 @@ class RDT2VQModel(PreTrainedModel):
         actions = batch.pop("actions")
         actions = self.normalizer["action"].normalize(actions)
         action_tokens = self.action_tokenizer.encode(actions)
-        action_input_ids = self.config.vocab_size - (action_tokens + 1)
+        action_input_ids = self.config.qwen2_5_vl_vocab_size - (action_tokens + 1)
         input_ids = batch["input_ids"]
         batched_action_ids = (input_ids == self.config.action_token_id)
         input_ids[batched_action_ids] = action_input_ids.reshape(-1)
