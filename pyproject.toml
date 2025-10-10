@@ -12,6 +12,17 @@ dependencies = [
     "transformers==4.51.3",
     "pyyaml>=6.0.2",
     "accelerate==1.10.1",
+    "timm==1.0.20",
+    "deepspeed==0.18.0",
+    "ffmpeg-python==0.2.0",
+    "decord==0.6.0",
+    "pycocotools==2.0.10",
+    "peft>=0.15.2",
+    "albumentations==2.0.8",
+    "numpydantic>=1.6.6",
+    "tyro>=0.9.5",
+    "etils==1.13.0",
+    "importlib_resources==6.5.2",
 ]
 
 [build-system]

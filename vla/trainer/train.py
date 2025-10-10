@@ -11,8 +11,7 @@ from transformers import (
     TrainingArguments, HfArgumentParser, AutoConfig, AutoModel, AutoProcessor
 )
 from vla.trainer.config import DataArguments, ModelArguments
-from vla.datasets import VlaDataset, TransformedDataset
-import vla.datasets.lerobot_dataset.transforms as _transforms
+from vla.datasets import VlaDataset
 from vla.utils.utils import init_logging
 
 def train(cfgs):
@@ -35,14 +34,10 @@ def train(cfgs):
     # tokenizer = AutoTokenizer.from_pretrained("DAMO-NLP-SG/VideoLLaMA3-2B-Image", use_fast=True)
     # config = RynnecVlaProcessorConfig()
     # processor = RynnecVlaProcessor(image_processor=image_processor, tokenizer=tokenizer, config=config)
-    from vla.models.rdt2.processor_rdt2_vq import RDT2VQProcessorConfig, RDT2VQProcessor
-    from vla.models.rdt2.vqvae.multivqvae import MultiVQVAE
-    from vla.models.rdt2.normalizer import LinearNormalizer
+    from vla.models.rdt2vq.processor_rdt2_vq import RDT2VQProcessorConfig, RDT2VQProcessor
     config = RDT2VQProcessorConfig()
     vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
-    action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-    normalizer = LinearNormalizer.load(model_args.processor_kwargs["normalizer_path"])
-    processor = RDT2VQProcessor(config=config, vlprocessor=vlprocessor, action_tokenizer=action_tokenizer, normalizer=normalizer)
+    processor = RDT2VQProcessor(config=config, vlprocessor=vlprocessor)
     # try:
     #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
     # except Exception as e:
@@ -55,15 +50,6 @@ def train(cfgs):
         skip_norm=data_args.skip_norm,
         model_config=model.config
     )
-    # train_dataset = TransformedDataset(
-    #     dataset=VlaDataset(
-    #         robot_datasets=data_args.robot_datasets,
-    #         assets_base_dir=data_args.assets_base_dir,
-    #         skip_norm=data_args.skip_norm,
-    #         model_config=model.config
-    #     ),
-    #     transforms=[_transforms.ProcessorInput(processor)]
-    # )
 
     # 5. trainer
     trainer = VlaTrainer(
@@ -83,7 +69,6 @@ def train(cfgs):
 
 
 def main(args):
-
     config_path = args.config_path
     task_name = Path(config_path).stem
     print(f"Task name: {task_name}")
@@ -105,7 +90,7 @@ def main(args):
         cfgs["resume_from_checkpoint"] = True
     
     # logging
-    init_logging(cfgs["logging_dir"])
+    # init_logging(cfgs["logging_dir"])
     
     # train
     train(cfgs)

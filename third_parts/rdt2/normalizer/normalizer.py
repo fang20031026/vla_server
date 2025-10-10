@@ -7,7 +7,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from vla.models.rdt2.normalizer.dict_of_tensor_mixin import DictOfTensorMixin
+from .dict_of_tensor_mixin import DictOfTensorMixin
 
 def dict_apply(
         x: Dict[str, torch.Tensor], 

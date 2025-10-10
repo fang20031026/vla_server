@@ -1,17 +1,14 @@
-from dataclasses import dataclass, field
-from typing import Optional, Literal, List
-
+from typing import Optional, List
 from transformers import PretrainedConfig, Qwen2_5_VLConfig
 
 
-class RDT2Config(PretrainedConfig):
+class RDT2FMConfig(PretrainedConfig):
     """Configuration for RDT2 policy."""
 
-    model_type = "rdt2"
+    model_type = "rdt2fm"
 
     def __init__(
         self,
-        use_fm_expert: bool = False,
         n_obs_steps: int = 1,
         chunk_size: int = 24,
         max_state_dim: int = 20,
@@ -20,7 +17,6 @@ class RDT2Config(PretrainedConfig):
         normalizer_path: str = "",
         **kwargs,
     ):
-        self.use_fm_expert = use_fm_expert
         self.n_obs_steps = n_obs_steps
         self.chunk_size = chunk_size
         self.max_state_dim = max_state_dim

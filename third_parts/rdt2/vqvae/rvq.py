@@ -4,7 +4,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from vla.models.rdt2.vqvae.vq import VectorQuantizer
+from .vq import VectorQuantizer
 
 class ResidualVectorQuantizer(nn.Module):
     """

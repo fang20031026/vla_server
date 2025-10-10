@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 from huggingface_hub import PyTorchModelHubMixin
 
-from vla.models.rdt2.vqvae.vqvae import VQVAE
+from .vqvae import VQVAE
 
 
 class MultiVQVAE(nn.Module, PyTorchModelHubMixin):

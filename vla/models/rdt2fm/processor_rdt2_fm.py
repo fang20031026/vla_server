@@ -1,12 +1,9 @@
-from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin, BatchFeature, Qwen2_5_VLProcessor
 import torch
-from vla.models.rdt2.normalizer import LinearNormalizer
 import numpy as np
-from typing import Dict, Sequence, Any, TypeAlias
 from PIL import Image
-
-
-DataDict: TypeAlias = dict[str, Any]
+from typing import Dict, Sequence
+from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin, BatchFeature
+from third_parts.rdt2 import LinearNormalizer
 
 class RDT2FMProcessorConfig(PretrainedConfig):
     model_type = "rdt2fm_processor"

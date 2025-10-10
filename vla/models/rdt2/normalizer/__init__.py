@@ -1,1 +1,0 @@
-from vla.models.rdt2.normalizer.normalizer import LinearNormalizer, SingleFieldLinearNormalizer

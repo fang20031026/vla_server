@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from vla.models.rdt2.vqvae.rvq import ResidualVectorQuantizer
-from vla.models.rdt2.vqvae.cnn.model import Encoder, Decoder
+from .rvq import ResidualVectorQuantizer
+from .cnn.model import Encoder, Decoder
 
 
 class VQVAE(nn.Module):

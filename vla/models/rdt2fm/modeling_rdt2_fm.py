@@ -10,9 +10,8 @@ import torch.nn.functional as F
 from torch.distributions import LogisticNormal
 
 from timm.models.vision_transformer import Mlp
-from .configuration_rdt2 import RDT2Config
-from vla.models.rdt2.vqvae.multivqvae import MultiVQVAE
-from vla.models.rdt2.normalizer import LinearNormalizer
+from .configuration_rdt2_fm import RDT2FMConfig
+from third_parts.rdt2 import MultiVQVAE, LinearNormalizer
 from vla.utils.hub import CompatiblePyTorchModelHubMixin
 
 from transformers import (
@@ -1138,15 +1137,15 @@ class RDTRunner(
     def forward(self, *args, **kwargs) -> torch.Tensor:
         return self.compute_loss(*args, **kwargs)
 
-class RDT2Model(PreTrainedModel):
+class RDT2FMModel(PreTrainedModel):
     """
-    A wrapper class for RDT2 to be used as a policy model.
+    A wrapper class for RDT2_FM to be used as a policy model.
     """
-    config_class = RDT2Config
+    config_class = RDT2FMConfig
 
     def __init__(
         self,
-        config: RDT2Config,
+        config: RDT2FMConfig,
     ):
         super().__init__(config)
         self.config = config
@@ -1157,108 +1156,13 @@ class RDT2Model(PreTrainedModel):
         # )
         self.vlm = Qwen2_5_VLForConditionalGeneration(config=self.config.qwen2_5_vlconfig)
 
-        if self.config.use_fm_expert:
-            self.vlm.eval()
-            for param in self.vlm.parameters():
-                param.requires_grad = False
-            self.action_expert = RDTRunner.from_pretrained("robotics-diffusion-transformer/RDT2-FM")
-
-    # def apply_lora(self, model, lora_config):
-    #     if lora_config.target_modules is None:
-    #         lora_config.target_modules = [
-    #             "down_proj",
-    #             "o_proj",
-    #             "k_proj",
-    #             "q_proj",
-    #             "gate_proj",
-    #             "up_proj",
-    #             "v_proj",
-    #         ]
-        
-    #     peft_config = LoraConfig(
-    #         r=lora_config.r,
-    #         lora_alpha=lora_config.alpha,
-    #         target_modules=lora_config.target_modules,
-    #         lora_dropout=lora_config.dropout,
-    #         init_lora_weights="gaussian",
-    #         inference_mode=False,
-    #     )
-
-    #     model.add_adapter(peft_config)
-    #     model.enable_adapters()
-    #     model = prepare_model_for_kbit_training(model)
-    #     model = get_peft_model(model, peft_config)
+        self.vlm.eval()
+        for param in self.vlm.parameters():
+            param.requires_grad = False
+        self.action_expert = RDTRunner.from_pretrained("robotics-diffusion-transformer/RDT2-FM")
 
     @torch.no_grad()
     def select_action(self, batch: dict[str, Tensor]) -> Tensor:
-        self.eval()
-        if self.config.use_fm_expert:
-            return self.select_action_fm(batch)
-        else:
-            return self.select_action_vq(batch)
-
-    def forward(self, **batch: dict[str, Tensor]) -> tuple[Tensor, dict[str, Tensor]]:
-        import ipdb; ipdb.set_trace()
-        if self.config.use_fm_expert:
-            return self.forward_fm(**batch)
-        else:
-            return self.forward_vq(**batch)
-
-    def select_action_vq(self, batch: dict[str, Tensor]) -> Tensor:
-        if getattr(self, "vl_processor", None) is None:
-            self.vl_processor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct")
-            self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer").to(self.vlm.device).eval()
-            self.normalizer = LinearNormalizer.load(self.config.normalizer_path).eval()
-        self.eval()
-        with torch.no_grad():
-            inputs = self.prepare_vl_inputs(batch)
-
-            # NOTE: +5 is a necessary hack to make sure the model can generate the action sequence
-            # toggle do_sample=True for accelaration and determinstic sampling
-            valid_action_id_length = (self.action_tokenizer.pos_id_len + self.action_tokenizer.rot_id_len + self.action_tokenizer.grip_id_len)
-            batch_generated_ids = self.vlm.generate(**inputs, max_new_tokens=(valid_action_id_length + 2))
-
-            # fetch the generated_ids
-            assert torch.all(inputs["input_ids"] == batch_generated_ids[:, :inputs["input_ids"].shape[1]]), \
-                "The input_ids is not the same as the generated_ids"
-            batch_generated_ids = batch_generated_ids[:, inputs["input_ids"].shape[1]:]
-
-            batch_action_ids = []
-        
-            # Get token IDs for markers
-            quad_end_id = self.vl_processor.tokenizer.convert_tokens_to_ids("<|quad_end|>")
-            
-            action_ids = torch.zeros(valid_action_id_length, dtype=torch.long, device=batch_generated_ids.device)
-            for generated_ids in batch_generated_ids:
-                # Look for quad start/end markers
-                quad_end_idx = (generated_ids == quad_end_id).nonzero(as_tuple=True)[0]
-                
-                if len(quad_end_idx) > 0 :
-                    # Use first set of markers found
-                    start_idx = 0
-                    end_idx = quad_end_idx[0]
-                    
-                    # Extract tokens between markers
-                    if end_idx - start_idx == valid_action_id_length:
-                        action_ids = generated_ids[start_idx: end_idx]    
-
-                batch_action_ids.append(action_ids)
-
-            batch_action_ids = torch.stack(batch_action_ids, dim=0)
-            # from vocab_size - 1 -> (vocab_size - vae.num_embeddings) map to 0 -> vae.num_embeddings
-            action_tokens = self.vl_processor.tokenizer.vocab_size - (batch_action_ids + 1)
-            # ensure action_tokens is within [0, vae.num_embeddings)
-            action_tokens = torch.clamp(action_tokens, min=0, max=self.action_tokenizer.num_embeddings - 1)
-
-            # replace with vae (float32)
-            nsample = self.action_tokenizer.decode(action_tokens)
-
-            trajectory = self.normalizer['action'].unnormalize(nsample)
-
-        return trajectory
-
-
-    def select_action_fm(self, batch: dict[str, Tensor]) -> Tensor:
         if getattr(self, "vl_processor", None) is None:
             self.vl_processor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct")
             self.normalizer = LinearNormalizer.load(self.config.normalizer_path).eval()
@@ -1289,11 +1193,7 @@ class RDT2Model(PreTrainedModel):
         
         return trajectory
 
-    def forward_vq(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
-        output = self.vlm(**batch)
-        return output
-
-    def forward_fm(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
+    def forward(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
         with torch.no_grad():
             image_embeds = None
             lang_attn_mask = batch["vision_language_model_inputs"]["attention_mask"].to(dtype=torch.bool)

@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from vla.models.rdt2.vqvae.cnn.blocks import *
+from .blocks import *
 
 
 class Encoder(nn.Module):

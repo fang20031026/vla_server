@@ -1,6 +1,5 @@
 compute_environment: LOCAL_MACHINE
-debug: true
-distributed_type: MULTI_GPU
+distributed_type: DEEPSPEED
 downcast_bf16: 'no'
 enable_cpu_affinity: true
 gpu_ids: all

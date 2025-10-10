@@ -89,7 +89,7 @@ class ModelTransformFactory(GroupFactory):
                         _transforms.ConvertHWCToCHW(),
                     ],
                 )
-            case "rdt2" | "rdt2-infer":
+            case "rdt2vq" | "rdt2fm":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(384, 384),
