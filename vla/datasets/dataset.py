@@ -118,7 +118,7 @@ class VlaDataset(Dataset):
             # 3. create multi lerobot dataset
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
-                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(32)]},
+                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
@@ -136,17 +136,16 @@ class VlaDataset(Dataset):
             #     dataset = TransformedDataset(dataset, [_transforms.ActionIsPad(info_dict, action_key)])
             
             # 6. prepare dataset for model input
-            norm_stats = {}
-            if data_config.norm_stats is None and not self.compute_norm_stats:
-                raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
-            norm_stats = data_config.norm_stats
-
             transforms_list = [
                 *data_config.repack_transforms.inputs,
                 *data_config.data_transforms.inputs,
             ]
             if not self.compute_norm_stats:
                 if not self.skip_norm:
+                    norm_stats = {}
+                    if data_config.norm_stats is None and not self.compute_norm_stats:
+                        raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
+                    norm_stats = data_config.norm_stats
                     transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
                 transforms_list.extend([*data_config.model_transforms.inputs])
 

@@ -1,17 +1,12 @@
 # model args:
 # model_name_or_path: "rynnec_with_expert"
 # processor_name_or_path: "/kpfs-regular/xavier/code/processors/rynnecvlaprocessor"
-model_name_or_path: "rdt2"
+model_name_or_path: "rdt2vq"
 model_kwargs:
   chunk_size: 24
 processor_kwargs:
   normalizer_path: "/kpfs-regular/xavier/code/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
-#   image_processor_kwargs:
-#     size: 224
-#     do_resize: true
-#     do_center_crop: true
-#     crop_size: 224
-#   tokenizer_text_kwargs:
+
 
 # dataset args:
 robot_datasets:
@@ -39,11 +34,11 @@ assets_base_dir: "/kpfs-regular/xavier/norm"
 skip_norm: true
 
 # training args:
-deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json"
+# deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json"
 max_steps: 100000
 dataloader_num_workers: 16
-per_device_train_batch_size: 8
-gradient_accumulation_steps: 2
+per_device_train_batch_size: 2
+gradient_accumulation_steps: 1
 warmup_steps: 1000
 optim: "adamw_torch"
 adam_beta1: 0.9
@@ -56,7 +51,7 @@ lr_scheduler_type: "cosine"
 save_strategy: "steps"
 save_steps: 1000
 save_total_limit: 2
-gradient_checkpointing: false
+gradient_checkpointing: true
 fp16: false
 bf16: true
 remove_unused_columns: false
@@ -64,6 +59,6 @@ output_dir: "/kpfs-regular/xavier/code/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
-report_to: "wandb"
+report_to: "none"
 overwrite_output_dir: true
 seed: 42

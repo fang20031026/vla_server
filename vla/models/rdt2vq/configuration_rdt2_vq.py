@@ -27,6 +27,7 @@ class RDT2VQConfig(PretrainedConfig):
         # Normalizer path
         self.normalizer_path = normalizer_path
         self.action_token_id = action_token_id
+        self.vocab_size = 151643
         
         self.qwen2_5_vlconfig = Qwen2_5_VLConfig(
             architectures=["Qwen2_5_VLForConditionalGeneration"],
@@ -45,8 +46,7 @@ class RDT2VQConfig(PretrainedConfig):
             vision_token_id=151654,
             vision_start_token_id=151652,
             vision_end_token_id=151653,
-            # vocab_size=152064,
-            vocab_size=151643,
+            vocab_size=152064,
             rope_theta=1_000_000.0,
             rope_scaling={"mrope_section":[16,24,24], "rope_type":"default", "type":"default"},
             rms_norm_eps=1e-6,

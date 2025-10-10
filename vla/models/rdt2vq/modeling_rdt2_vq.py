@@ -65,21 +65,14 @@ class RDT2VQModel(PreTrainedModel):
 
     def forward(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
         batch = dict(batch)
-        import ipdb; ipdb.set_trace()
         batch.pop("num_items_in_batch", None)
         actions = batch.pop("actions")
-        print("actions", actions.shape)
         actions = self.normalizer["action"].normalize(actions)
-        print("actions after normalize", actions.shape)
         action_tokens = self.action_tokenizer.encode(actions)
-        print("action_tokens", action_tokens.shape)
-        action_input_ids = self.config.qwen2_5_vlconfig.vocab_size - (action_tokens + 1)
-        print("action_input_ids", action_input_ids.shape)
+        action_input_ids = self.config.vocab_size - (action_tokens + 1)
         input_ids = batch["input_ids"]
         batched_action_ids = (input_ids == self.config.action_token_id)
-        print("batched_action_ids", batched_action_ids.shape)
-        input_ids[batched_action_ids] = action_input_ids
-
+        input_ids[batched_action_ids] = action_input_ids.reshape(-1)
         output = self.vlm(**batch)
         return output
 
