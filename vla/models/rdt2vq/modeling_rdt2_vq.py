@@ -23,21 +23,39 @@ class RDT2VQModel(PreTrainedModel):
     ):
         super().__init__(config)
         self.config = config
-        # self.vlm = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        #     "robotics-diffusion-transformer/RDT2-VQ",
-        #     attn_implementation="flash_attention_2",
-        #     torch_dtype=torch.bfloat16,
-        # )
-        self.normalizer = LinearNormalizer.load(self.config.normalizer_path)
-        # self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-        self.action_tokenizer = MultiVQVAE(**self.config.action_tokenizer_config, local_rank=os.environ.get("LOCAL_RANK", -1))
-        import ipdb; ipdb.set_trace()
-        self.vlm = Qwen2_5_VLForConditionalGeneration._from_config(
-            config=self.config.vl_config,
-            attn_implementation=self.config.attn_implementation,
-            # torch_dtype=torch.bfloat16 if self.config.attn_implementation == "flash_attention_2" else torch.float32,
+        self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
+        self.vlm = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+            "robotics-diffusion-transformer/RDT2-VQ",
+            # attn_implementation="flash_attention_2",
+            # torch_dtype=torch.bfloat16,
         )
-        print(4)
+
+        self.normalizer = LinearNormalizer.load(config.normalizer_path)
+        
+        # self.action_tokenizer = MultiVQVAE(
+        #     action_horizon=24,
+        #     cnn_config={
+        #         "dropout": 0.0,
+        #         "hidden_size": 256,
+        #         "output_size": 256
+        #     },
+        #     codebook_cost=0.0,
+        #     codebook_restart_interval=64,
+        #     commitment_cost=0.25,
+        #     embedding_dim=32,
+        #     input_dim={
+        #         "grip": 2,
+        #         "pos": 6,
+        #         "rot": 12
+        #     },
+        #     n_codebooks={
+        #         "grip": 1,
+        #         "pos": 6,
+        #         "rot": 2
+        #     },
+        #     num_embeddings=1024
+        # )
+        # self.vlm = Qwen2_5_VLForConditionalGeneration(config.vl_config)
         self.action_tokenizer.eval()
         for param in self.action_tokenizer.parameters():
             param.requires_grad = False
