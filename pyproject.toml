@@ -23,6 +23,8 @@ dependencies = [
     "tyro>=0.9.5",
     "etils==1.13.0",
     "importlib_resources==6.5.2",
+    "websockets>=15.0.1",
+    "fastapi==0.116.1",
 ]
 
 [build-system]

@@ -1,7 +1,8 @@
 # model args:
 # model_name_or_path: "rynnec_with_expert"
 # processor_name_or_path: "/kpfs-regular/xavier/code/processors/rynnecvlaprocessor"
-model_name_or_path: "rdt2vq"
+# model_name_or_path: "rdt2vq"
+model_name_or_path: "/home/hlzeng/workspace/checkpoints/RDT_VQ"
 model_kwargs:
   chunk_size: 24
   normalizer_path: "/home/hlzeng/workspace/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
@@ -39,7 +40,7 @@ skip_norm: true
 max_steps: 100000
 dataloader_num_workers: 64
 per_device_train_batch_size: 16
-gradient_accumulation_steps: 8
+gradient_accumulation_steps: 1
 warmup_steps: 1000
 optim: "adamw_torch"
 adam_beta1: 0.9
@@ -56,10 +57,11 @@ gradient_checkpointing: true
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/home/hlzeng/workspace/checkpoints"
+output_dir: "/perception/xavier/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
 report_to: "none"
 overwrite_output_dir: true
+save_safetensors: false
 seed: 42

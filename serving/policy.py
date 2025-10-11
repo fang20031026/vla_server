@@ -6,10 +6,11 @@ from typing import Any, TypeAlias
 from collections.abc import Sequence
 from serving import base_policy as _base_policy
 from typing_extensions import override
-from vla.datasets.lerobot_data import transforms as _transforms
+from vla.datasets.lerobot_dataset import transforms as _transforms
 from vla.utils.tree import tree_map
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from transformers import AutoModel, AutoProcessor
 
 BasePolicy: TypeAlias = _base_policy.BasePolicy
 
@@ -36,49 +37,19 @@ def set_seed(seed: int, *, force_determinism: bool | None = None) -> None:
         torch.backends.cudnn.deterministic = False
         torch.backends.cudnn.benchmark = True
 
-
-def to_torch_singleton_batch(
-    x: Any,
-    device: torch.device | str,
-    *,
-    add_batch_dim: bool = True,
-    float_dtype: torch.dtype = torch.float32,
-) -> Any:
-    if isinstance(x, torch.Tensor):
-        t = x
-    elif isinstance(x, np.ndarray):
-        if not x.flags.c_contiguous:
-            x = np.ascontiguousarray(x)
-        t = torch.from_numpy(x.copy())
-    elif isinstance(x, (list, tuple)):
-        try:
-            t = torch.tensor(x)
-        except Exception:
-            return x
-    elif isinstance(x, (int, float, bool)):
-        t = torch.tensor(x)
-    elif isinstance(x, np.bool_):
-        t = torch.tensor(x)
-    else:
-        return x
-
-    if add_batch_dim:
-        t = t.unsqueeze(0)
-    if t.is_floating_point():
-        t = t.to(dtype=float_dtype)
-    return t.to(device=device, non_blocking=True)
-
 class Policy(BasePolicy):
     def __init__(
         self,
         model: AutoModel,
+        processor: AutoProcessor,
         *,
         seed: int = 0,
         transforms: Sequence[_transforms.DataTransformFn] = (),
         output_transforms: Sequence[_transforms.DataTransformFn] = (),
         metadata: dict[str, Any] | None = None,
     ):
-        self._sample_actions = model.select_action
+        self.processor = processor
+        self._sample_actions = model.predict_actions
         self._input_transform = _transforms.compose(transforms)
         self._output_transform = _transforms.compose(output_transforms)
         self._metadata = metadata or {}
@@ -98,16 +69,17 @@ class Policy(BasePolicy):
         inputs = tree_map(lambda x: x, obs)
         if apply_input_transform:
             inputs = self._input_transform(inputs)
+        state = inputs.get("state", None)
 
-        batched_inputs = tree_map(
-            lambda v: to_torch_singleton_batch(v, device=self._device),
-            inputs,
-        )
+        if not isinstance(inputs, (list, tuple)):
+            inputs = (inputs,)
+
+        batched_inputs = self.processor(inputs).to(self._device)
 
         with torch.inference_mode():
             actions = self._sample_actions(batched_inputs)
 
-        outputs = {"state": batched_inputs.get("state", None), "actions": actions}
+        outputs = {"state": state, "actions": actions}
 
         def unbatch_to_numpy(x: Any) -> Any:
             if isinstance(x, torch.Tensor):

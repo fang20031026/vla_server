@@ -12,7 +12,8 @@ from transformers import (
 )
 from vla.trainer.config import DataArguments, ModelArguments
 from vla.datasets import VlaDataset
-from vla.utils.utils import init_logging
+# from vla.utils.utils import init_logging
+import torch
 
 def train(cfgs):
     # 1. args
@@ -21,7 +22,11 @@ def train(cfgs):
 
     # 2. model
     try:
-        model = AutoModel.from_pretrained(model_args.model_name_or_path)
+        model = AutoModel.from_pretrained(
+            model_args.model_name_or_path,
+            attn_implementation="flash_attention_2",
+            torch_dtype=torch.bfloat16
+            )
     except Exception as e:
         config = AutoConfig.for_model(model_type=model_args.model_name_or_path, **model_args.to_config_kwargs())
         model = AutoModel.from_config(config)

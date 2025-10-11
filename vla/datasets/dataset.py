@@ -19,7 +19,7 @@ def _get_lerobot_dataset_config(
     """
     data_config = []
     for robot_dataset in robot_datasets:
-        ds_type = robot_dataset.pop("type")
+        ds_type = robot_dataset["type"]
         norm_stats_path = pathlib.Path(assets_base_dir) / ds_type / "norm_stats.json"
         if ds_type == "astribot":
             from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig

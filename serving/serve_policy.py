@@ -4,7 +4,6 @@ import socket
 import tyro
 from serving import websocket_policy
 from serving import policy_factory as _policy_factory
-from vla.training.pipeline import get_config
 
 
 @dataclasses.dataclass
@@ -26,9 +25,8 @@ class Args:
 
 def create_policy(args: Args):
     """Create a policy from the given arguments."""
-    config_path = args.checkpoint + "/infer_config.json"
     return _policy_factory.create_trained_policy(
-        get_config(config_path, infer=True), args.checkpoint, default_prompt=args.default_prompt
+        args.checkpoint, default_prompt=args.default_prompt
     )
 
 

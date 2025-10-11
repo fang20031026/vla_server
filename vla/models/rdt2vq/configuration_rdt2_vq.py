@@ -1,4 +1,4 @@
-from typing import Optional, List
+
 from transformers import PretrainedConfig, Qwen2_5_VLConfig
 
 class RDT2VQConfig(PretrainedConfig):
@@ -12,12 +12,11 @@ class RDT2VQConfig(PretrainedConfig):
         chunk_size: int = 24,
         max_state_dim: int = 20,
         max_action_dim: int = 20,
-        selected_layers: Optional[List[int]] = None,
         normalizer_path: str = "",
+        quad_end_token_id: int = 151651,
         action_token_id: int = 151665,
-        qwen2_5_vl_vocab_size: int = 151643,
+        tokenizer_vocab_size: int = 151643,
         qwen2_5_vl_config: dict = {
-            "architectures": ["Qwen2_5_VLForConditionalGeneration"],
             "hidden_act": "silu",
             "hidden_size": 3584,
             "intermediate_size": 18944,
@@ -67,9 +66,9 @@ class RDT2VQConfig(PretrainedConfig):
         self.chunk_size = chunk_size
         self.max_state_dim = max_state_dim
         self.max_action_dim = max_action_dim
-        self.selected_layers = selected_layers if selected_layers is not None else list(range(14))
         self.normalizer_path = normalizer_path
         self.action_token_id = action_token_id
-        self.qwen2_5_vl_vocab_size = qwen2_5_vl_vocab_size
+        self.quad_end_token_id = quad_end_token_id
+        self.tokenizer_vocab_size = tokenizer_vocab_size
         self.qwen2_5_vl_config = self.sub_configs["qwen2_5_vl_config"](**qwen2_5_vl_config)
         super().__init__(**kwargs)

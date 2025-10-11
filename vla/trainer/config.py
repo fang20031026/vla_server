@@ -16,6 +16,7 @@ class ModelArguments:
             "model_name_or_path",
             "model_kwargs",
             "processor_name_or_path",
+            "processor_kwargs",
         }
         for k in list(d.keys()):
             if k in meta_keys:
