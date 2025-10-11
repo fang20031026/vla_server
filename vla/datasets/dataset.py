@@ -2,11 +2,14 @@ import os
 import logging
 import math
 import pathlib
-import third_parts.lerobot.lerobot.common.datasets.lerobot_dataset as lerobot_dataset
-from typing import Sequence, SupportsIndex, Any, List, Dict
+import numpy as np
 from torch.utils.data import Dataset
-import vla.datasets.lerobot_dataset.transforms as _transforms
+from typing import Sequence, SupportsIndex, Any, List, Dict
+
 from transformers import PretrainedConfig
+import third_parts.lerobot.lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+import vla.datasets.lerobot_dataset.transforms as _transforms
+
 
 
 def _get_lerobot_dataset_config(
@@ -65,7 +68,7 @@ class VlaDataset(Dataset):
         if robot_datasets is not None:
             self.robot_datasets = robot_datasets
             self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.assets_base_dir, self.model_config)
-            self.action_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
+            self.action_dataset, self.eval_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
         self.num_frames = self.get_num_frames()
         self.num_episodes = self.get_num_episodes()
 
@@ -81,11 +84,14 @@ class VlaDataset(Dataset):
 
     def load_lerobot_dataset(self):
         datasets = []
+        eval_dataset = []
         dataset_skip_frames = []
         for data_config in self.data_config:
             assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
             tasks_list = []
             info_dict = {}
+            train_episodes_dict = {}
+            eval_episodes_dict = {}
 
             # 1. load dataset metadata to read prompts and info
             for idx, folder in enumerate(data_config.repo_id_list):
@@ -102,7 +108,17 @@ class VlaDataset(Dataset):
 
                 epi_num = dataset_meta.total_episodes
                 logging.info(f"[data set {idx}]: total episode num: {epi_num}")
-                
+
+                # train val split
+                total_result = np.arange(epi_num)
+                train_ratio = data_config.train_ratios[idx]
+                train_choice_idx = np.random.choice(epi_num, int(epi_num * train_ratio), replace=False)
+                eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
+                train_choice = np.sort(total_result[train_choice_idx]).tolist()
+                eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
+                train_episodes_dict["/".join(folder.split("/")[-2:])] = train_choice
+                eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
+
             # 2. chocie action type (joint or so3)
             if "so3" in data_config.action_type:
                 if "cartesian_so3_dict.cartesian_pose_command" in dataset_meta.names:
@@ -121,6 +137,17 @@ class VlaDataset(Dataset):
                 delta_timestamps={action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
+                episodes=train_episodes_dict,
+                tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
+                # use_coarse_task=model_config.use_coarse_task,
+                # replace_state_with_action=model_config.replace_state_with_action
+            )
+            eval_dataset = lerobot_dataset.MultiLeRobotDataset(
+                data_config.repo_id_list,
+                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
+                local_files_only=data_config.local_files_only,
+                root=data_config.dataset_root,
+                episodes=eval_episodes_dict,
                 tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
                 # use_coarse_task=model_config.use_coarse_task,
                 # replace_state_with_action=model_config.replace_state_with_action
@@ -130,6 +157,7 @@ class VlaDataset(Dataset):
 
             # 4. use the LeRobot dataset task to define the prompt.
             dataset = TransformedDataset(dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
+            eval_dataset = TransformedDataset(eval_dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
 
             # 5. if using cross-embodied, pad the action with info
             # if model_config.using_cross_embodied:
@@ -150,10 +178,12 @@ class VlaDataset(Dataset):
                 transforms_list.extend([*data_config.model_transforms.inputs])
 
             dataset = TransformedDataset(dataset, transforms_list)
+            eval_dataset = TransformedDataset(eval_dataset, transforms_list)
             datasets.append(dataset)
+            eval_dataset.append(eval_dataset)
             dataset_skip_frames.append(data_config.skip_frames + 1)
 
-        return datasets, dataset_skip_frames
+        return datasets, eval_dataset, dataset_skip_frames
 
     def get_num_frames(self):
         num_frames = 0

@@ -49,7 +49,7 @@ def train(cfgs):
     #     processor = None
 
     # 4. data
-    train_dataset=VlaDataset(
+    dataset=VlaDataset(
         robot_datasets=data_args.robot_datasets,
         assets_base_dir=data_args.assets_base_dir,
         skip_norm=data_args.skip_norm,
@@ -59,7 +59,8 @@ def train(cfgs):
     # 5. trainer
     trainer = VlaTrainer(
         model=model,
-        train_dataset=train_dataset,
+        train_dataset=dataset,
+        eval_dataset=dataset.val_dataset if len(dataset.val_dataset) > 0 else None,
         args=training_args,
         data_collator=processor,
     )
