@@ -114,7 +114,6 @@ class RDT2VQModel(PreTrainedModel):
     @torch.no_grad()
     def predict_actions(self, inputs: dict[str, Tensor]) -> Tensor:
         self.eval()
-        import ipdb; ipdb.set_trace()
         with torch.no_grad():
             # NOTE: +5 is a necessary hack to make sure the model can generate the action sequence
             # toggle do_sample=True for accelaration and determinstic sampling
