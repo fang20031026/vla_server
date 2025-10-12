@@ -15,6 +15,7 @@ class RDT2FMConfig(PretrainedConfig):
         max_action_dim: int = 20,
         selected_layers: Optional[List[int]] = None,
         normalizer_path: str = "",
+        qwen2_5_vl_config: Optional[dict] = None,
         **kwargs,
     ):
         self.n_obs_steps = n_obs_steps
@@ -25,7 +26,10 @@ class RDT2FMConfig(PretrainedConfig):
         self.selected_layers = selected_layers if selected_layers is not None else list(range(14))
         # Normalizer path
         self.normalizer_path = normalizer_path
-
+        if qwen2_5_vl_config is None:
+            self.qwen2_5_vlconfig = self.sub_configs["qwen2_5_vlconfig"].from_pretrained("robotics-diffusion-transformer/RDT2-FM")
+        else:
+            self.qwen2_5_vlconfig = self.sub_configs["qwen2_5_vlconfig"](**qwen2_5_vl_config)
         self.qwen2_5_vlconfig = Qwen2_5_VLConfig(
             architectures=["Qwen2_5_VLForConditionalGeneration"],
             hidden_act="silu",

@@ -60,7 +60,7 @@ def train(cfgs):
     trainer = VlaTrainer(
         model=model,
         train_dataset=dataset,
-        eval_dataset=dataset.val_dataset if len(dataset.val_dataset) > 0 else None,
+        eval_dataset=dataset.eval_dataset if len(dataset.eval_dataset) > 0 else None,
         args=training_args,
         data_collator=processor,
     )
