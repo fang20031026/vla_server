@@ -1,0 +1,71 @@
+# model args:
+# model_name_or_path: "rynnec_with_expert"
+# processor_name_or_path: "/kpfs-regular/xavier/code/processors/rynnecvlaprocessor"
+model_name_or_path: "rdt2fm"
+# model_name_or_path: "/home/hlzeng/workspace/checkpoints/RDT_VQ"
+model_kwargs:
+  chunk_size: 24
+  normalizer_path: "/perception/xavier/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
+processor_kwargs:
+  normalizer_path: "/perception/xavier/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
+
+
+# dataset args:
+robot_datasets:
+  - type: "astribot"
+    repo_id_list:
+      - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
+    repack_transforms:
+      images:
+        cam_high: "images_dict.head.rgb"
+        cam_left_wrist: "images_dict.left.rgb"
+        cam_right_wrist: "images_dict.right.rgb"
+      state: "cartesian_so3_dict.cartesian_pose_state"
+      actions: "cartesian_so3_dict.cartesian_pose_command"
+      prompt: "prompt"
+    dataset_root: "/home/hlzeng/workspace/data"
+    train_ratios: [0.9]
+    local_files_only: true
+    # action_range: [0, 31]
+    action_range: [9, 29]
+    action_type: "delta_so3"
+    # delta_action_mask: [9, 9, 1, 9, 1, 5]
+    delta_action_mask: [9, 1, 9, 1]
+    skip_frames: 0
+assets_base_dir: "/home/hlzeng/workspace/norm"
+skip_norm: true
+
+# training args:
+# deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero2.json"
+local_rank: 0
+max_steps: 100000
+dataloader_num_workers: 64
+per_device_train_batch_size: 16
+# per_device_eval_batch_size: 16
+# eval_strategy: "steps"
+# eval_steps: 1000
+gradient_accumulation_steps: 1
+warmup_steps: 1000
+optim: "adamw_torch"
+adam_beta1: 0.9
+adam_beta2: 0.999
+adam_epsilon: !!float "1e-08"
+weight_decay: 0.05
+max_grad_norm: 1.0
+learning_rate: !!float "1e-4"
+lr_scheduler_type: "cosine"
+save_strategy: "steps"
+save_steps: 1000
+save_total_limit: 2
+gradient_checkpointing: false
+fp16: false
+bf16: true
+remove_unused_columns: false
+output_dir: "/perception/xavier/checkpoints"
+log_level: "info"
+logging_strategy: "steps"
+logging_steps: 100
+report_to: "none"
+overwrite_output_dir: true
+save_safetensors: false
+seed: 42

@@ -62,20 +62,19 @@ class ModelTransformFactory(GroupFactory):
 
     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         match model_config.model_type:
-            case "pi0" | "pi0-infer":
+            case "pi0" | "pi05":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(224, 224),
                         _transforms.ConvertImageToFloat(0, 255, -1, 1),
                         _transforms.ConvertHWCToCHW(),
-                        # _transforms.TokenizePrompt(tokenizer=_tokenizer.PaligemmaTokenizer()),
                     ],
                 )
             case "rynnec_with_expert":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(180, 320),
-                        _transforms.AugmentImages(),
+                        # _transforms.AugmentImages(),
                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
                         _transforms.ConvertHWCToCHW(),
                     ],

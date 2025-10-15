@@ -10,7 +10,7 @@ class RDT2FMProcessorConfig(PretrainedConfig):
     def __init__(
         self,
         vl_model="Qwen/Qwen2.5-VL-7B-Instruct",
-        normalizer_path="/kpfs-regular/xavier/code/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt",
+        normalizer_path="/perception/xavier/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt",
         **kwargs):
         super().__init__(**kwargs)
         self.vl_model = vl_model
@@ -42,14 +42,17 @@ class RDT2FMProcessor(ProcessorMixin):
         cls.register_for_auto_class("AutoProcessor")
 
     def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
+        train = "actions" in examples[0]
         texts = []
         images = []
+        # states = []
         actions = []
+
         for example in examples:
             image = [example["images"][cam] for cam in ["left wrist", "right wrist"]]
             image = np.array(np.concatenate(image, axis=1))  # (H, W * 2, C)
             image = Image.fromarray(image).convert("RGB")
-            action = example["actions"]
+            
 
             messages = [
                 {
@@ -66,16 +69,20 @@ class RDT2FMProcessor(ProcessorMixin):
 
             texts.append(text)
             images.append([image])
-            actions.append(action)
+            # states.append(torch.from_numpy(example["state"]))
+            if train:
+                actions.append(torch.from_numpy(example["actions"]))
 
         inputs = self.vlprocessor(text=texts, images=images, return_tensors="pt", padding=True)
-        actions = torch.stack(actions, dim=0)  # (B, T, 20)
+        
 
         batch = {
             "vision_language_model_inputs": inputs,
-            "states": torch.zeros((actions.shape[0], 1, 20)),
-            "actions": actions,
+            "states": torch.zeros((len(examples), 1, 20)), # (B, 1, 20)
         }
+
+        if train:
+            batch["actions"] = torch.stack(actions, dim=0) # (B, T, 20)
 
         return BatchFeature(data={**batch})
 

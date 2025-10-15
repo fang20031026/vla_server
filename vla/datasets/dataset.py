@@ -3,7 +3,7 @@ import logging
 import math
 import pathlib
 import numpy as np
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, ConcatDataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 
 from transformers import PretrainedConfig
@@ -72,19 +72,9 @@ class VlaDataset(Dataset):
         self.num_frames = self.get_num_frames()
         self.num_episodes = self.get_num_episodes()
 
-    def create_lerobot_dataconfig(self):
-        self.data_config = []
-        for robot_dataset in self.robot_datasets:
-            ds_type = robot_dataset.pop("type")
-            if ds_type == "astribot":
-                from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
-                self.data_config.append(LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=None, model=self.model_config))
-            else:
-                raise ValueError(f"Invalid dataset type: {ds_type}")
-
     def load_lerobot_dataset(self):
         datasets = []
-        eval_dataset = []
+        eval_datasets = []
         dataset_skip_frames = []
         for data_config in self.data_config:
             assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
@@ -180,10 +170,11 @@ class VlaDataset(Dataset):
             dataset = TransformedDataset(dataset, transforms_list)
             eval_dataset = TransformedDataset(eval_dataset, transforms_list)
             datasets.append(dataset)
-            eval_dataset.append(eval_dataset)
+            eval_datasets.append(eval_dataset)
+
             dataset_skip_frames.append(data_config.skip_frames + 1)
 
-        return datasets, eval_dataset, dataset_skip_frames
+        return datasets, ConcatDataset(eval_datasets), dataset_skip_frames
 
     def get_num_frames(self):
         num_frames = 0

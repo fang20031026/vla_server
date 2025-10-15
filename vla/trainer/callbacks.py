@@ -2,10 +2,49 @@ import os
 import json
 import time
 import shutil
+import logging
 from pathlib import Path
-from transformers import TrainerCallback
+from transformers import TrainerCallback, ProgressCallback
 from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 
+
+class LoggingProgressCallback(ProgressCallback):
+    def __init__(self, logger=None, max_str_len: int = 100, decimals: int = 4):
+        super().__init__(max_str_len=max_str_len)
+        self.logger = logger or logging.getLogger("transformers.progress")
+        self.decimals = decimals
+
+    def _format_logs(self, logs: dict) -> dict:
+        formatted = {}
+        for k, v in logs.items():
+            if isinstance(v, float):
+                if k == "learning_rate":
+                    formatted[k] = format(v, f".{self.decimals}e")
+                else:
+                    formatted[k] = format(v, f".{self.decimals}f")
+            else:
+                formatted[k] = v
+        return formatted
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        if state.is_world_process_zero and self.training_bar is not None:
+            # make a shallow copy of logs so we can mutate the fields copied
+            # but avoid doing any value pickling.
+            shallow_logs = {}
+            for k, v in logs.items():
+                if isinstance(v, str) and len(v) > self.max_str_len:
+                    shallow_logs[k] = (
+                        f"[String too long to display, length: {len(v)} > {self.max_str_len}. "
+                        "Consider increasing `max_str_len` if needed.]"
+                    )
+                else:
+                    shallow_logs[k] = v
+            _ = shallow_logs.pop("total_flos", None)
+            # round numbers so that it looks better in console
+            if "epoch" in shallow_logs:
+                shallow_logs["epoch"] = round(shallow_logs["epoch"], 2)
+
+            self.logger.info(json.dumps(self._format_logs(shallow_logs), ensure_ascii=False))
 
 class DataArgsSaveCallback(TrainerCallback):
     """自定义回调函数，用于在保存检查点时保存data_args和其他额外信息"""
@@ -62,13 +101,13 @@ class DataArgsSaveCallback(TrainerCallback):
             with open(save_path, 'w', encoding='utf-8') as f:
                 json.dump(save_data, f, indent=2, ensure_ascii=False)
             
-            print(f"✅ 额外数据已保存到: {save_path}")
+            logging.info(f"extra data saved to: {save_path}")
             
             # 复制assets_base_dir中的所有内容到asserts文件夹
             self._copy_assets_to_checkpoint(args, state, output_dir)
             
         except Exception as e:
-            print(f"❌ 保存额外数据时出错: {e}")
+            logging.error(f"error saving extra data: {e}")
     
     def _copy_assets_to_checkpoint(self, args, state, output_dir):
         """复制assets_base_dir中的所有内容到检查点的asserts文件夹"""
@@ -76,14 +115,14 @@ class DataArgsSaveCallback(TrainerCallback):
             # 从data_args中获取assets_base_dir路径
             data_args_dict = self._serialize_data_args()
             if not data_args_dict or 'assets_base_dir' not in data_args_dict:
-                print("⚠️ 未找到assets_base_dir，跳过assets复制")
+                logging.warning("assets_base_dir not found, skipping assets copy")
                 return
             
             assets_base_dir = data_args_dict['assets_base_dir']
             
             # 检查源目录是否存在
             if not os.path.exists(assets_base_dir):
-                print(f"⚠️ assets_base_dir不存在: {assets_base_dir}")
+                logging.warning(f"assets_base_dir not found: {assets_base_dir}")
                 return
             
             # 目标asserts目录
@@ -93,10 +132,10 @@ class DataArgsSaveCallback(TrainerCallback):
             # 复制assets_base_dir中的所有内容
             self._copy_directory_contents(assets_base_dir, asserts_dir)
             
-            print(f"✅ assets已复制到: {asserts_dir}")
+            logging.info(f"assets copied to: {asserts_dir}")
             
         except Exception as e:
-            print(f"❌ 复制assets时出错: {e}")
+            logging.error(f"error copying assets: {e}")
     
     def _copy_directory_contents(self, src_dir, dst_dir):
         """递归复制目录中的所有内容"""
@@ -108,14 +147,14 @@ class DataArgsSaveCallback(TrainerCallback):
                 if os.path.isdir(src_path):
                     # 如果是目录，递归复制
                     shutil.copytree(src_path, dst_path, dirs_exist_ok=True)
-                    print(f"📁 复制目录: {item}")
+                    logging.info(f"copied directory: {item}")
                 else:
                     # 如果是文件，直接复制
                     shutil.copy2(src_path, dst_path)
-                    print(f"📄 复制文件: {item}")
+                    logging.info(f"copied file: {item}")
                     
         except Exception as e:
-            print(f"❌ 复制目录内容时出错: {e}")
+            logging.error(f"error copying directory contents: {e}")
     
     def _serialize_data_args(self):
         """序列化data_args对象"""
@@ -141,5 +180,5 @@ class DataArgsSaveCallback(TrainerCallback):
                             pass
                 return data_dict
         except Exception as e:
-            print(f"⚠️ 序列化data_args时出错: {e}")
+            logging.error(f"error serializing data_args: {e}")
             return {"error": f"Failed to serialize data_args: {str(e)}"}

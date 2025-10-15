@@ -19,6 +19,6 @@ cd "$REPO_ROOT"
 
 accelerate launch \
   --config_file configs/runtime/node_config.yaml \
-  vla/trainer/train.py\
+  main.py\
   --config_path configs/train/example.yaml \
   # --resume_from_checkpoint 

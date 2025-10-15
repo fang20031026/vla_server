@@ -1,16 +1,11 @@
 import dataclasses
 import numpy as np
-import einops
 from typing import Any, Protocol, TypeAlias, TypeVar, runtime_checkable
 from collections.abc import Sequence
-import albumentations as A
-import cv2
 from vla.utils import normalize as _normalize
 from vla.utils import image_tools
 from vla.utils import geometry as _geometry
 from vla.utils import tree as _tree
-from vla.utils import tokenizer as _tokenizer
-from transformers import AutoProcessor
 
 DataDict: TypeAlias = dict[str, Any]
 NormStats: TypeAlias = _normalize.NormStats
@@ -37,7 +32,6 @@ __all__ = [
     "Normalize",
     "Unnormalize",
     "RemoveStrings",
-    "TokenizePrompt",
 ]
 
 T = TypeVar("T")
@@ -158,37 +152,6 @@ class PromptFromMutiLeRobotTask(PromptFromLeRobotTask):
         if isinstance(prompt, (list, tuple)):
             prompt = str(np.random.choice(prompt))
         return {**data, "prompt": prompt}
- 
-@dataclasses.dataclass(frozen=True)
-class TokenizePrompt(DataTransformFn):
-    tokenizer: _tokenizer.PaligemmaTokenizer
-    discrete_state_input: bool = False
-
-    def __call__(self, data: DataDict) -> DataDict:
-        if (prompt := data.pop("prompt", None)) is None:
-            raise ValueError("Prompt is required")
-
-        if self.discrete_state_input:
-            if (state := data.get("state", None)) is None:
-                raise ValueError("State is required.")
-        else:
-            state = None
-
-        if not isinstance(prompt, str):
-            prompt = prompt.item()
-
-        tokens, token_masks = self.tokenizer.tokenize(prompt, state)
-        return {**data, "tokenized_prompt": tokens, "tokenized_prompt_mask": token_masks}
-
-
-@dataclasses.dataclass(frozen=True)
-class ProcessorInput(DataTransformFn):
-    processor: AutoProcessor | None
-
-    def __call__(self, data: DataDict) -> DataDict:
-        if self.processor is None:
-            return data
-        return self.processor(data)
 
 @dataclasses.dataclass(frozen=True)
 class ActionIsPad(DataTransformFn):
@@ -295,28 +258,28 @@ class ConvertHWCToCHW(DataTransformFn):
         data["images"] = {k: np.asarray(v).transpose(2, 0, 1) for k, v in data["images"].items()}
         return data
 
-@dataclasses.dataclass(frozen=True)
-class AugmentImages(DataTransformFn):
-    head_tf: A.Compose = dataclasses.field(default_factory=lambda: A.Compose([
-            A.Rotate(limit=5, interpolation=cv2.INTER_LINEAR, border_mode=cv2.BORDER_REFLECT_101, p=1.0),
-            A.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5, hue=0, p=1.0),
-        ]))
-    wrist_tf: A.Compose = dataclasses.field(default_factory=lambda: A.Compose([
-            A.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5, hue=0, p=1.0),
-        ]))
+# @dataclasses.dataclass(frozen=True)
+# class AugmentImages(DataTransformFn):
+#     head_tf: A.Compose = dataclasses.field(default_factory=lambda: A.Compose([
+#             A.Rotate(limit=5, interpolation=cv2.INTER_LINEAR, border_mode=cv2.BORDER_REFLECT_101, p=1.0),
+#             A.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5, hue=0, p=1.0),
+#         ]))
+#     wrist_tf: A.Compose = dataclasses.field(default_factory=lambda: A.Compose([
+#             A.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5, hue=0, p=1.0),
+#         ]))
 
-    def __call__(self, data: DataDict) -> DataDict:
-        if "images" not in data:
-            return data
-        for k, v in data["images"].items():
-            if "wrist" in k and data["image_masks"][k]:
-                data["images"][k] = self.wrist_tf(image = v)["image"]
-            elif "base" in k and data["image_masks"][k]:
-                resize_crop_tf = A.RandomResizedCrop(size=(v.shape[0], v.shape[1]),
-                    scale=(0.95, 1.0), ratio=(1.0, 1.0), interpolation=cv2.INTER_LINEAR, p=1.0)
-                data["images"][k] = resize_crop_tf(image = v)["image"]
-                data["images"][k] = self.head_tf(image = data["images"][k])["image"]
-        return data
+#     def __call__(self, data: DataDict) -> DataDict:
+#         if "images" not in data:
+#             return data
+#         for k, v in data["images"].items():
+#             if "wrist" in k and data["image_masks"][k]:
+#                 data["images"][k] = self.wrist_tf(image = v)["image"]
+#             elif "base" in k and data["image_masks"][k]:
+#                 resize_crop_tf = A.RandomResizedCrop(size=(v.shape[0], v.shape[1]),
+#                     scale=(0.95, 1.0), ratio=(1.0, 1.0), interpolation=cv2.INTER_LINEAR, p=1.0)
+#                 data["images"][k] = resize_crop_tf(image = v)["image"]
+#                 data["images"][k] = self.head_tf(image = data["images"][k])["image"]
+#         return data
 
 @dataclasses.dataclass(frozen=True)
 class DeltaActions(DataTransformFn):

@@ -6,6 +6,7 @@ import pathlib
 @dataclass
 class ModelArguments:
     model_name_or_path: str = field(default="pi0")
+    attn_implementation: str = field(default="flash_attention_2")
     model_kwargs: dict = field(default_factory=dict)
     processor_name_or_path: str = field(default=None)
     processor_kwargs: dict = field(default_factory=dict)
@@ -14,6 +15,7 @@ class ModelArguments:
         d = asdict(self)
         meta_keys = {
             "model_name_or_path",
+            "attn_implementation",
             "model_kwargs",
             "processor_name_or_path",
             "processor_kwargs",

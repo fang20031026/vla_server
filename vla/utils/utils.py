@@ -110,11 +110,11 @@ def is_amp_available(device: str):
 
 
 def init_logging(log_dir: str | Path = None):
+    level_width = 7
     def custom_format(record):
         dt = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        fnameline = f"{record.pathname}:{record.lineno}"
-        message = f"{record.levelname} {dt} {fnameline[-15:]:>15} {record.msg}"
-        return message
+        level = record.levelname.ljust(level_width)
+        return f"{level} {dt} {record.getMessage()}"
     
     logging.getLogger().setLevel(logging.INFO)
     # Set up logging to both console and file

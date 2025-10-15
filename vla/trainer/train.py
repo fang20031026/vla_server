@@ -1,62 +1,80 @@
-import sys
-import argparse
-
-import yaml
-from pathlib import Path
-
-from vla import models
-from vla.trainer.vla_trainer import VlaTrainer
-from vla.trainer.callbacks import DataArgsSaveCallback
-from transformers import (
-    TrainingArguments, HfArgumentParser, AutoConfig, AutoModel, AutoProcessor
-)
-from vla.trainer.config import DataArguments, ModelArguments
-from vla.datasets import VlaDataset
-# from vla.utils.utils import init_logging
+import os
 import torch
+import logging
+from vla import models
+from transformers import (
+    TrainingArguments,
+    HfArgumentParser,
+    AutoConfig,
+    AutoModel,
+    AutoProcessor
+)
+from transformers.utils import logging as hf_logging
+from transformers.trainer_callback import ProgressCallback
+from . import (
+    DataArguments,
+    ModelArguments,
+    DataArgsSaveCallback,
+    LoggingProgressCallback,
+    get_processor,
+    VlaTrainer,
+)
 
-def train(cfgs):
-    # 1. args
+from vla.datasets import VlaDataset
+from vla.utils.utils import format_big_number
+
+def train(cfgs, is_main):
+    # 1. prepare args for model, data and training
     parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
 
-    # 2. model
-    try:
+    # 2. create model
+    if os.path.exists(model_args.model_name_or_path):
+        # load model from pretrained path
         model = AutoModel.from_pretrained(
             model_args.model_name_or_path,
-            attn_implementation="flash_attention_2",
-            torch_dtype=torch.bfloat16
-            )
-    except Exception as e:
-        config = AutoConfig.for_model(model_type=model_args.model_name_or_path, **model_args.to_config_kwargs())
+            attn_implementation=model_args.attn_implementation or "flash_attention_2",
+            torch_dtype="auto"
+        )
+        if is_main:
+            logging.info(f"Loaded model from {model_args.model_name_or_path}")
+    else:
+        # create model from config
+        config = AutoConfig.for_model(
+            model_type=model_args.model_name_or_path,
+            **model_args.to_config_kwargs()
+        )
         model = AutoModel.from_config(config)
+        if is_main:
+            logging.info(f"Created model from config and train from scratch")
     
-    # 3. processor
-    # from third_parts.rynnec.model.videollama3_encoder import Videollama3ImageProcessor
-    # from transformers import AutoTokenizer
-    # from vla.models.rynnecvla.processor_rynnec_with_expert import RynnecVlaProcessorConfig, RynnecVlaProcessor
-    # image_processor = Videollama3ImageProcessor.from_pretrained("DAMO-NLP-SG/VL3-SigLIP-NaViT")
-    # tokenizer = AutoTokenizer.from_pretrained("DAMO-NLP-SG/VideoLLaMA3-2B-Image", use_fast=True)
-    # config = RynnecVlaProcessorConfig()
-    # processor = RynnecVlaProcessor(image_processor=image_processor, tokenizer=tokenizer, config=config)
-    from vla.models.rdt2vq.processor_rdt2_vq import RDT2VQProcessorConfig, RDT2VQProcessor
-    config = RDT2VQProcessorConfig()
-    vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True)
-    processor = RDT2VQProcessor(config=config, vlprocessor=vlprocessor)
+    # 3. create processor
+    # temp use factory to create processor
+    processor = get_processor(model.config.model_type)
     # try:
     #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
     # except Exception as e:
     #     processor = None
 
-    # 4. data
-    dataset=VlaDataset(
+    # 4. create dataset
+    dataset = VlaDataset(
         robot_datasets=data_args.robot_datasets,
         assets_base_dir=data_args.assets_base_dir,
         skip_norm=data_args.skip_norm,
         model_config=model.config
     )
+    
+    if is_main:
+        hf_logging.set_verbosity_info()
+        hf_logging.disable_default_handler()
+        hf_logging.enable_propagation()
+        logging.info(f"Output dir: {training_args.output_dir}")
+        logging.info(f"training_args.max_steps={training_args.max_steps} ({format_big_number(training_args.max_steps)})")
+        logging.info(f"dataset.num_frames={dataset.num_frames} ({format_big_number(dataset.num_frames)})")
+        logging.info(f"dataset.num_episodes={dataset.num_episodes} ({format_big_number(dataset.num_episodes)})")
 
-    # 5. trainer
+    # 5. create trainer
+
     trainer = VlaTrainer(
         model=model,
         train_dataset=dataset,
@@ -65,65 +83,19 @@ def train(cfgs):
         data_collator=processor,
     )
     
-    # 6. callback
+    # 6. remove default progress callback and add our own
+    trainer.remove_callback(ProgressCallback)
+    trainer.add_callback(LoggingProgressCallback())
     trainer.add_callback(DataArgsSaveCallback(
         data_args=data_args,
     ))
-    
-    # 8. train
+
+    # 7. train
+    if is_main:
+        trainer_logger = logging.getLogger("transformers.trainer")
+        trainer_logger.setLevel(logging.INFO)
+        trainer_logger.propagate = True
     trainer.train()
 
-
-def main(args):
-    config_path = args.config_path
-    task_name = Path(config_path).stem
-    print(f"Task name: {task_name}")
-    
-    with open(config_path, "r") as f:
-        cfgs = yaml.safe_load(f)
-
-    repo_root = Path(__file__).resolve().parents[2]
-    cfgs.setdefault("output_dir", str(repo_root / "outputs"))
-    cfgs.setdefault("assets_base_dir", str(repo_root / "assets"))
-    cfgs.setdefault("run_name", task_name)
-    cfgs["output_dir"] = f"{cfgs['output_dir']}/{task_name}"
-    cfgs["logging_dir"] = cfgs["output_dir"]
-    cfgs["assets_base_dir"] = f"{cfgs['assets_base_dir']}/{task_name}"
-    
-    # resume from checkpoint
-    cfgs["resume_from_checkpoint"] = args.resume_from_checkpoint
-    if args.resume_from_checkpoint == "latest":
-        cfgs["resume_from_checkpoint"] = True
-    
-    # logging
-    # init_logging(cfgs["logging_dir"])
-    
-    # train
-    train(cfgs)
-
-
-def parse_args():
-    parser = argparse.ArgumentParser(description="VLA Training Script")
-    parser.add_argument(
-        "--config_path", 
-        type=str, 
-        help="Path to the training configuration YAML file"
-    )
-
-    parser.add_argument(
-        "--resume_from_checkpoint",
-        type=str,
-        default=None,
-        help=(
-            "Whether training should be resumed from a previous checkpoint. Use a path saved by"
-            ' `--checkpointing_steps`, or `"latest"` to automatically select the last available checkpoint.'
-        ),
-    )
-
-    args = parser.parse_args()
-    return args
-
-
-if __name__ == "__main__":
-    args = parse_args()
-    main(args)
+    if is_main:
+        logging.info(f"Training completed")

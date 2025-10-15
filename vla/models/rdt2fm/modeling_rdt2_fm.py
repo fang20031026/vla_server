@@ -1149,26 +1149,34 @@ class RDT2FMModel(PreTrainedModel):
     ):
         super().__init__(config)
         self.config = config
-        # self.vlm = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        #     "robotics-diffusion-transformer/RDT2-VQ",
-        #     attn_implementation="flash_attention_2",
-        #     torch_dtype=torch.bfloat16,
-        # )
-        self.vlm = Qwen2_5_VLForConditionalGeneration(config=self.config.qwen2_5_vlconfig)
+        self.action_expert = RDTRunner.from_pretrained("robotics-diffusion-transformer/RDT2-FM")
+        self.vlm = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+            "robotics-diffusion-transformer/RDT2-VQ",
+            attn_implementation="flash_attention_2",
+            torch_dtype=torch.bfloat16,
+        )
+        # self.vlm = Qwen2_5_VLForConditionalGeneration(config=self.config.qwen2_5_vlconfig)
 
         self.vlm.eval()
         for param in self.vlm.parameters():
             param.requires_grad = False
-        self.action_expert = RDTRunner.from_pretrained("robotics-diffusion-transformer/RDT2-FM")
+
+        self.normalizer = LinearNormalizer.load(self.config.normalizer_path).eval()
+        # self.action_expert = RDTRunner(
+        #     action_dim=self.config.action_dim,
+        #     pred_horizon=self.config.pred_horizon,
+        #     config=self.config,
+        #     act_pos_emb_config=self.config.act_pos_emb_config,
+        #     lang_token_dim=self.config.lang_token_dim,
+        #     img_token_dim=self.config.img_token_dim,
+        #     lang_pos_emb_config=self.config.lang_pos_emb_config,
+        # )
 
     @torch.no_grad()
-    def select_action(self, batch: dict[str, Tensor]) -> Tensor:
-        if getattr(self, "vl_processor", None) is None:
-            self.vl_processor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct")
-            self.normalizer = LinearNormalizer.load(self.config.normalizer_path).eval()
+    def predict_action(self, batch: dict[str, Tensor]) -> Tensor:
         self.eval()
         with torch.no_grad():
-            inputs = self.prepare_vl_inputs(batch)
+            inputs = batch["vision_language_model_inputs"]
             vlang_attn_mask = inputs["attention_mask"]
             vlang_attn_mask = vlang_attn_mask.to(self.device, dtype=torch.bool)
 
@@ -1183,17 +1191,17 @@ class RDT2FMModel(PreTrainedModel):
             ]
 
             # Predict the next action chunk given the inputs
-            nsample = self.policy.predict_action(
+            nsample = self.action_expert.predict_action(
                 lang_kv_cache=vlang_kv_cache,
                 lang_attn_mask=vlang_attn_mask,
-                img_tokens=image_embeds,
-                state_tokens=proprio,
+                img_tokens=None,
+                state_tokens=batch["states"],
             ) # torch.Tensor: (1, horizon, action_dim)
             trajectory = self.normalizer['action'].unnormalize(nsample) 
         
         return trajectory
 
-    def forward(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:
+    def forward(self, **batch: dict[str, Tensor]) -> dict[str, Tensor]:  
         with torch.no_grad():
             image_embeds = None
             lang_attn_mask = batch["vision_language_model_inputs"]["attention_mask"].to(dtype=torch.bool)
@@ -1223,27 +1231,4 @@ class RDT2FMModel(PreTrainedModel):
         outputs = {
             "loss": loss,
         }
-
         return outputs
-
-    def prepare_vl_inputs(self, batch: dict[str, Tensor]):
-        image = [batch["images"][cam].squeeze(0) for cam in ("left wrist", "right wrist")]
-        image = torch.cat(image, dim=1)  # (H, W * 2, C)
-        instruction = batch["prompt"]
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image"},
-                    {"type": "text", "text": instruction}
-                ]
-            }
-        ]
-        text = self.vl_processor.apply_chat_template(messages, add_generation_prompt=False)
-        # insert guidance tokens that is 'assistant: <|quad_start|>' after text
-        # to ensure the model can generate the action sequence
-        text += "<|im_start|>assistant\n<|quad_start|>"
-        texts = [text]
-        images = [[image]]
-        inputs = self.vl_processor(text=texts, images=images, padding=True, return_tensors="pt").to(self.vlm.device)
-        return inputs
