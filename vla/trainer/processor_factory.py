@@ -3,6 +3,7 @@ from vla.models.rdt2vq.processor_rdt2_vq import RDT2VQProcessorConfig, RDT2VQPro
 from vla.models.rdt2fm.processor_rdt2_fm import RDT2FMProcessorConfig, RDT2FMProcessor
 from vla.models.pi05.processor_pi05 import Pi05Processor
 from vla.models.pi0.processor_pi0 import Pi0Processor
+from vla.models.dual_system.processor_dual_system import DualSystemProcessor
 from transformers import AutoProcessor
 
 def get_processor(model_type: str):
@@ -24,6 +25,8 @@ def get_processor(model_type: str):
         processor = Pi05Processor()
     elif model_type == "pi0":
         processor = Pi0Processor()
+    elif model_type == "dual_system":
+        processor = DualSystemProcessor()
     else:
         raise ValueError(f"Processor {model_type} not found")
     return processor

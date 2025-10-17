@@ -7,10 +7,8 @@ from torch.utils.data import Dataset, ConcatDataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 
 from transformers import PretrainedConfig
-import third_parts.lerobot.lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 import vla.datasets.lerobot_dataset.transforms as _transforms
-
-
 
 def _get_lerobot_dataset_config(
     robot_datasets: List[Dict[str, Any]],
@@ -122,9 +120,20 @@ class VlaDataset(Dataset):
                     raise ValueError("Could not find the action key: joints_dict.joints_position_command  in the dataset.")
 
             # 3. create multi lerobot dataset
+            if self.model_config.model_type == "dual_system":
+                delta_timestamps = {
+                    "slow": {action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
+                    "fast": {action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size_fast)]},
+                }
+                delta_step = self.model_config.delta_step
+            else:
+                delta_timestamps = {action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]}
+
+
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
-                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
+                delta_timestamps=delta_timestamps,
+                delta_step=delta_step,   #TODO only use in dual system, remove in other models
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
@@ -134,7 +143,8 @@ class VlaDataset(Dataset):
             )
             eval_dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
-                delta_timestamps={action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
+                delta_timestamps=delta_timestamps,
+                delta_step=delta_step,  #TODO only use in dual system, remove in other models
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 episodes=eval_episodes_dict,

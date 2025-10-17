@@ -62,7 +62,7 @@ class ModelTransformFactory(GroupFactory):
 
     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         match model_config.model_type:
-            case "pi0" | "pi05":
+            case "pi0" | "pi05" | "dual_system":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(224, 224),
@@ -74,7 +74,6 @@ class ModelTransformFactory(GroupFactory):
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(180, 320),
-                        # _transforms.AugmentImages(),
                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
                         _transforms.ConvertHWCToCHW(),
                     ],
@@ -182,8 +181,12 @@ class LerobotAstribotDataconfig(DataConfigFactory):
         if self.data_transforms is not None:
             print("use custom data_transforms")
 
+        # data_transforms = self.data_transforms or _transforms.Group(
+        #     inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
+        #     outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
+        # )
         data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
+            inputs=[in_trans.DualSystemInputs(action_dim=model.max_action_dim, action_range=self.action_range)],
             outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
         )
 
@@ -382,6 +385,10 @@ class LerobotAgibotDataconfig(DataConfigFactory):
         if self.data_transforms is not None:
             print("use custom data_transforms")
 
+        # data_transforms = self.data_transforms or _transforms.Group(
+        #     inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
+        #     outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
+        # )
         data_transforms = self.data_transforms or _transforms.Group(
             inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
             outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
@@ -429,7 +436,6 @@ class LerobotAgibotDataconfig(DataConfigFactory):
             # misc config
             skip_frames=self.skip_frames,
         )
-
 
 @dataclasses.dataclass(frozen=True)
 class LerobotARXR5Dataconfig(DataConfigFactory):
