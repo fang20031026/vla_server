@@ -36,6 +36,7 @@ def train(cfgs, is_main):
             attn_implementation=model_args.attn_implementation or "flash_attention_2",
             torch_dtype="auto"
         )
+
         if is_main:
             logging.info(f"Loaded model from {model_args.model_name_or_path}")
     else:
@@ -98,4 +99,5 @@ def train(cfgs, is_main):
     trainer.train()
 
     if is_main:
+        logging.info(f"Training completed")
         logging.info(f"Training completed")

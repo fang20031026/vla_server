@@ -133,7 +133,7 @@ class VlaDataset(Dataset):
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
                 delta_timestamps=delta_timestamps,
-                delta_step=delta_step,   #TODO only use in dual system, remove in other models
+                # delta_step=delta_step,   #TODO only use in dual system, remove in other models
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
@@ -144,7 +144,7 @@ class VlaDataset(Dataset):
             eval_dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
                 delta_timestamps=delta_timestamps,
-                delta_step=delta_step,  #TODO only use in dual system, remove in other models
+                # delta_step=delta_step,  #TODO only use in dual system, remove in other models
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 episodes=eval_episodes_dict,
