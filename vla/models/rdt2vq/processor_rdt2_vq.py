@@ -2,41 +2,31 @@ import numpy as np
 import torch
 from PIL import Image
 from typing import Dict, Sequence
-from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin, BatchFeature
-
-
-class RDT2VQProcessorConfig(PretrainedConfig):
-    model_type = "rdt2vq_processor"
-    def __init__(
-        self,
-        vl_model="Qwen/Qwen2.5-VL-7B-Instruct",
-        action_token_len=27,
-        **kwargs):
-        super().__init__(**kwargs)
-        self.vl_model = vl_model
-        self.action_token_len = action_token_len
+from transformers import AutoProcessor, ProcessorMixin, BatchFeature
 
 class RDT2VQProcessor(ProcessorMixin):
     attributes = ["vlprocessor"]
     vlprocessor_class = "Qwen2_5_VLProcessor"
 
-    def __init__(self, vlprocessor=None, config=None, **kwargs):
-        super().__init__(vlprocessor, **kwargs)
-        self.config = config or RDT2VQProcessorConfig()
+    def __init__(
+        self,
+        vlprocessor=None,
+        action_token_len=27,
+        **kwargs):
+    
         if vlprocessor is None:
-            self.vlprocessor = AutoProcessor.from_pretrained(self.config.vl_model, use_fast=True)
-
+            self.vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True, local_files_only=True)
+        else:
+            self.vlprocessor = vlprocessor
+        self.action_token_len = action_token_len
         self.action_token = "<action>"
         if self.action_token not in self.vlprocessor.tokenizer.get_vocab():
             self.vlprocessor.tokenizer.add_special_tokens(
                 {"additional_special_tokens": [self.action_token]},
                 replace_additional_special_tokens=False,
             )
+        super().__init__(vlprocessor=self.vlprocessor, **kwargs)
 
-    def save_pretrained(self, save_directory, **kwargs):
-        super().save_pretrained(save_directory, **kwargs)
-        self.config.save_pretrained(save_directory)
-    
     @classmethod
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")
@@ -67,7 +57,7 @@ class RDT2VQProcessor(ProcessorMixin):
                     {
                         "role": "assistant",
                         "content": [
-                            {"type": "text", "text": f"<|quad_start|>{'<action>' * self.config.action_token_len}<|quad_end|>"}
+                            {"type": "text", "text": f"<|quad_start|>{'<action>' * self.action_token_len}<|quad_end|>"}
                         ],
                     },
                 )

@@ -44,38 +44,22 @@ class LoggingProgressCallback(ProgressCallback):
             if "epoch" in shallow_logs:
                 shallow_logs["epoch"] = round(shallow_logs["epoch"], 2)
 
+            if hasattr(state, 'global_step'):
+                shallow_logs["step"] = state.global_step
+
             self.logger.info(json.dumps(self._format_logs(shallow_logs), ensure_ascii=False))
 
 class DataArgsSaveCallback(TrainerCallback):
-    """自定义回调函数，用于在保存检查点时保存data_args和其他额外信息"""
+    """用于在保存检查点时保存data_args和其他额外信息"""
     
     def __init__(self, data_args=None):
-        """
-        初始化回调函数
-        
-        Args:   
-            data_args: 数据参数对象
-        """
         self.data_args = data_args
 
     def on_save(self, args, state, control, **kwargs):
-        """
-        在保存检查点时调用此方法
-        
-        Args:
-            args: 训练参数
-            state: 训练状态
-            control: 控制对象
-            **kwargs: 其他参数
-        """
-        # 检查是否应该保存（根据save_steps设置）
         if state.global_step % args.save_steps == 0:
             self._save_extra_data(args, state)
     
     def on_train_end(self, args, state, control, **kwargs):
-        """
-        在训练结束时调用此方法，确保最终保存额外数据
-        """
         self._save_extra_data(args, state)
     
     def _save_extra_data(self, args, state):

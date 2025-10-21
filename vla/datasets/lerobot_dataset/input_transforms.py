@@ -12,39 +12,41 @@ class AstribotS1Inputs(transforms.DataTransformFn):
     action_range: tuple[int, int] = (0, 24)
 
     def __call__(self, data: dict) -> dict:
-        in_images = data["images"]
-        if set(in_images) - set(self.EXPECTED_CAMERAS):
-            raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
+        inputs = {}
+        if "images" in data:
+            in_images = data["images"]
+            if set(in_images) - set(self.EXPECTED_CAMERAS):
+                raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
 
-        for name, image in in_images.items():
-            image = np.asarray(image)
-            if np.issubdtype(image.dtype, np.floating):
-                image = (255 * image).astype(np.uint8)
-            image = einops.rearrange(image, "c h w -> h w c")
-            in_images[name] = image
+            for name, image in in_images.items():
+                image = np.asarray(image)
+                if np.issubdtype(image.dtype, np.floating):
+                    image = (255 * image).astype(np.uint8)
+                image = einops.rearrange(image, "c h w -> h w c")
+                in_images[name] = image
 
-        # Assume that head image always exists.
-        images = {"head": in_images["cam_high"]}
-        image_masks = {"head": np.True_}
+            # Assume that head image always exists.
+            images = {"head": in_images["cam_high"]}
+            image_masks = {"head": np.True_}
 
-        # Add the extra images.
-        extra_image_names = {
-            "left wrist": "cam_left_wrist",
-            "right wrist": "cam_right_wrist",
-        }
+            # Add the extra images.
+            extra_image_names = {
+                "left wrist": "cam_left_wrist",
+                "right wrist": "cam_right_wrist",
+            }
 
-        for dest, source in extra_image_names.items():
-            if source in in_images:
-                images[dest] = in_images[source]
-                image_masks[dest] = np.True_
-            else:
-                images[dest] = np.zeros_like(in_images["head"])
-                image_masks[dest] = np.False_
+            for dest, source in extra_image_names.items():
+                if source in in_images:
+                    images[dest] = in_images[source]
+                    image_masks[dest] = np.True_
+                else:
+                    images[dest] = np.zeros_like(in_images["head"])
+                    image_masks[dest] = np.False_
 
-        inputs = {
-            "images": images,
-            "image_masks": image_masks,
-        }
+            inputs = {
+                "images": images,
+                "image_masks": image_masks,
+            }
 
         if "state" in data:
             state = np.asarray(data["state"])

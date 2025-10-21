@@ -15,6 +15,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
+#use in ks
+# apt install -y gettext
+# envsubst < configs/runtime/distribution.yaml > /root/node_config.yaml
+# sh -c 'echo "11.255.255.16 wandb.ai" >> /etc/hosts'
+# sh -c 'echo "11.255.255.16 api.wandb.ai" >> /etc/hosts'
+
 CONFIG_NAME=${1:-H100_debug}
 CONFIG_PATH="configs/train/${CONFIG_NAME}.yaml"
 

@@ -1,5 +1,6 @@
 compute_environment: LOCAL_MACHINE
 distributed_type: DEEPSPEED
+# distributed_type: MULTI_GPU
 num_machines: 1
 num_processes: 8
 machine_rank: 0

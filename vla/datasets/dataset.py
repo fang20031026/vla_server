@@ -79,6 +79,7 @@ class VlaDataset(Dataset):
             tasks_list = []
             info_dict = {}
             train_episodes_dict = {}
+            eval_repo_id_list = []
             eval_episodes_dict = {}
 
             # 1. load dataset metadata to read prompts and info
@@ -105,7 +106,9 @@ class VlaDataset(Dataset):
                 train_choice = np.sort(total_result[train_choice_idx]).tolist()
                 eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
                 train_episodes_dict["/".join(folder.split("/")[-2:])] = train_choice
-                eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
+                if len(eval_choice) > 0:
+                    eval_repo_id_list.append("/".join(folder.split("/")[-2:]))
+                    eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
 
             # 2. chocie action type (joint or so3)
             if "so3" in data_config.action_type:
@@ -141,23 +144,11 @@ class VlaDataset(Dataset):
                 # use_coarse_task=model_config.use_coarse_task,
                 # replace_state_with_action=model_config.replace_state_with_action
             )
-            eval_dataset = lerobot_dataset.MultiLeRobotDataset(
-                data_config.repo_id_list,
-                delta_timestamps=delta_timestamps,
-                # delta_step=delta_step,  #TODO only use in dual system, remove in other models
-                local_files_only=data_config.local_files_only,
-                root=data_config.dataset_root,
-                episodes=eval_episodes_dict,
-                tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
-                # use_coarse_task=model_config.use_coarse_task,
-                # replace_state_with_action=model_config.replace_state_with_action
-            )
 
             logging.info(f"{data_config.type} lerobot dataset total frames num: {dataset.num_frames}")
 
             # 4. use the LeRobot dataset task to define the prompt.
             dataset = TransformedDataset(dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
-            eval_dataset = TransformedDataset(eval_dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
 
             # 5. if using cross-embodied, pad the action with info
             # if model_config.using_cross_embodied:
@@ -174,17 +165,33 @@ class VlaDataset(Dataset):
                     if data_config.norm_stats is None and not self.compute_norm_stats:
                         raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
                     norm_stats = data_config.norm_stats
+                    logging.info(f"{data_config.type} normalization stats: {norm_stats}, use_quantiles: {data_config.use_quantile_norm}")
                     transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
                 transforms_list.extend([*data_config.model_transforms.inputs])
 
             dataset = TransformedDataset(dataset, transforms_list)
-            eval_dataset = TransformedDataset(eval_dataset, transforms_list)
             datasets.append(dataset)
-            eval_datasets.append(eval_dataset)
+
+            if len(eval_repo_id_list) > 0:
+                eval_dataset = lerobot_dataset.MultiLeRobotDataset(
+                    eval_repo_id_list,
+                    delta_timestamps=delta_timestamps,
+                    # delta_step=delta_step,  #TODO only use in dual system, remove in other models
+                    local_files_only=data_config.local_files_only,
+                    root=data_config.dataset_root,
+                    episodes=eval_episodes_dict,
+                    tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
+                    # use_coarse_task=model_config.use_coarse_task,
+                    # replace_state_with_action=model_config.replace_state_with_action
+                )
+                eval_dataset = TransformedDataset(eval_dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
+                eval_dataset = TransformedDataset(eval_dataset, transforms_list)
+                eval_datasets.append(eval_dataset)
 
             dataset_skip_frames.append(data_config.skip_frames + 1)
 
-        return datasets, ConcatDataset(eval_datasets), dataset_skip_frames
+        eval_datasets = ConcatDataset(eval_datasets) if len(eval_datasets) > 0 else None
+        return datasets, eval_datasets, dataset_skip_frames
 
     def get_num_frames(self):
         num_frames = 0

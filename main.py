@@ -1,7 +1,3 @@
-import os
-import sys
-import builtins
-import shutil
 import yaml
 import logging
 import argparse
@@ -13,8 +9,9 @@ from vla.utils.utils import init_logging
 def parse_args():
     parser = argparse.ArgumentParser(description="VLA Training Script")
     parser.add_argument(
-        "--config_path", 
-        type=str, 
+        "--config_path",
+        type=str,
+        required=True,
         help="Path to the training configuration YAML file"
     )
 
@@ -36,12 +33,15 @@ def main(args):
     state = PartialState() 
     is_main = state.is_main_process
     config_path = args.config_path
-    task_name = Path(config_path).stem
+    config_file = Path(config_path)
+    if not config_file.exists():
+        raise FileNotFoundError(f"Config file not found: {config_file}")
+    task_name = config_file.stem
 
     with open(config_path, "r") as f:
         cfgs = yaml.safe_load(f)
 
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parent
     cfgs.setdefault("output_dir", str(repo_root / "outputs"))
     cfgs.setdefault("assets_base_dir", str(repo_root / "assets"))
     cfgs.setdefault("run_name", task_name)

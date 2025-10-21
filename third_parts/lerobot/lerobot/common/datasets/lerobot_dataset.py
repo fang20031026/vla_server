@@ -338,6 +338,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         use_coarse_task: bool = False,
         replace_state_with_action: bool = False,
         video_backend: str | None = None,
+        load_images: bool = True,
     ):
         """
         2 modes are available for instantiating this class, depending on 2 different use cases:
@@ -448,7 +449,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.local_files_only = local_files_only
         self.use_coarse_task = use_coarse_task
         self.replace_state_with_action = replace_state_with_action
-
+        self.load_images = load_images
         # Unused attributes
         self.image_writer = None
         self.episode_buffer = None
@@ -698,17 +699,18 @@ class LeRobotDataset(torch.utils.data.Dataset):
             item = {**item, **padding}
             for key, val in query_result.items():
                 item[key] = val
+                
+        if self.load_images:
+            if len(self.meta.video_keys) > 0:
+                current_ts = item["timestamp"].item()
+                query_timestamps = self._get_query_timestamps(current_ts, query_indices)
+                video_frames = self._query_videos(query_timestamps, ep_idx)
+                item = {**video_frames, **item}
 
-        if len(self.meta.video_keys) > 0:
-            current_ts = item["timestamp"].item()
-            query_timestamps = self._get_query_timestamps(current_ts, query_indices)
-            video_frames = self._query_videos(query_timestamps, ep_idx)
-            item = {**video_frames, **item}
-
-        if self.image_transforms is not None:
-            image_keys = self.meta.camera_keys
-            for cam in image_keys:
-                item[cam] = self.image_transforms(item[cam])
+            if self.image_transforms is not None:
+                image_keys = self.meta.camera_keys
+                for cam in image_keys:
+                    item[cam] = self.image_transforms(item[cam])
 
         return item
 
@@ -1229,6 +1231,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         video_backend: str | None = None,
         use_coarse_task: bool = False,
         replace_state_with_action: bool = False,
+        load_images: bool = True,
     ):
         super().__init__()
         self.repo_ids = repo_ids
@@ -1249,6 +1252,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
                 video_backend=video_backend,
                 use_coarse_task=use_coarse_task,
                 replace_state_with_action=replace_state_with_action,
+                load_images=load_images,
             )
             for repo_id in repo_ids
         ]

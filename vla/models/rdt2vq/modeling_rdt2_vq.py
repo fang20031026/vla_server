@@ -59,6 +59,7 @@ class RDT2VQModel(PreTrainedModel):
         for param in self.action_tokenizer.parameters():
             param.requires_grad = False
 
+        self.gradient_checkpointing = False
 
     # def apply_lora(self, model, lora_config):
     #     if lora_config.target_modules is None:

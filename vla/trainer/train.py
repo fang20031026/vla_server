@@ -1,5 +1,4 @@
 import os
-import torch
 import logging
 from vla import models
 from transformers import (
@@ -51,7 +50,9 @@ def train(cfgs, is_main):
     
     # 3. create processor
     # temp use factory to create processor
-    processor = get_processor(model.config.model_type)
+    if is_main:
+        logging.info(f"Creating processor")
+    processor = get_processor(model.config.model_type, **model_args.processor_kwargs)
     # try:
     #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
     # except Exception as e:
@@ -79,7 +80,7 @@ def train(cfgs, is_main):
     trainer = VlaTrainer(
         model=model,
         train_dataset=dataset,
-        eval_dataset=dataset.eval_dataset if len(dataset.eval_dataset) > 0 else None,
+        eval_dataset=dataset.eval_dataset,
         args=training_args,
         data_collator=processor,
     )
@@ -99,5 +100,4 @@ def train(cfgs, is_main):
     trainer.train()
 
     if is_main:
-        logging.info(f"Training completed")
         logging.info(f"Training completed")
