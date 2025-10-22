@@ -24,27 +24,26 @@ class RDT2VQModel(PreTrainedModel):
     ):
         super().__init__(config)
         self.config = config
-        # self.normalizer = LinearNormalizer.load(config.normalizer_path)
-        # self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
-        # self.vlm = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        #     "robotics-diffusion-transformer/RDT2-VQ",
-        #     attn_implementation="flash_attention_2",
-        #     torch_dtype=torch.bfloat16,
-        # )
+        self.action_tokenizer = MultiVQVAE.from_pretrained("robotics-diffusion-transformer/RVQActionTokenizer")
+        self.vlm = Qwen2_5_VLForConditionalGeneration.from_pretrained(
+            "robotics-diffusion-transformer/RDT2-VQ",
+            attn_implementation="flash_attention_2",
+            torch_dtype=torch.bfloat16,
+        )
 
         self.normalizer = LinearNormalizer.load(config.normalizer_path)
-        self.action_tokenizer = MultiVQVAE(
-            action_horizon=24,
-            cnn_config={"dropout": 0.0, "hidden_size": 256, "output_size": 256},
-            codebook_cost=0.0,
-            codebook_restart_interval=64,
-            commitment_cost=0.25,
-            embedding_dim=32,
-            input_dim={"grip": 2, "pos": 6, "rot": 12},
-            n_codebooks={"grip": 1, "pos": 6, "rot": 2},
-            num_embeddings=1024
-        )
-        self.vlm = Qwen2_5_VLForConditionalGeneration(config.qwen2_5_vl_config)
+        # self.action_tokenizer = MultiVQVAE(
+        #     action_horizon=24,
+        #     cnn_config={"dropout": 0.0, "hidden_size": 256, "output_size": 256},
+        #     codebook_cost=0.0,
+        #     codebook_restart_interval=64,
+        #     commitment_cost=0.25,
+        #     embedding_dim=32,
+        #     input_dim={"grip": 2, "pos": 6, "rot": 12},
+        #     n_codebooks={"grip": 1, "pos": 6, "rot": 2},
+        #     num_embeddings=1024
+        # )
+        # self.vlm = Qwen2_5_VLForConditionalGeneration(config.qwen2_5_vl_config)
         self.vlm.generation_config = GenerationConfig(
             attn_implementation="flash_attention_2",
             bos_token_id=151643,

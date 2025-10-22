@@ -110,7 +110,7 @@ class DataArgsSaveCallback(TrainerCallback):
                 return
             
             # 目标asserts目录
-            asserts_dir = os.path.join(output_dir, 'asserts')
+            asserts_dir = os.path.join(output_dir, 'assets')
             os.makedirs(asserts_dir, exist_ok=True)
             
             # 复制assets_base_dir中的所有内容

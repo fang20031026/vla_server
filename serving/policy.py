@@ -74,10 +74,14 @@ class Policy(BasePolicy):
         if not isinstance(inputs, (list, tuple)):
             inputs = (inputs,)
 
-        batched_inputs = self.processor(inputs).to(self._device)
-
+        # batched_inputs = self.processor(inputs).to(self._device)
+        
+        batched_inputs = tree_map(
+            lambda x: x.to(self._device, non_blocking=True) if isinstance(x, torch.Tensor) else x,
+            self.processor(inputs),
+        )
         with torch.inference_mode():
-            actions = self._sample_actions(batched_inputs)
+            actions = self._sample_actions(**batched_inputs)
 
         outputs = {"state": state, "actions": actions}
 

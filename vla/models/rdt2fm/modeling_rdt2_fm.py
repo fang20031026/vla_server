@@ -1142,6 +1142,8 @@ class RDT2FMModel(PreTrainedModel):
     A wrapper class for RDT2_FM to be used as a policy model.
     """
     config_class = RDT2FMConfig
+    supports_gradient_checkpointing = True
+    _supports_flash_attn_2 = True
 
     def __init__(
         self,
@@ -1171,7 +1173,8 @@ class RDT2FMModel(PreTrainedModel):
         #     img_token_dim=self.config.img_token_dim,
         #     lang_pos_emb_config=self.config.lang_pos_emb_config,
         # )
-
+        self.gradient_checkpointing = False
+        
     @torch.no_grad()
     def predict_action(self, batch: dict[str, Tensor]) -> Tensor:
         self.eval()

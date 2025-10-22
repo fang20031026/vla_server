@@ -1,16 +1,17 @@
 import os
-import numpy as np
 import yaml
 import tqdm
 import torch
-import multiprocessing as mp
 import argparse
+import numpy as np
+import multiprocessing as mp
 from pathlib import Path
+from transformers import HfArgumentParser, TrainingArguments
+import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+
+import vla.utils.normalize as normalize
 from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
 from vla.trainer.config import DataArguments, ModelArguments
-from transformers import HfArgumentParser, TrainingArguments
-import vla.utils.normalize as normalize
-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 from vla.datasets.dataset import TransformedDataset
 
 def parse_args():
@@ -47,7 +48,7 @@ def load_lerobot_dataset(data_config):
             action_key = "joints_dict.joints_position_command"
         else:
             raise ValueError("Could not find the action key: joints_dict.joints_position_command  in the dataset.")
-
+    # use chunk size 1 for norm stats computation
     delta_timestamps = {action_key: [t / dataset_meta.fps for t in range(1)]}
 
     dataset = lerobot_dataset.MultiLeRobotDataset(

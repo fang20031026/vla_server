@@ -602,16 +602,26 @@ class Pi05Model(PreTrainedModel):
         return output
 
     @torch.no_grad()
-    def predict_actions(self, device, observation, noise=None, num_steps=10) -> Tensor:
+    def predict_actions(
+        self,
+        images: torch.Tensor,
+        image_masks: torch.BoolTensor,
+        states: torch.Tensor,
+        tokenized_prompt: torch.Tensor,
+        tokenized_prompt_mask: torch.BoolTensor,
+        noise: Optional[torch.Tensor] = None,
+        num_steps: int = 10
+        ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
-        bsize = observation.state.shape[0]
+        device = states.device
+        bsize = states.shape[0]
+        images = list(images.values())
+        image_masks = list(image_masks.values())
         if noise is None:
             actions_shape = (bsize, self.config.chunk_size, self.config.max_action_dim)
             noise = self.sample_noise(actions_shape, device)
 
-        images, img_masks, lang_tokens, lang_masks, state = self._preprocess_observation(observation, train=False)
-
-        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, img_masks, lang_tokens, lang_masks)
+        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, tokenized_prompt, tokenized_prompt_mask)
         prefix_att_2d_masks = make_att_2d_masks(prefix_pad_masks, prefix_att_masks)
         prefix_position_ids = torch.cumsum(prefix_pad_masks, dim=1) - 1
 
@@ -635,7 +645,7 @@ class Pi05Model(PreTrainedModel):
         while time >= -dt / 2:
             expanded_time = time.expand(bsize)
             v_t = self.denoise_step(
-                state,
+                states,
                 prefix_pad_masks,
                 past_key_values,
                 x_t,

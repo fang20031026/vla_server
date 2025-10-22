@@ -560,14 +560,19 @@ class LerobotNormDataconfig(DataConfigFactory):
         if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
             raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
 
+        if "so3" in self.action_type:
+            state_key = "cartesian_so3_dict.cartesian_pose_state"
+            actions_key = "cartesian_so3_dict.cartesian_pose_command"
+        else:
+            state_key = "joints_dict.joints_position_state"
+            actions_key = "joints_dict.joints_position_command"
+        
         repack_transforms = _transforms.Group(
             inputs=[
-                _transforms.RepackTransform(
-                    {
-                        "state": "cartesian_so3_dict.cartesian_pose_state",
-                        "actions": "cartesian_so3_dict.cartesian_pose_command",
-                    }
-                )
+                _transforms.RepackTransform({
+                    "state": state_key,
+                    "actions": actions_key,
+                })
             ]
         )
         if self.data_transforms is not None:
