@@ -3,6 +3,7 @@ import logging
 import socket
 import tyro
 from serving import websocket_policy
+from serving.websocket_policy_server_asynchronous import WebsocketPolicyServerAsynchronous
 from serving import policy_factory as _policy_factory
 
 
@@ -37,11 +38,16 @@ def main(args: Args) -> None:
     local_ip = socket.gethostbyname(hostname)
     logging.info("Creating server (host: %s, ip: %s)", hostname, local_ip)
 
-    server = websocket_policy.WebsocketPolicyServer(
+    # server = websocket_policy.WebsocketPolicyServer(
+    #     policy=policy,
+    #     host="0.0.0.0",
+    #     port=args.port,
+    #     metadata=policy_metadata,
+    # )
+    server = WebsocketPolicyServerAsynchronous(
         policy=policy,
         host="0.0.0.0",
         port=args.port,
-        metadata=policy_metadata,
     )
     server.serve_forever()
 

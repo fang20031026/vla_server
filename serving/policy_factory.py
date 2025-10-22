@@ -43,20 +43,26 @@ def create_trained_policy(
     if norm_stats is None:
         norm_stats = data_config.norm_stats
 
+    input_transforms = [
+        *repack_transforms.inputs,
+        transforms.InjectDefaultPrompt(default_prompt),
+        *data_config.data_transforms.inputs
+    ]
+    if norm_stats is not None:
+        input_transforms.append(transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
+    input_transforms.extend([*data_config.model_transforms.inputs])
+
+    output_transforms = [
+        *data_config.model_transforms.outputs
+    ]
+    if norm_stats is not None:
+        output_transforms.append(transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
+    output_transforms.extend([*data_config.data_transforms.outputs])
+    output_transforms.extend([*repack_transforms.outputs])
+
     return _policy.Policy(
         model,
         processor,
-        transforms=[
-            *repack_transforms.inputs,
-            transforms.InjectDefaultPrompt(default_prompt),
-            *data_config.data_transforms.inputs,
-            # transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm) if norm_stats is not None else None,
-            *data_config.model_transforms.inputs,
-        ],
-        output_transforms=[
-            *data_config.model_transforms.outputs,
-            # transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm) if norm_stats is not None else None,
-            *data_config.data_transforms.outputs,
-            *repack_transforms.outputs,
-        ],
+        transforms=input_transforms,
+        output_transforms=output_transforms,
     )
