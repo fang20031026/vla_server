@@ -1,4 +1,5 @@
 import os
+import math
 import yaml
 import tqdm
 import torch
@@ -6,6 +7,7 @@ import argparse
 import numpy as np
 import multiprocessing as mp
 from pathlib import Path
+from torch.utils.data import Dataset
 from transformers import HfArgumentParser, TrainingArguments
 import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 
@@ -13,6 +15,25 @@ import vla.utils.normalize as normalize
 from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
 from vla.trainer.config import DataArguments, ModelArguments
 from vla.datasets.dataset import TransformedDataset
+
+
+class SkipFramesDataset(Dataset):
+    def __init__(self, dataset, skip_frames):
+        self.dataset = dataset
+        self.skip_frames = skip_frames
+
+    def get_num_frames(self):
+        return math.ceil(len(self.dataset) / self.skip_frames)
+
+    def get_num_episodes(self):
+        return self.dataset.num_episodes
+    
+    def __len__(self):
+        return self.get_num_frames()
+
+    def __getitem__(self, index):
+        return self.dataset[index * self.skip_frames]
+    
 
 def parse_args():
     parser = argparse.ArgumentParser(description="VLA Training Script")
@@ -22,11 +43,16 @@ def parse_args():
         required=True,
         help="Path to the training configuration YAML file"
     )
-
+    parser.add_argument(
+        "--skip_frames",
+        type=int,
+        default=None,
+        help="Number of frames to skip"
+    )
     args = parser.parse_args()
     return args
 
-def load_lerobot_dataset(data_config):
+def load_lerobot_dataset(data_config, skip_frames = None):
     # 1. load dataset metadata to read prompts and info
     for idx, folder in enumerate(data_config.repo_id_list):
         sub_dataset_root = os.path.join(data_config.dataset_root, folder)
@@ -65,7 +91,10 @@ def load_lerobot_dataset(data_config):
         *data_config.data_transforms.inputs,
     ]
     dataset = TransformedDataset(dataset, transforms_list)
-
+    if skip_frames is not None:
+        dataset = SkipFramesDataset(dataset, skip_frames)
+    else:
+        dataset = SkipFramesDataset(dataset, data_config.skip_frames + 1)
     return dataset
     
 
@@ -86,16 +115,15 @@ def main(args):
         ds_type = robot_dataset["type"]
         norm_stats_path = Path(data_args.assets_base_dir) / task_name / ds_type
         data_config = LerobotNormDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model_config=model_args.model_kwargs)
-        dataset = load_lerobot_dataset(data_config)
+        dataset = load_lerobot_dataset(data_config, args.skip_frames)
 
         num_frames = len(dataset)
-        shuffle = False
 
         dataloader = torch.utils.data.DataLoader(
             dataset,
             num_workers=min(mp.cpu_count()-1, 80),
             batch_size=1,
-            shuffle=shuffle,
+            shuffle=False,
         )
 
         keys = ["state", "actions"]

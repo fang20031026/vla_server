@@ -214,6 +214,7 @@ class WebsocketPolicyServerAsynchronous:
             "obs_timestamp": None
         }
         while True:
+            t0 = time.perf_counter()
             with mp_lock:
                 obs_head, obs_left, obs_right, obs_state, obs_timestamp =\
                     self.input_buffer_head.read(), self.input_buffer_left.read(),\
@@ -241,7 +242,10 @@ class WebsocketPolicyServerAsynchronous:
                     prompt_str = bytes(obs_prompt).decode('utf-8').split('\0')[0]
                     obs_dict["prompt"] = prompt_str
 
-                action = self._policy.infer(obs_dict)    # CPU 密集型任务
+                action = self._policy.infer(obs_dict)
+                t1 = time.perf_counter()
+                infer_ms = (t1 - t0) * 1000.0
+                print(f"推理耗时: {infer_ms:.2f} ms")
 
                 self.output_buffer_timestamp.write(obs_timestamp[0])
                 self.output_buffer_action.write(action["actions"])

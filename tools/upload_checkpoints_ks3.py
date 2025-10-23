@@ -9,7 +9,6 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -197,6 +196,9 @@ def main() -> None:
 
     dst_root = args.dst_prefix.rstrip("/")
     s3_prefix = f"{dst_root}/{args.task_name}"
+    # Ensure target prefix exists (mounted path)
+    os.makedirs(s3_prefix, exist_ok=True)
+    
     steps = parse_steps_arg(getattr(args, "steps", None), task_dir)
     if steps is None:
         upload_selected(ks3util_path, config_file, task_dir, s3_prefix)

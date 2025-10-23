@@ -13,3 +13,6 @@ wandb/
 
 #debug
 *debug*/
+
+# h100 debug
+*h100*
