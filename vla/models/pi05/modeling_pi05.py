@@ -366,7 +366,13 @@ class Pi05Model(PreTrainedModel):
     """
     config_class = Pi05Config
     supports_gradient_checkpointing = True
+
     _supports_flash_attn_2 = True
+    _supports_sdpa = True
+
+    _can_compile_fullgraph = True
+    _supports_flex_attn = True
+    _supports_attention_backend = True
     
     def __init__(
         self,
@@ -401,6 +407,8 @@ class Pi05Model(PreTrainedModel):
                 raise ValueError(msg)
         except ImportError:
             raise ValueError(msg) from None
+
+        self.post_init()
 
     def _apply_checkpoint(self, func, *args, **kwargs):
         """Helper method to apply gradient checkpointing if enabled."""

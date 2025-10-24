@@ -9,6 +9,7 @@ from typing import Sequence, SupportsIndex, Any, List, Dict
 from transformers import PretrainedConfig
 import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 import vla.datasets.lerobot_dataset.transforms as _transforms
+from vla.utils import normalize as _normalize
 
 def _get_lerobot_dataset_config(
     robot_datasets: List[Dict[str, Any]],
@@ -161,7 +162,8 @@ class VlaDataset(Dataset):
                 if data_config.norm_stats is None:
                     raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
                 norm_stats = data_config.norm_stats
-                logging.info(f"{data_config.type} normalization stats: {norm_stats}, use_quantiles: {data_config.use_quantile_norm}")
+                logging.info(f"{data_config.type} normalization stats: {_normalize.serialize_json(norm_stats)}")
+                logging.info(f"use_quantiles: {data_config.use_quantile_norm}")
                 transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
             transforms_list.extend([*data_config.model_transforms.inputs])
 

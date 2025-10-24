@@ -13,7 +13,7 @@ from transformers.trainer_callback import ProgressCallback
 from . import (
     DataArguments,
     ModelArguments,
-    DataArgsSaveCallback,
+    ExtraInfoSaveCallback,
     LoggingProgressCallback,
     get_processor,
     VlaTrainer,
@@ -44,7 +44,7 @@ def train(cfgs, is_main):
             model_type=model_args.model_name_or_path,
             **model_args.to_config_kwargs()
         )
-        model = AutoModel.from_config(config)
+        model = AutoModel.from_config(config, attn_implementation=model_args.attn_implementation)
         if is_main:
             logging.info(f"Created model from config and train from scratch")
     
@@ -76,7 +76,6 @@ def train(cfgs, is_main):
         logging.info(f"dataset.num_episodes={dataset.num_episodes} ({format_big_number(dataset.num_episodes)})")
 
     # 5. create trainer
-
     trainer = VlaTrainer(
         model=model,
         train_dataset=dataset,
@@ -88,8 +87,9 @@ def train(cfgs, is_main):
     # 6. remove default progress callback and add our own
     trainer.remove_callback(ProgressCallback)
     trainer.add_callback(LoggingProgressCallback())
-    trainer.add_callback(DataArgsSaveCallback(
+    trainer.add_callback(ExtraInfoSaveCallback(
         data_args=data_args,
+        processor_args={**model_args.processor_kwargs},
     ))
 
     # 7. train
@@ -97,7 +97,7 @@ def train(cfgs, is_main):
         trainer_logger = logging.getLogger("transformers.trainer")
         trainer_logger.setLevel(logging.INFO)
         trainer_logger.propagate = True
-    trainer.train()
+    trainer.train(resume_from_checkpoint=training_args.resume_from_checkpoint)
 
     if is_main:
         logging.info(f"Training completed")

@@ -26,13 +26,14 @@ def create_trained_policy(
         torch_dtype=torch.bfloat16,
         device_map="auto",
     )
-    processor = get_processor(model.config.model_type)
-    with open(Path(checkpoint_dir) / "data_args" / "config.json", "r") as f:
+    
+    with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
         data_args = json.load(f)["data_args"]
+        processor_args = json.load(f)["processor_args"]
         if data_args["skip_norm"]:
             norm_stats_path = None
         else:
-            norm_stats_path = Path(checkpoint_dir) / "data_args" / "assets" / "astribot" / "norm_stats.json"
+            norm_stats_path = Path(checkpoint_dir) / "extra_args" / "assets" / "astribot" / "norm_stats.json"
         for robot_dataset in data_args["robot_datasets"]:
             if robot_dataset["type"] == "astribot":
                 data_config = LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model=model.config)
@@ -43,22 +44,22 @@ def create_trained_policy(
     if norm_stats is None:
         norm_stats = data_config.norm_stats
 
+    processor = get_processor(model_type=model.config.model_type, **processor_args)
+    
     input_transforms = [
         *repack_transforms.inputs,
         transforms.InjectDefaultPrompt(default_prompt),
         *data_config.data_transforms.inputs
+        *data_config.model_transforms.inputs
+    ]
+    output_transforms = [
+        *data_config.model_transforms.outputs
+        *data_config.data_transforms.outputs
+        *repack_transforms.outputs
     ]
     if norm_stats is not None:
         input_transforms.append(transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
-    input_transforms.extend([*data_config.model_transforms.inputs])
-
-    output_transforms = [
-        *data_config.model_transforms.outputs
-    ]
-    if norm_stats is not None:
         output_transforms.append(transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
-    output_transforms.extend([*data_config.data_transforms.outputs])
-    output_transforms.extend([*repack_transforms.outputs])
 
     return _policy.Policy(
         model,

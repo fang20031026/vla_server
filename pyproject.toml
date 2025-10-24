@@ -8,10 +8,9 @@ authors = [
 ]
 
 dependencies = [
-    "torch>=2.4.1",
+    "torch>=2.4.1,<2.8",
     "transformers==4.53.2",
     "pyyaml>=6.0.2",
-    "accelerate==1.10.1",
     "timm==1.0.20",
     "deepspeed==0.18.0",
     "ffmpeg-python==0.2.0",

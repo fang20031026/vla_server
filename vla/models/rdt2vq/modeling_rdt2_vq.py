@@ -60,6 +60,8 @@ class RDT2VQModel(PreTrainedModel):
 
         self.gradient_checkpointing = False
 
+        self.post_init()
+
     # def apply_lora(self, model, lora_config):
     #     if lora_config.target_modules is None:
     #         lora_config.target_modules = [

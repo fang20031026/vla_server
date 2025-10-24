@@ -359,14 +359,19 @@ def make_att_2d_masks(pad_masks, att_masks):
     pad_2d_masks = pad_masks[:, None, :] * pad_masks[:, :, None]
     return att_2d_masks & pad_2d_masks
 
-
 class Pi0Model(PreTrainedModel):
     """
     A wrapper class for Pi0 model.
     """
     config_class = Pi0Config
     supports_gradient_checkpointing = True
+
     _supports_flash_attn_2 = True
+    _supports_sdpa = True
+
+    _can_compile_fullgraph = True
+    _supports_flex_attn = True
+    _supports_attention_backend = True
     
     def __init__(
         self,
@@ -402,6 +407,8 @@ class Pi0Model(PreTrainedModel):
                 raise ValueError(msg)
         except ImportError:
             raise ValueError(msg) from None
+        
+        self.post_init()
 
     def _apply_checkpoint(self, func, *args, **kwargs):
         """Helper method to apply gradient checkpointing if enabled."""

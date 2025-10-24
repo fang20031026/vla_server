@@ -56,7 +56,7 @@ def main(args):
     
     # Extra trainer-managed logging on the main process
     if is_main:
-        if cfgs["overwrite_output_dir"]:
+        if cfgs["overwrite_output_dir"] and args.resume_from_checkpoint is None:
             log_file = Path(cfgs["logging_dir"]) / "training.log"
             if log_file.exists():
                 log_file.unlink()

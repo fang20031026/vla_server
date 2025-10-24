@@ -197,8 +197,6 @@ class HubMixin:
                 delete_patterns=delete_patterns,
             )
 
-
-
 class CompatiblePyTorchModelHubMixin(PyTorchModelHubMixin):
     """Mixin class to load Pytorch models from the Hub."""
     def _save_pretrained(self, save_directory: Path) -> None:

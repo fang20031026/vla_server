@@ -49,7 +49,8 @@ learning_rate: !!float "5e-5"
 lr_scheduler_type: "constant_with_warmup"
 warmup_steps: 1_000
 save_strategy: "steps"
-save_steps: 10_000
+# save_steps: 10_000
+save_steps: 100
 save_total_limit: 2
 gradient_checkpointing: false
 gradient_checkpointing_kwargs:
@@ -61,7 +62,7 @@ output_dir: "/perception/xavier/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
-report_to: "wandb" #"none" "tensorboard" "wandb" "all"
+report_to: "none" #"none" "tensorboard" "wandb" "all"
 overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false

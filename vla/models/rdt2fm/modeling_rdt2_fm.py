@@ -1174,6 +1174,8 @@ class RDT2FMModel(PreTrainedModel):
         #     lang_pos_emb_config=self.config.lang_pos_emb_config,
         # )
         self.gradient_checkpointing = False
+
+        self.post_init()
         
     @torch.no_grad()
     def predict_action(self, batch: dict[str, Tensor]) -> Tensor:

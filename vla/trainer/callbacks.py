@@ -7,7 +7,6 @@ from pathlib import Path
 from transformers import TrainerCallback, ProgressCallback
 from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 
-
 class LoggingProgressCallback(ProgressCallback):
     def __init__(self, logger=None, max_str_len: int = 100, decimals: int = 4):
         super().__init__(max_str_len=max_str_len)
@@ -49,11 +48,17 @@ class LoggingProgressCallback(ProgressCallback):
 
             self.logger.info(json.dumps(self._format_logs(shallow_logs), ensure_ascii=False))
 
-class DataArgsSaveCallback(TrainerCallback):
-    """用于在保存检查点时保存data_args和其他额外信息"""
+
+class ExtraInfoSaveCallback(TrainerCallback):
+    """using for saving extra information to checkpoint"""
     
-    def __init__(self, data_args=None):
+    def __init__(
+        self,
+        data_args=None,
+        processor_args=None,
+        ):
         self.data_args = data_args
+        self.processor_args = processor_args
 
     def on_save(self, args, state, control, **kwargs):
         if state.global_step % args.save_steps == 0:
@@ -63,106 +68,65 @@ class DataArgsSaveCallback(TrainerCallback):
         self._save_extra_data(args, state)
     
     def _save_extra_data(self, args, state):
-        """保存额外数据到检查点目录"""
-        try:
-            # 确定输出目录
-            if hasattr(state, 'global_step'):
-                checkpoint_folder = f"{PREFIX_CHECKPOINT_DIR}-{state.global_step}"
-                output_dir = os.path.join(args.output_dir, checkpoint_folder, 'data_args')
-            else:
-                output_dir = args.output_dir
-            
-            # 确保目录存在
-            os.makedirs(output_dir, exist_ok=True)
-            
-            # 准备要保存的数据
-            save_data = {
-                'data_args': self._serialize_data_args(),
-            }
-            
-            # 保存为JSON文件
-            save_path = os.path.join(output_dir, 'config.json')
-            with open(save_path, 'w', encoding='utf-8') as f:
-                json.dump(save_data, f, indent=2, ensure_ascii=False)
-            
-            logging.info(f"extra data saved to: {save_path}")
-            
-            # 复制assets_base_dir中的所有内容到asserts文件夹
-            self._copy_assets_to_checkpoint(args, state, output_dir)
-            
-        except Exception as e:
-            logging.error(f"error saving extra data: {e}")
-    
-    def _copy_assets_to_checkpoint(self, args, state, output_dir):
-        """复制assets_base_dir中的所有内容到检查点的asserts文件夹"""
-        try:
-            # 从data_args中获取assets_base_dir路径
-            data_args_dict = self._serialize_data_args()
-            if not data_args_dict or 'assets_base_dir' not in data_args_dict:
-                logging.warning("assets_base_dir not found, skipping assets copy")
-                return
-            
-            assets_base_dir = data_args_dict['assets_base_dir']
-            
-            # 检查源目录是否存在
-            if not os.path.exists(assets_base_dir):
-                logging.warning(f"assets_base_dir not found: {assets_base_dir}")
-                return
-            
-            # 目标asserts目录
-            asserts_dir = os.path.join(output_dir, 'assets')
-            os.makedirs(asserts_dir, exist_ok=True)
-            
-            # 复制assets_base_dir中的所有内容
-            self._copy_directory_contents(assets_base_dir, asserts_dir)
-            
-            logging.info(f"assets copied to: {asserts_dir}")
-            
-        except Exception as e:
-            logging.error(f"error copying assets: {e}")
-    
+        """save extra data to checkpoint"""
+        
+        checkpoint_folder = f"{PREFIX_CHECKPOINT_DIR}-{state.global_step}"
+        output_dir = os.path.join(args.output_dir, checkpoint_folder, 'extra_args')
+
+        os.makedirs(output_dir, exist_ok=True)
+
+        save_data = {
+            'data_args': self._serialize_args(self.data_args),
+            'processor_args': self._serialize_args(self.processor_args),
+        }
+        save_path = os.path.join(output_dir, 'config.json')
+        with open(save_path, 'w', encoding='utf-8') as f:
+            json.dump(save_data, f, indent=2, ensure_ascii=False)
+
+        logging.info(f"extra data saved in {save_path}")
+
+        # copy assets to checkpoint
+        data_args_dict = self._serialize_args(self.data_args)
+        if not data_args_dict or 'assets_base_dir' not in data_args_dict:
+            logging.warning("assets_base_dir not found, skipping assets copy")
+            return
+        assets_base_dir = data_args_dict['assets_base_dir']
+        if not os.path.exists(assets_base_dir):
+            logging.warning(f"assets_base_dir not found: {assets_base_dir}")
+            return
+
+        asserts_dir = os.path.join(output_dir, 'assets')
+        os.makedirs(asserts_dir, exist_ok=True)
+
+        self._copy_directory_contents(assets_base_dir, asserts_dir)
+        logging.info(f"assets copied in {asserts_dir}")
+
     def _copy_directory_contents(self, src_dir, dst_dir):
-        """递归复制目录中的所有内容"""
+        """recursively copy directory contents"""
         try:
             for item in os.listdir(src_dir):
                 src_path = os.path.join(src_dir, item)
                 dst_path = os.path.join(dst_dir, item)
                 
                 if os.path.isdir(src_path):
-                    # 如果是目录，递归复制
+                    # if directory, recursively copy
                     shutil.copytree(src_path, dst_path, dirs_exist_ok=True)
-                    logging.info(f"copied directory: {item}")
                 else:
-                    # 如果是文件，直接复制
+                    # if file, copy directly
                     shutil.copy2(src_path, dst_path)
-                    logging.info(f"copied file: {item}")
-                    
         except Exception as e:
             logging.error(f"error copying directory contents: {e}")
     
-    def _serialize_data_args(self):
-        """序列化data_args对象"""
-        if self.data_args is None:
+    def _serialize_args(self, extra_args):
+        """serialize extra_args object"""
+        if extra_args is None:
             return None
-        
         try:
-            # 尝试将data_args转换为字典
-            if hasattr(self.data_args, '__dict__'):
-                return self.data_args.__dict__
-            elif hasattr(self.data_args, 'to_dict'):
-                return self.data_args.to_dict()
-            else:
-                # 如果无法直接转换，尝试手动提取属性
-                data_dict = {}
-                for attr in dir(self.data_args):
-                    if not attr.startswith('_'):
-                        try:
-                            value = getattr(self.data_args, attr)
-                            if not callable(value):
-                                data_dict[attr] = value
-                        except:
-                            pass
-                return data_dict
+            # try to convert extra_args to dictionary
+            if hasattr(extra_args, '__dict__'):
+                return extra_args.__dict__
+            elif hasattr(extra_args, 'to_dict'):
+                return extra_args.to_dict()
         except Exception as e:
             logging.error(f"error serializing data_args: {e}")
             return {"error": f"Failed to serialize data_args: {str(e)}"}

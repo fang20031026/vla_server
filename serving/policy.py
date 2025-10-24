@@ -81,7 +81,8 @@ class Policy(BasePolicy):
             self.processor(inputs),
         )
         with torch.inference_mode():
-            actions = self._sample_actions(**batched_inputs)
+            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                actions = self._sample_actions(**batched_inputs)
 
         outputs = {"state": state, "actions": actions}
 
