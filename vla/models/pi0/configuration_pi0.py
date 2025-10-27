@@ -13,7 +13,6 @@ class GemmaConfig(PretrainedConfig):
         num_heads: int = 8,
         num_kv_heads: int = 1,
         head_dim: int = 256,
-        attn_implementation: str = "flash_attention_2",
         **kwargs):
         self.width = width
         self.depth = depth
@@ -21,7 +20,6 @@ class GemmaConfig(PretrainedConfig):
         self.num_heads = num_heads
         self.num_kv_heads = num_kv_heads
         self.head_dim = head_dim
-        self.attn_implementation = attn_implementation
         super().__init__(**kwargs)
 
 
@@ -40,7 +38,6 @@ class Pi0Config(PretrainedConfig):
             "num_heads": 8,
             "num_kv_heads": 1,
             "head_dim": 256,
-            "attn_implementation": "flash_attention_2",
         },
         action_expert_config: dict = {
             "width": 1024,

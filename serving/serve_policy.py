@@ -23,11 +23,14 @@ class Args:
     # Record the policy's behavior for debugging.
     record: bool = False
 
+    # Attention implementation.
+    attn_implementation: str = "flash_attention_2"
+
 
 def create_policy(args: Args):
     """Create a policy from the given arguments."""
     return _policy_factory.create_trained_policy(
-        args.checkpoint, default_prompt=args.default_prompt
+        args.checkpoint, attn_implementation=args.attn_implementation, default_prompt=args.default_prompt
     )
 
 

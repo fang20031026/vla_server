@@ -2,7 +2,9 @@ import os
 import random
 import numpy as np
 import torch
-from typing import Any, TypeAlias
+import time
+import cv2
+from typing import Any, TypeAlias, Dict, Any
 from collections.abc import Sequence
 from serving import base_policy as _base_policy
 from typing_extensions import override
@@ -48,8 +50,8 @@ class Policy(BasePolicy):
         output_transforms: Sequence[_transforms.DataTransformFn] = (),
         metadata: dict[str, Any] | None = None,
     ):
-        self.processor = processor
-        self._sample_actions = model.predict_actions
+        self._model = model
+        self._processor = processor
         self._input_transform = _transforms.compose(transforms)
         self._output_transform = _transforms.compose(output_transforms)
         self._metadata = metadata or {}
@@ -73,16 +75,15 @@ class Policy(BasePolicy):
 
         if not isinstance(inputs, (list, tuple)):
             inputs = (inputs,)
-
-        # batched_inputs = self.processor(inputs).to(self._device)
         
         batched_inputs = tree_map(
             lambda x: x.to(self._device, non_blocking=True) if isinstance(x, torch.Tensor) else x,
-            self.processor(inputs),
+            self._processor(inputs),
         )
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                actions = self._sample_actions(**batched_inputs)
+                actions = self._model.predict_actions(**batched_inputs)
+            actions = self._processor.post_process(actions)
 
         outputs = {"state": state, "actions": actions}
 
@@ -97,6 +98,43 @@ class Policy(BasePolicy):
         outputs = tree_map(unbatch_to_numpy, outputs)
         outputs = self._output_transform(outputs)
         return outputs
+
+    def _generate_mock_observation(self) -> Dict[str, Any]:
+        obs = {}
+        head = np.zeros((3, 720, 1280)) / 255
+        left = np.zeros((3, 360, 640)) / 255
+        right = np.zeros((3, 360, 640)) / 255
+
+        head = cv2.resize(np.transpose(head, (1, 2, 0)), (320, 180))
+        head = np.transpose(head, (2, 0, 1)).astype(np.float32)
+
+        left = cv2.resize(np.transpose(left, (1, 2, 0)), (320, 180))
+        left = np.transpose(left, (2, 0, 1)).astype(np.float32)
+
+        right = cv2.resize(np.transpose(right, (1, 2, 0)), (320, 180))
+        right = np.transpose(right, (2, 0, 1)).astype(np.float32)
+
+
+        obs['state'] = np.zeros(24).astype(np.float32)
+        obs['images'] = {
+            'cam_high': head,         
+            'cam_left_wrist': left,   
+            'cam_right_wrist': right,
+        } 
+        
+        # 生成模拟prompt
+        prompt = f"Move to position 1"
+        obs['prompt'] = prompt
+        obs['timestamp'] = time.time()
+        return obs
+
+    def _warm_up_model(self):
+        print(f"begin to warm up model")
+        with torch.no_grad():
+            obs = self._generate_mock_observation()
+            for _ in range(3):
+                outputs = self._infer(obs, apply_input_transform=True)
+        print(f"finish warm up model")
 
     @property
     def metadata(self) -> dict[str, Any]:

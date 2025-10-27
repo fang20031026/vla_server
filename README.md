@@ -1,17 +1,12 @@
-# VLA-Perception
+# VLA-Framework
 
 多模态 VLA 训练与推理框架（Vision-Language-Action）。本仓库提供：
-- 统一的数据加载与变换管线（基于 LeRobot/Astribot 数据）
-- 多模型族支持（如 `pi0`、`pi05`、`rdt2fm`、`rdt2vq`、`dual_system` 等）
+- 统一的数据加载与变换管线（基于 LeRobot 数据）
+- 多模型族支持（如 `pi0`、`pi05`、`rdt2fm`、`rdt2vq` 等）
 - 基于 HuggingFace Transformers 的训练流程与评估扩展
 - WebSocket/HTTP 推理服务与客户端工具
 
-## 特性
-- 高性能：支持 `flash_attention_2`、DeepSpeed、bf16 等加速特性
-- 简洁可复用：统一 `processor`、`dataset`、`trainer` 接口
-- 端到端：从数据准备、训练、导出到服务部署与推理评估
-
-## 环境与安装
+## 🛠️ 环境与安装
 
 ### 依赖
 详见 `pyproject.toml`，关键依赖包括：
@@ -26,12 +21,15 @@
 ### 安装步骤
 ```bash
 # Python 3.11+
-cd /home/hlzeng/workspace/vla
+cd vla-framework
 pip install -e .
+
+# flash_attention_2
+pip install flash-attn --no-build-isolation
 ```
 可选：如需使用 `flash_attention_2`、DeepSpeed，需按平台单独安装。
 
-## 目录结构
+## 📂 目录结构
 ```text
 vla/
   datasets/           # 数据集与变换（LeRobot/Astribot）
@@ -47,7 +45,7 @@ configs/
   runtime/            # 运行时配置（deepspeed/accelerate 等）
 ```
 
-## 快速开始
+## ⚡ 快速开始
 
 ### 1) 训练
 `main.py` 是训练入口，内部调用 `vla.trainer.train.train`。推荐使用 Accelerate/DeepSpeed：
@@ -101,7 +99,7 @@ python scripts/infer/dummy_inference.py
 - 构造观测（图像/状态/提示词等）并发送到服务端
 - 接收返回的 `actions` 并计算误差指标（示例中为 MAE）
 
-## 配置说明
+## 🧾 配置说明
 以 `configs/train/example_pi0.yaml` 为例，常见字段：
 - `model_name_or_path`：例如 `pi0` 表示从配置创建模型；若为目录则从权重加载
 - `model_kwargs.chunk_size`：时间块长度；`max_action_dim`：动作维度上限
@@ -115,7 +113,7 @@ python scripts/infer/dummy_inference.py
 - `configs/train/example_rqtfm.yaml`
 - `configs/train/example_ds.yaml`
 
-## 开发与扩展
+## 🔧 开发与扩展
 - 新模型接入：在 `vla/models/<your_model>/` 下实现配置、模型与处理器，并在 `vla.trainer.processor_factory.get_processor` 中注册
 - 新数据集接入：实现 `VlaDataset` 所需的数据工厂/变换，或参考 `vla/datasets/lerobot_dataset`
 - 自定义评估：继承 `VlaTrainer` 或覆盖 `evaluation_loop`

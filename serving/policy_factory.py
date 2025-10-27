@@ -13,6 +13,7 @@ from vla.trainer.processor_factory import get_processor
 def create_trained_policy(
     checkpoint_dir: Path | str,
     *,
+    attn_implementation: str = "flash_attention_2",
     repack_transforms: transforms.Group | None = None,
     default_prompt: str | None = None,
     norm_stats: dict[str, transforms.NormStats] | None = None,
@@ -22,7 +23,7 @@ def create_trained_policy(
     logging.info("Loading model...")
     model = AutoModel.from_pretrained(
         checkpoint_dir,
-        attn_implementation="flash_attention_2",
+        attn_implementation=attn_implementation,
         torch_dtype=torch.bfloat16,
         device_map="auto",
     )
