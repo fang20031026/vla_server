@@ -21,13 +21,15 @@
 ### 安装步骤
 ```bash
 # Python 3.11+
+cd lerobot_path
+pip install -e .
+
 cd vla-framework
 pip install -e .
 
 # flash_attention_2
 pip install flash-attn --no-build-isolation
 ```
-可选：如需使用 `flash_attention_2`、DeepSpeed，需按平台单独安装。
 
 ## 📂 目录结构
 ```text
@@ -38,8 +40,8 @@ vla/
   utils/              # 工具库
 serving/              # 推理服务与客户端（WebSocket/HTTP、Policy 封装）
 scripts/
-  train/              # 训练脚本（train.sh 等）
-  infer/              # 推理与服务脚本（infer.sh, infer_h100.sh, dummy_inference.py）
+  train/              # 训练脚本（train_torchrun.sh, train_accelerate.sh等）
+  infer/              # 推理与服务脚本（infer.sh, dummy_inference.py）
 configs/
   train/              # 训练配置示例（example_*.yaml）
   runtime/            # 运行时配置（deepspeed/accelerate 等）
@@ -48,13 +50,20 @@ configs/
 ## ⚡ 快速开始
 
 ### 1) 训练
-`main.py` 是训练入口，内部调用 `vla.trainer.train.train`。推荐使用 Accelerate/DeepSpeed：
+`main.py` 是训练入口，内部调用 `vla.trainer.train.train`。
 
 ```bash
-# 单机示例（请根据实际环境调整 CUDA/conda 等环境变量）
-accelerate launch \
-  --config_file configs/runtime/node_config.yaml \
-  main.py --config_path configs/train/example_pi0.yaml
+# 单机示例（请根据实际环境调整train_torchrun.sh or train_accelerate.sh CUDA/conda 等环境变量）
+# 使用torchrun启动
+train_torchrun.sh -> export NPROC_PER_NODE=8 表示单节点使用8卡
+
+cd scripts/train
+bash train_torchrun.sh example_pi0
+
+# 使用accelerate启动
+configs/runtime/node_config.yaml -> num_processes: 8 表示单节点使用8卡
+cd scripts/train
+bash train_accelerate.sh example_pi0
 ```
 
 配置文件中会通过以下逻辑自动设置输出与日志目录：
@@ -64,11 +73,12 @@ accelerate launch \
 
 可选：断点续训
 ```bash
-python main.py --config_path configs/train/example_pi0.yaml --resume_from_checkpoint latest
+bash train_torchrun.sh example_pi0 --resume_from_checkpoint latest # or checkpoint_path
 ```
 
 示例配置：
 - `configs/train/example_pi0.yaml`：使用 `pi0` 模型、SO3 动作、`flash_attention_2`
+- `configs/train/example_pi05.yaml`：使用 `pi05` 模型、SO3 动作、`flash_attention_2`
 - `configs/train/example_rqtvq.yaml`：RDT2-VQ 模型，提供 `normalizer_path`
 - `configs/train/example_rqtfm.yaml`：RDT2-FM 模型
 - `configs/train/example_ds.yaml`：dual_system 双分支模型
@@ -81,12 +91,11 @@ python main.py --config_path configs/train/example_pi0.yaml --resume_from_checkp
 ### 2) 启动推理服务（WebSocket）
 使用已训练权重目录启动服务：
 ```bash
-# 参考脚本 scripts/infer/infer_h100.sh
-python serving/serve_policy.py \
-  --checkpoint=/perception/xavier/checkpoints/<JOB>/<RUN> \
-  --port=8002
+# 参考脚本 scripts/infer/infer.sh
+cd scripts/infer
+bash infer.sh
 ```
-- 服务会读取 `<checkpoint>/data_args/config.json`，并据此构造数据变换与 processor。
+- 服务会读取 `<checkpoint>/extra_args/config.json`，并据此构造数据变换与 processor。
 - 启动后会输出本机 host/ip，并监听指定端口。
 
 ### 3) 客户端推理（示例）
