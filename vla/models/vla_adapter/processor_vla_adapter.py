@@ -178,6 +178,8 @@ class VlaAdapterProcessor(ProcessorMixin):
                 image_resize_strategy="resize-naive",
                 input_sizes=[[3,224,224], [3,224,224], [3,224,224]],
                 interpolations=["bicubic", "bicubic", "bicubic"],
+                means=[[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]],
+                stds=[[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]
             )
         if tokenizer is None:
             tokenizer = Qwen2Tokenizer.from_pretrained(

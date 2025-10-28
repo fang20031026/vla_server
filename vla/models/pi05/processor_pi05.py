@@ -1,11 +1,11 @@
 import torch
 import numpy as np
-from typing import Sequence, Dict
+from typing import Sequence, Dict, List, ClassVar
 from transformers import ProcessorMixin, GemmaTokenizer, BatchFeature
 
 class Pi05Processor(ProcessorMixin):
-    attributes = ["tokenizer"]
-    tokenizer_class = "GemmaTokenizer"
+    attributes: ClassVar[List[str]] = ["tokenizer"]
+    tokenizer_class: str = "GemmaTokenizer"
     def __init__(
         self,
         max_len = 200,
