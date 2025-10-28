@@ -3,11 +3,38 @@ model_name_or_path: "vla_adapter"
 # attn_implementation: "eager"
 attn_implementation: "flash_attention_2"
 model_kwargs:
-  use_fused_vision_backbone: true
-  image_sizes: [224, 224]
-  # max_action_dim: 32
-  # chunk_size: 32
-  # dtype: "bfloat16"
+  vision_backbone_id: "dinosiglip-vit-so-224px"
+  llm_backbone_id: "qwen25-0_5b-extra"
+  arch_specifier: "no-align+fused-gelu-mlp"
+  image_resize_strategy: "resize-naive"
+  llm_max_length: 2048
+  pad_token_id: 32000
+  pad_to_multiple_of: 64
+  output_projector_states: false
+  text_config:
+    attention_dropout: 0.0
+    bos_token_id: 151643
+    eos_token_id: 151643
+    hidden_act: "silu"
+    hidden_size: 896
+    initializer_range: 0.02
+    intermediate_size: 4864
+    max_position_embeddings: 32768
+    max_window_layers: 24
+    model_type: "qwen2"
+    num_attention_heads: 14
+    num_hidden_layers: 24
+    num_key_value_heads: 2
+    rms_norm_eps: 1e-06
+    rope_theta: 1000000.0
+    sliding_window: 32768
+    tie_word_embeddings: true
+    torch_dtype: "bfloat16"
+    use_cache: true
+    use_mrope: false
+    use_sliding_window: false
+    vocab_size: 151936
+
 
 # dataset args:
 robot_datasets:

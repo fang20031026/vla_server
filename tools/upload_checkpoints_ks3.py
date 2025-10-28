@@ -147,9 +147,9 @@ def _selected_paths(checkpoint_dir: Path) -> list[Path]:
             paths.append(p)
 
     # data_args directory
-    data_args_dir = checkpoint_dir / "data_args"
-    if data_args_dir.exists() and data_args_dir.is_dir():
-        paths.append(data_args_dir)
+    extra_args_dir = checkpoint_dir / "extra_args"
+    if extra_args_dir.exists() and extra_args_dir.is_dir():
+        paths.append(extra_args_dir)
 
     # de-duplicate
     uniq: list[Path] = []

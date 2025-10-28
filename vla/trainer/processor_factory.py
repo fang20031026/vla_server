@@ -19,5 +19,8 @@ def get_processor(model_type: str, **kwargs):
         case "dual_system":
             from vla.models.dual_system.processor_dual_system import DualSystemProcessor
             return DualSystemProcessor(**kwargs)
+        case "vla_adapter":
+            from vla.models.vla_adapter.processor_vla_adapter import VlaAdapterProcessor
+            return VlaAdapterProcessor(**kwargs)
         case _:
             raise ValueError(f"Processor {model_type} not found")   

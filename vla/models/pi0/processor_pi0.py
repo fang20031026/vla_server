@@ -13,13 +13,11 @@ class Pi0Processor(ProcessorMixin):
         **kwargs):
         self.max_len = max_len
         if tokenizer is None:
-            self.tokenizer = GemmaTokenizer.from_pretrained(
+            tokenizer = GemmaTokenizer.from_pretrained(
                 "google/paligemma-3b-pt-224",
                 local_files_only=True,
             )
-        else:
-            self.tokenizer = tokenizer
-        super().__init__(tokenizer=self.tokenizer, **kwargs)
+        super().__init__(tokenizer, **kwargs)
         
     @classmethod
     def register_auto(cls):

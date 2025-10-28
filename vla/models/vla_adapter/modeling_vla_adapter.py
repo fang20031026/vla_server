@@ -8,15 +8,36 @@ import torch.nn.functional as F
 
 from dataclasses import dataclass
 from functools import partial, reduce
-from typing import Optional, List, Union, Tuple, Dict, Sequence, Any
+from typing import Optional, List, Union, Tuple, Dict, Sequence, Any, Callable
+
+from timm.models.vision_transformer import LayerScale
 
 from transformers import PreTrainedModel, AutoModelForCausalLM
 from transformers.modeling_outputs import ModelOutput
 
 from .configuration_vla_adapter import VlaAdapterConfig
 
+NUM_TOKENS = 64
+
+# === Utility Functions for Monkey-Patching ===
+def unpack_tuple(fn: Callable[[Any], Tuple[Any]]) -> Callable[[Any], Any]:
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        result = fn(*args, **kwargs)
+        return result[0] if isinstance(result, tuple) else result
+
+    return wrapper
+
+# HF Transformers overwrites parameters with names containing `gamma`; we're going to patch VisionBackbone.LayerScale.
+#   =>> TIMM :: https://github.com/huggingface/pytorch-image-models/blob/main/timm/models/vision_transformer.py#L109
+#   =>> Transformers :: https://github.com/huggingface/transformers/blob/main/src/transformers/modeling_utils.py#L3960
+def _ls_new_forward(self, x: torch.Tensor) -> torch.Tensor:
+    return x.mul_(self.scale_factor) if self.inplace else x * self.scale_factor
 
 
+def ls_apply_patch(ls_module: LayerScale):
+    ls_module.scale_factor = nn.Parameter(ls_module.gamma.clone())
+    ls_module.forward = _ls_new_forward.__get__(ls_module, LayerScale)
+    del ls_module.gamma
 
 class MLPResNet(nn.Module):
     """MLP with residual connection blocks."""
@@ -353,7 +374,7 @@ class L1RegressionActionHead(nn.Module):
         self.hidden_dim = hidden_dim
         self.model = MLPResNet(
             num_blocks=24, 
-            input_dim=input_dim*ACTION_DIM, 
+            input_dim=input_dim*action_dim, 
             hidden_dim=hidden_dim, 
             output_dim=action_dim,
             use_pro_version=use_pro_version
@@ -634,10 +655,12 @@ class VlaAdapterModel(PreTrainedModel):
     def __init__(self, config: VlaAdapterConfig):
         super().__init__(config)
         self.config = config
-        
         # Instantiate PrismaticVisionBackbone (w/ Potential Fused Backbone)
         self.vision_backbone = PrismaticVisionBackbone(
-            config.use_fused_vision_backbone, config.image_sizes, config.timm_model_ids, config.timm_override_act_layers
+            config.use_fused_vision_backbone,
+            config.image_sizes,
+            config.timm_model_ids,
+            config.timm_override_act_layers
         )
 
         # Create Multimodal Projector

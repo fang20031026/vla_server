@@ -29,8 +29,9 @@ def create_trained_policy(
     )
     
     with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
-        data_args = json.load(f)["data_args"]
-        processor_args = json.load(f)["processor_args"]
+        extra_args = json.load(f)
+        data_args = extra_args["data_args"]
+        processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
         if data_args["skip_norm"]:
             norm_stats_path = None
         else:
@@ -50,17 +51,17 @@ def create_trained_policy(
     input_transforms = [
         *repack_transforms.inputs,
         transforms.InjectDefaultPrompt(default_prompt),
-        *data_config.data_transforms.inputs
-        *data_config.model_transforms.inputs
+        *data_config.data_transforms.inputs,
+        transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
+        *data_config.model_transforms.inputs,
     ]
+
     output_transforms = [
-        *data_config.model_transforms.outputs
-        *data_config.data_transforms.outputs
-        *repack_transforms.outputs
+        *data_config.model_transforms.outputs,
+        transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
+        *data_config.data_transforms.outputs,
+        *repack_transforms.outputs,
     ]
-    if norm_stats is not None:
-        input_transforms.append(transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
-        output_transforms.append(transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
 
     return _policy.Policy(
         model,
