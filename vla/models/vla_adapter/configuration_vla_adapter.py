@@ -80,6 +80,8 @@ class VlaAdapterConfig(PretrainedConfig):
         pad_token_id: int = 32000,
         pad_to_multiple_of: int = 64,
         output_projector_states: bool = False,
+        max_action_dim: int = 32,
+        chunk_size: int = 32,
         **kwargs: str
     ) -> None:
 
@@ -117,6 +119,8 @@ class VlaAdapterConfig(PretrainedConfig):
             if text_config is not None
             else CONFIG_MAPPING[LLM_BACKBONE_TO_HF_METACLASS[self.llm_backbone_id]]()
         )
-        
+
+        self.max_action_dim = max_action_dim
+        self.chunk_size = chunk_size
         # Dispatch **kwargs to super() =>> note that `pad_token_id` collides, so we pass it in here as well...
         super().__init__(pad_token_id=pad_token_id, **kwargs)

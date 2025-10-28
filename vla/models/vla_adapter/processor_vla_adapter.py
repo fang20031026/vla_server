@@ -183,7 +183,8 @@ class VlaAdapterProcessor(ProcessorMixin):
             )
         if tokenizer is None:
             tokenizer = Qwen2Tokenizer.from_pretrained(
-                "Qwen/Qwen2.5-0.5B"
+                "Qwen/Qwen2.5-0.5B",
+                local_files_only=True,
             )
         super().__init__(image_processor, tokenizer, **kwargs)
 

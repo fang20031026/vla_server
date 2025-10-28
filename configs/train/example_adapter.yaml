@@ -34,6 +34,8 @@ model_kwargs:
     use_mrope: false
     use_sliding_window: false
     vocab_size: 151936
+  max_action_dim: 32
+  chunk_size: 32
 
 
 # dataset args:

@@ -1,5 +1,5 @@
 # model args:
-model_name_or_path: "/perception/xavier/checkpoints/pi05_base_bfloat16"
+model_name_or_path: "/perception/xavier/checkpoints/pi0_base_bfloat16"
 # attn_implementation: "eager"
 attn_implementation: "flash_attention_2"
 model_kwargs:
@@ -46,7 +46,9 @@ adam_epsilon: !!float "1e-08"
 weight_decay: !!float "1e-10"
 max_grad_norm: 1.0
 learning_rate: !!float "5e-5"
-lr_scheduler_type: "constant_with_warmup"
+lr_scheduler_type: "cosine_with_min_lr"
+lr_scheduler_kwargs:
+  min_lr: !!float "3e-6"
 warmup_steps: 1_000
 save_strategy: "steps"
 save_steps: 10_000

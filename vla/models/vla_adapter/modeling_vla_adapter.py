@@ -686,7 +686,7 @@ class VlaAdapterModel(PreTrainedModel):
         self.action_head = L1RegressionActionHead(
             input_dim=self.llm_dim,
             hidden_dim=self.llm_dim,
-            action_dim=7,
+            action_dim=config.max_action_dim,
             num_task_tokens=512,
             use_pro_version=False,
         )
