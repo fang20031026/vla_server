@@ -29,6 +29,10 @@ pip install -e .
 
 # flash_attention_2
 pip install flash-attn --no-build-isolation
+
+# 从whl安装可以节省编译时间，选择合适的whl下载
+https://github.com/Dao-AILab/flash-attention/releases
+pip install xxx.whl
 ```
 
 ## 📂 目录结构
