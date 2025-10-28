@@ -8,7 +8,7 @@ class Pi0Processor(ProcessorMixin):
     tokenizer_class = "GemmaTokenizer"
     def __init__(
         self,
-        max_len = 200,
+        max_len = 48,
         tokenizer=None,
         **kwargs):
         self.max_len = max_len
