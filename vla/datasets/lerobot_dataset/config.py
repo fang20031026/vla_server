@@ -62,7 +62,7 @@ class ModelTransformFactory(GroupFactory):
 
     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         match model_config.model_type:
-            case "pi0" | "pi05" | "dual_system" | "vla_adapter":
+            case "pi0" | "pi05" | "dual_system":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(224, 224),
@@ -95,7 +95,13 @@ class ModelTransformFactory(GroupFactory):
                     ],
                     outputs=[
                         _transforms.RerangeGripper(0.088, 0.0, 0.0, 100.0),
-                    ]
+                    ],
+                )
+            case "vla_adapter":
+                return _transforms.Group(
+                    inputs=[
+                        _transforms.ResizeImages(224, 224),
+                    ],
                 )
             
 

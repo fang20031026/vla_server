@@ -82,6 +82,7 @@ class VlaAdapterConfig(PretrainedConfig):
         output_projector_states: bool = False,
         max_action_dim: int = 32,
         chunk_size: int = 32,
+        num_images_in_input: int = 1,
         **kwargs: str
     ) -> None:
 
@@ -122,5 +123,6 @@ class VlaAdapterConfig(PretrainedConfig):
 
         self.max_action_dim = max_action_dim
         self.chunk_size = chunk_size
+        self.num_images_in_input = num_images_in_input
         # Dispatch **kwargs to super() =>> note that `pad_token_id` collides, so we pass it in here as well...
         super().__init__(pad_token_id=pad_token_id, **kwargs)

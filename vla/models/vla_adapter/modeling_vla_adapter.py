@@ -16,15 +16,14 @@ from transformers import PreTrainedModel, AutoModelForCausalLM
 from transformers.modeling_outputs import ModelOutput
 
 from .configuration_vla_adapter import VlaAdapterConfig
+from .processor_vla_adapter import NUM_TOKENS, IGNORE_INDEX, ACTION_TOKEN_BEGIN_IDX
 
-NUM_TOKENS = 64
 
 # === Utility Functions for Monkey-Patching ===
 def unpack_tuple(fn: Callable[[Any], Tuple[Any]]) -> Callable[[Any], Any]:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         result = fn(*args, **kwargs)
-        return result[0] if isinstance(result, tuple) else result
-
+        return result[0] if isinstance(result, (tuple, list)) else result
     return wrapper
 
 # HF Transformers overwrites parameters with names containing `gamma`; we're going to patch VisionBackbone.LayerScale.
@@ -435,6 +434,7 @@ class PrismaticVisionBackbone(nn.Module):
         image_sizes: List[int],
         timm_model_ids: List[str],
         timm_override_act_layers: List[Optional[str]],
+        num_images_in_input: int = 1
     ) -> None:
         """
         Initialize the vision backbone.
@@ -447,7 +447,7 @@ class PrismaticVisionBackbone(nn.Module):
         """
         super().__init__()
         self.use_fused_vision_backbone = use_fused_vision_backbone
-        self.num_images_in_input = 1  # Default value, can be overridden later
+        self.num_images_in_input = num_images_in_input
 
         # Validate number of (fused) vision backbones
         if len(timm_model_ids) > 2:
@@ -660,7 +660,8 @@ class VlaAdapterModel(PreTrainedModel):
             config.use_fused_vision_backbone,
             config.image_sizes,
             config.timm_model_ids,
-            config.timm_override_act_layers
+            config.timm_override_act_layers,
+            config.num_images_in_input,
         )
 
         # Create Multimodal Projector
@@ -791,10 +792,42 @@ class VlaAdapterModel(PreTrainedModel):
 
         return new_input_embeddings
 
+    def get_current_action_mask(self, token_ids):
+        # Create a tensor marking positions of IGNORE_INDEX
+        newline_positions = token_ids != IGNORE_INDEX
+
+        # Calculate cumulative sum to identify regions between newlines
+        cumsum = torch.cumsum(newline_positions, dim=1)
+
+        # Create the mask
+        mask = (1 <= cumsum) & (cumsum <= self.config.max_action_dim)
+
+        # Extract the action part only
+        action_tokens_only_mask = token_ids > ACTION_TOKEN_BEGIN_IDX
+        mask = action_tokens_only_mask * mask
+
+        return mask
+
+    def get_next_actions_mask(self, token_ids):
+        # Create a tensor marking positions of IGNORE_INDEX
+        newline_positions = token_ids != IGNORE_INDEX
+
+        # Calculate cumulative sum to identify regions between newlines
+        cumsum = torch.cumsum(newline_positions, dim=1)
+
+        # Create the mask
+        mask = cumsum > self.config.max_action_dim
+
+        # Extract the action part only
+        action_tokens_only_mask = token_ids > ACTION_TOKEN_BEGIN_IDX
+        mask = action_tokens_only_mask * mask
+
+        return mask
+    
     def _process_action_masks(self, labels):
         """Helper to get action masks from labels"""
-        current_action_mask = get_current_action_mask(labels)
-        next_actions_mask = get_next_actions_mask(labels)
+        current_action_mask = self.get_current_action_mask(labels)
+        next_actions_mask = self.get_next_actions_mask(labels)
         all_actions_mask = current_action_mask | next_actions_mask  # (B, seq_len)
         return all_actions_mask
 
@@ -880,6 +913,7 @@ class VlaAdapterModel(PreTrainedModel):
         diffusion_timestep_embeddings=None,
         use_film: bool = False,
     ) -> Union[Tuple, PrismaticCausalLMOutputWithPast]:
+        # import ipdb;ipdb.set_trace()
         """Run a forward pass through the VLM, returning a PrismaticCausalLMOutputWithPast instance."""
         output_attentions = output_attentions if output_attentions is not None else self.config.output_attentions
         output_hidden_states = (

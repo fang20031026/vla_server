@@ -1,11 +1,238 @@
+import numpy as np
 from typing import Any, ClassVar, List, Optional, Dict, Union, Sequence, Tuple
+import random
 import timm.data
 from torchvision.transforms import CenterCrop, Compose, Normalize, Resize, ToTensor
 import torchvision.transforms.functional as TVF
 from transformers import ProcessorMixin, BatchFeature, PreTrainedTokenizerBase, ImageProcessingMixin, Qwen2Tokenizer
 from PIL import Image
 import torch
+from torch import Tensor
 from transformers.utils import TensorType
+from transformers.models.qwen2.tokenization_qwen2_fast import Qwen2TokenizerFast
+from abc import ABC, abstractmethod
+from collections.abc import Iterable
+
+IGNORE_INDEX = -100
+NUM_TOKENS = 64
+ACTION_TOKEN_BEGIN_IDX = 151386
+# === Prompt Builder ===
+SYS_PROMPTS = {
+    "prismatic": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
+    "openvla": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
+}
+
+class PromptBuilder(ABC):
+    def __init__(self, model_family: str, system_prompt: Optional[str] = None) -> None:
+
+        # Only some models define a system prompt => let subclasses handle this logic!
+        self.system_prompt = system_prompt
+
+    @abstractmethod
+    def add_turn(self, role: str, message: str) -> str: ...
+
+    @abstractmethod
+    def get_potential_prompt(self, user_msg: str) -> None: ...
+
+    @abstractmethod
+    def get_prompt(self) -> str: ...
+
+
+class PurePromptBuilder(PromptBuilder):
+    def __init__(self, model_family: str, system_prompt: Optional[str] = None) -> None:
+        super().__init__(model_family, system_prompt)
+
+        # TODO (siddk) =>> Can't always assume LlamaTokenizer --> FIX ME!
+        self.bos, self.eos = "<s>", "</s>"
+
+        # Get role-specific "wrap" functions
+        self.wrap_human = lambda msg: f"In: {msg}\nOut: "
+        self.wrap_gpt = lambda msg: f"{msg if msg != '' else ' '}{self.eos}"
+
+        # === `self.prompt` gets built up over multiple turns ===
+        self.prompt, self.turn_count = "", 0
+
+    def add_turn(self, role: str, message: str) -> str:
+        assert (role == "human") if (self.turn_count % 2 == 0) else (role == "gpt")
+        message = message.replace("<image>", "").strip()
+
+        if (self.turn_count % 2) == 0:
+            human_message = self.wrap_human(message)
+            wrapped_message = human_message
+        else:
+            gpt_message = self.wrap_gpt(message)
+            wrapped_message = gpt_message
+
+        # Update Prompt
+        self.prompt += wrapped_message
+
+        # Bump Turn Counter
+        self.turn_count += 1
+
+        # Return "wrapped_message" (effective string added to context)
+        return wrapped_message
+
+    def get_potential_prompt(self, message: str) -> None:
+        # Assumes that it's always the user's (human's) turn!
+        prompt_copy = str(self.prompt)
+
+        human_message = self.wrap_human(message)
+        prompt_copy += human_message
+
+        return prompt_copy.removeprefix(self.bos).rstrip()
+
+    def get_prompt(self) -> str:
+        # Remove prefix <bos> (if exists) because it gets auto-inserted by tokenizer!
+        return self.prompt.removeprefix(self.bos).rstrip()
+
+class QwenPromptBuilder(PromptBuilder):
+    def __init__(self, model_family: str, system_prompt: Optional[str] = None) -> None:
+        super().__init__(model_family, system_prompt)
+
+        self.system_prompt = (SYS_PROMPTS[model_family] if system_prompt is None else self.system_prompt).strip()
+
+        # Note =>> Qwen Tokenizer is an instance of `Qwen2Tokenizer(Fast)`
+        #      =>> By default, there is *no* <BOS> token. we add <EOS> manually.
+        self.bos = self.start = "<|im_start|>"  # NOTE this is not used
+        self.eos = "<|endoftext|>"
+
+        self.end = "<|im_end|>"
+
+        # Get role-specific "wrap" functions
+        #   =>> Note that placement of <bos>/<eos> were based on experiments generating from Phi-2 in Input/Output mode
+        self.wrap_system = lambda msg: f"{self.start}system\n{msg}{self.end}\n"
+        self.wrap_human = lambda msg: f"{self.start}user\n{msg}{self.end}\n{self.start}assistant\n"
+        self.wrap_gpt = lambda msg: f"{msg if msg != '' else ' '}{self.end}\n"
+
+        # === `self.prompt` gets built up over multiple turns ===
+        self.prompt, self.turn_count = "", 0
+
+    def add_turn(self, role: str, message: str) -> str:
+        assert (role == "human") if (self.turn_count % 2 == 0) else (role == "gpt")
+        message = message.replace("<image>", "").strip()
+
+        # Special Handling for "first" input --> add an optional system prompt to the beginning.
+        if self.turn_count == 0 and self.system_prompt is not None:
+            self.prompt += self.wrap_system(self.system_prompt)
+
+        if (self.turn_count % 2) == 0:
+            human_message = self.wrap_human(message)
+            wrapped_message = human_message
+        else:
+            gpt_message = self.wrap_gpt(message)
+            wrapped_message = gpt_message
+
+        # Update Prompt
+        self.prompt += wrapped_message
+
+        # Bump Turn Counter
+        self.turn_count += 1
+
+        # Return "wrapped_message" (effective string added to context)
+        return wrapped_message
+
+    def get_potential_prompt(self, message: str) -> None:
+        # Assumes that it's always the user's (human's) turn!
+        prompt_copy = str(self.prompt)
+
+        human_message = self.wrap_human(message)
+        prompt_copy += human_message
+
+        return prompt_copy
+
+    def get_prompt(self) -> str:
+        # add EOS if we ended on a "gpt" role (turns is a multiple of 2)
+        if self.turn_count % 2 == 0:
+            # remove the newline before EOS
+            assert self.prompt[-1] == "\n", f"malformed prompt ({self.prompt}) missing newline before EOS append!"
+            return self.prompt[:-1] + self.eos
+
+        return self.prompt
+
+# === Action Tokenizer ===
+class ActionTokenizer:
+    def __init__(
+        self,
+        tokenizer: PreTrainedTokenizerBase,
+        bins: int = 256,
+        min_action: int = -1,
+        max_action: int = 1,
+        use_extra: bool = False,
+    ) -> None:
+        """
+        Discretizes continuous robot actions into N bins per dimension and maps to the least used tokens.
+
+        NOTE =>> by default, assumes a BPE-style tokenizer akin to the LlamaTokenizer, where *the least used tokens*
+                 appear at the end of the vocabulary!
+
+        :param tokenizer: Base LLM/VLM tokenizer to extend.
+        :param bins: Number of bins for each continuous value; we'll adopt a uniform binning strategy.
+        :param min_action: Minimum action value (for clipping, setting lower bound on bin interval).
+        :param max_action: Maximum action value (for clipping, setting upper bound on bin interval).
+        :param use_extra: Use the extra tokens (not just the last ones), only implemented for Qwen2
+        """
+        self.tokenizer, self.n_bins, self.min_action, self.max_action = tokenizer, bins, min_action, max_action
+
+        # Create Uniform Bins + Compute Bin Centers
+        self.bins = np.linspace(min_action, max_action, self.n_bins)
+        self.bin_centers = (self.bins[:-1] + self.bins[1:]) / 2.0
+
+        self.tokenizer_len = self.tokenizer.vocab_size
+        if isinstance(tokenizer, Qwen2TokenizerFast) and use_extra:
+            self.tokenizer_len = len(self.tokenizer)
+        elif use_extra:
+            raise NotImplementedError("Cannot use extra tokens for this tokenizer!")
+
+        # [Contract] Set "action_token_begin_idx" based on `self.tokenizer.vocab_size - (self.n_bins + 1)`
+        #   =>> Assumes we're always overwriting the final `n_bins` tokens of the vocabulary!
+        self.action_token_begin_idx: int = int(self.tokenizer_len - (self.n_bins + 1))
+        self.action_token_end_idx: int = int(self.tokenizer_len)
+
+    def __call__(self, action: np.ndarray, use_minivlm) -> Union[str, List[str]]:
+        """Clip & bin actions to *the last `n_bins` tokens* of the vocabulary (e.g., tokenizer.vocab[-256:])."""
+        action = np.clip(action, a_min=float(self.min_action), a_max=float(self.max_action))
+        discretized_action = np.digitize(action, self.bins)
+
+        # import pdb; pdb.set_trace()
+        if use_minivlm:
+            return (self.tokenizer_len - discretized_action).tolist()
+
+        else:
+            # Handle single element vs. batch
+            if len(discretized_action.shape) <= 1:
+                return self.tokenizer.decode(list(self.tokenizer_len - discretized_action))
+            else:
+                return self.tokenizer.batch_decode((self.tokenizer_len - discretized_action).tolist())
+
+    def decode_token_ids_to_actions(self, action_token_ids: np.ndarray) -> np.ndarray:
+        """
+        Returns continuous actions for discrete action token IDs.
+
+        NOTE =>> Because of the way the actions are discretized w.r.t. the bins (and not the bin centers), the
+                 digitization returns bin indices between [1, # bins], inclusive, when there are actually only
+                 (# bins - 1) bin intervals.
+
+                 Therefore, if the digitization returns the last possible index, we map this to the last bin interval.
+
+        EXAMPLE =>> Let's say self._bins has 256 values. Then self._bin_centers has 255 values. Digitization returns
+                    indices between [1, 256]. We subtract 1 from all indices so that they are between [0, 255]. There
+                    is still one index (i==255) that would cause an out-of-bounds error if used to index into
+                    self._bin_centers. Therefore, if i==255, we subtract 1 from it so that it just becomes the index of
+                    the last bin center. We implement this simply via clipping between [0, 255 - 1].
+        """
+        discretized_actions = self.tokenizer_len - action_token_ids
+        discretized_actions = np.clip(discretized_actions - 1, a_min=0, a_max=self.bin_centers.shape[0] - 1)
+
+        return self.bin_centers[discretized_actions]
+
+    @property
+    def vocab_size(self) -> int:
+        return self.n_bins
+
+    @property
+    def required_future_horizon(self) -> int:
+        # the number of future action horizon elements
+        return 0
 
 # === Image Processing ===
 def letterbox_pad_transform(image: Image.Image, padding_fill_value: Tuple[int, int, int]) -> Image.Image:
@@ -170,27 +397,221 @@ class VlaAdapterProcessor(ProcessorMixin):
         self,
         image_processor: Optional[ImageProcessingMixin] = None,
         tokenizer: Optional[PreTrainedTokenizerBase] = None,
+        use_minivlm: bool = True,
+        predict_stop_token: bool = True,
         **kwargs
     ) -> None:
         if image_processor is None:
             image_processor = PrismaticImageProcessor(
                 use_fused_vision_backbone=True,
                 image_resize_strategy="resize-naive",
-                input_sizes=[[3,224,224], [3,224,224], [3,224,224]],
-                interpolations=["bicubic", "bicubic", "bicubic"],
-                means=[[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]],
-                stds=[[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]
+                input_sizes=[[3,224,224], [3,224,224]],
+                interpolations=["bicubic", "bicubic"],
+                means=[[0.485, 0.456, 0.406], [0.485, 0.456, 0.406]],
+                stds=[[0.229, 0.224, 0.225], [0.5, 0.5, 0.5]]
             )
         if tokenizer is None:
             tokenizer = Qwen2Tokenizer.from_pretrained(
                 "Qwen/Qwen2.5-0.5B",
                 local_files_only=True,
             )
+        self.action_tokenizer = ActionTokenizer(tokenizer)
+        self.use_minivlm = use_minivlm
+        self.predict_stop_token = predict_stop_token
         super().__init__(image_processor, tokenizer, **kwargs)
 
     @classmethod
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")
 
+    # NOTE: for JIT-compatibility, we need to be more restrictive here and use specific types instead of Iterable.
+    def pad_sequence(
+        self,
+        sequences: Union[Tensor, list[Tensor]],
+        batch_first: bool = False,
+        padding_value: float = 0.0,
+        padding_side: str = "right",
+    ) -> Tensor:
+        r"""Pad a list of variable length Tensors with :attr:`padding_value`.
+
+        ``pad_sequence`` stacks a list of Tensors along a new dimension, and pads them
+        to equal length. :attr:`sequences` can be list of sequences with size ``L x *``,
+        where `L` is length of the sequence and ``*`` is any number of dimensions
+        (including ``0``). If :attr:`batch_first` is ``False``, the output is of size
+        ``T x B x *``, and ``B x T x *`` otherwise, where ``B`` is the batch size
+        (the number of elements in :attr:`sequences`), ``T`` is the length of the longest
+        sequence.
+
+        Example:
+            >>> from torch.nn.utils.rnn import pad_sequence
+            >>> a = torch.ones(25, 300)
+            >>> b = torch.ones(22, 300)
+            >>> c = torch.ones(15, 300)
+            >>> pad_sequence([a, b, c]).size()
+            torch.Size([25, 3, 300])
+
+        Note:
+            This function returns a Tensor of size ``T x B x *`` or ``B x T x *``
+            where `T` is the length of the longest sequence. This function assumes
+            trailing dimensions and type of all the Tensors in sequences are same.
+
+        Args:
+            sequences (list[Tensor]): list of variable length sequences.
+            batch_first (bool, optional): if ``True``, the output will be in ``B x T x *``
+                format, ``T x B x *`` otherwise.
+            padding_value (float, optional): value for padded elements. Default: ``0``.
+            padding_side (str, optional): the side to pad the sequences on.
+                Default: ``'right'``.
+
+        Returns:
+            Tensor of size ``T x B x *`` if :attr:`batch_first` is ``False``.
+            Tensor of size ``B x T x *`` otherwise
+        """
+        if not (torch.jit.is_tracing() or torch.jit.is_scripting()):
+            # JIT doesn't support `Iterable`
+            if not isinstance(sequences, Iterable):
+                msg = (
+                    "pad_sequence: Expected iterable for input sequences, but got arg of type: "
+                    f"{type(sequences)}"
+                )
+                raise RuntimeError(msg)
+
+            # In JIT context this leads to,
+            # RuntimeError: cannot statically infer the expected size of a list in this context
+            sequences = tuple(sequences)  # type: ignore[assignment]
+        else:
+            # For JIT, we only support Union[Tensor, Tuple[Tensor]]
+            if isinstance(sequences, torch.Tensor):
+                sequences = sequences.unbind(0)  # type: ignore[assignment]
+
+        # assuming trailing dimensions and type of all the Tensors
+        # in sequences are same and fetching those from sequences[0]
+        return torch._C._nn.pad_sequence(
+            sequences,  # type: ignore[arg-type]
+            batch_first,
+            padding_value,
+            padding_side,  # type: ignore[arg-type]
+        )
+
+
     def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
         train = "actions" in examples[0]
+        processed = {}
+        images = {}
+        proprio = []
+        actions = []
+        input_ids_sequence = []
+        labels_sequence = []
+        for example in examples:
+            for key, value in example["images"].items():
+                img = self.image_processor.apply_transform(Image.fromarray(value))
+                images.setdefault(key, []).append(img)
+
+            proprio.append(example["state"])
+            actions.append(example["actions"])
+            prompt = example["prompt"]
+
+            current_action = example["actions"][0]
+            future_actions = example["actions"][1:]
+
+            if self.use_minivlm:
+                # Get action chunk string
+                future_actions_string = self.action_tokenizer(future_actions,self.use_minivlm)
+                current_action_string = self.action_tokenizer(current_action,self.use_minivlm)
+
+                action_chunk_string = [current_action_string] + future_actions_string
+                flattened_action_chunk_string = [item for sublist in action_chunk_string for item in sublist]
+                action_chunk_len = len(flattened_action_chunk_string) 
+
+                prompt_builder = QwenPromptBuilder("openvla")
+                conversation = [
+                    {"from": "human", "value": f"What action should the robot take to {prompt}?"},
+                    {"from": "gpt", "value": ''},
+                ]
+
+                for turn in conversation:
+                    prompt_builder.add_turn(turn["from"], turn["value"])
+
+                prompt = prompt_builder.get_prompt()
+                input_ids = self.tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids
+
+                if len(input_ids) >= 3:
+                    del input_ids[-3] 
+                    del input_ids[-2] 
+                    del input_ids[-1] 
+
+                if NUM_TOKENS<len(flattened_action_chunk_string):
+                    input_ids = input_ids + flattened_action_chunk_string[:NUM_TOKENS]
+                else:
+                    remaining_length = NUM_TOKENS - len(flattened_action_chunk_string)
+                    extended_array = random.choices(flattened_action_chunk_string, k=remaining_length)
+                    
+                    input_ids = input_ids + flattened_action_chunk_string + extended_array
+                labels = list(input_ids)
+                action_chunk_len = NUM_TOKENS
+
+            else:
+                future_actions_string = ''.join(self.action_tokenizer(future_actions, use_minivlm=False))
+
+                # Get action chunk string
+                current_action_string = self.action_tokenizer(current_action, use_minivlm=False)
+                action_chunk_string = current_action_string + future_actions_string
+                action_chunk_len = len(action_chunk_string)
+                
+                prompt_builder = PurePromptBuilder("openvla")
+                conversation = [
+                    {"from": "human", "value": f"What action should the robot take to {prompt}?"},
+                    {"from": "gpt", "value": action_chunk_string[0]},
+                ]
+                # remove action token
+                # conversation = [
+                #     {"from": "human", "value": f"What action should the robot take to {prompt}?"},
+                #     {"from": "gpt", "value": ""},
+                # ]
+                action_chunk_len = 1
+
+                for turn in conversation:
+                    prompt_builder.add_turn(turn["from"], turn["value"])
+                prompt = prompt_builder.get_prompt() #e.g. 'In: What action should the robot take to put both the cream cheese box and the butter in the basket?\nOut: 希</s>'
+                # Tokenize (w/ `base_tokenizer`)
+                input_ids = self.tokenizer(prompt, add_special_tokens=True).input_ids
+                labels = list(input_ids)
+
+            # Convert to tensor and set ignore indices
+            input_ids, labels = torch.tensor(input_ids), torch.tensor(labels)
+            
+            # [CRITICAL] We do not want to take the loss for anything but the predicted action tokens!
+            labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
+            if not self.predict_stop_token:
+                labels[-1] = IGNORE_INDEX
+            
+            # Add to sequence
+            input_ids_sequence.append(input_ids)
+            labels_sequence.append(labels)
+
+
+        for key in images:
+            images[key] = torch.stack(images[key], dim=0)  # (B, 3, 224, 224)
+        
+        image_list = [img for img in images.values()]
+        pixel_values = torch.cat(image_list, dim=1)  # (B, num_cameras, 3, 224, 224)
+        proprio = torch.from_numpy(np.array(proprio))
+        actions = torch.from_numpy(np.array(actions))
+
+        # Pad sequences to equal length
+        input_ids = self.pad_sequence(input_ids_sequence, batch_first=True, padding_value=self.tokenizer.pad_token_id)
+        labels = self.pad_sequence(labels_sequence, batch_first=True, padding_value=IGNORE_INDEX)
+
+        # Truncate (if necessary)
+        input_ids, labels = input_ids[:, : self.tokenizer.model_max_length], labels[:, : self.tokenizer.model_max_length]
+
+        # Get `attention_mask` by checking for `pad_token_id`
+        attention_mask = input_ids.ne(self.tokenizer.pad_token_id)
+
+        processed["input_ids"] = input_ids
+        processed["attention_mask"] = attention_mask
+        processed["labels"] = labels
+        processed["pixel_values"] = pixel_values
+        processed["proprio"] = proprio
+
+        return BatchFeature(data={**processed})

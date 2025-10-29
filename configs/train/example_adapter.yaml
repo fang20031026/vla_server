@@ -25,7 +25,7 @@ model_kwargs:
     num_attention_heads: 14
     num_hidden_layers: 24
     num_key_value_heads: 2
-    rms_norm_eps: 1e-06
+    rms_norm_eps: !!float "1e-06"
     rope_theta: 1000000.0
     sliding_window: 32768
     tie_word_embeddings: true
@@ -36,7 +36,7 @@ model_kwargs:
     vocab_size: 151936
   max_action_dim: 32
   chunk_size: 32
-
+  num_images_in_input: 3
 
 # dataset args:
 robot_datasets:
@@ -65,7 +65,7 @@ skip_norm: false
 deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json"
 max_steps: 100_000
 dataloader_num_workers: 64
-per_device_train_batch_size: 40
+per_device_train_batch_size: 10
 # per_device_eval_batch_size: 16
 # eval_strategy: "steps"
 # eval_steps: 1000
@@ -92,7 +92,7 @@ output_dir: "/perception/xavier/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
-report_to: "wandb" #"none" "tensorboard" "wandb" "all"
+report_to: "none" #"none" "tensorboard" "wandb" "all"
 overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false
