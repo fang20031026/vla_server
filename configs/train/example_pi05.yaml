@@ -15,6 +15,7 @@ attn_implementation: "flash_attention_2"
 ### Dataset Arguments:
 robot_datasets:
   - type: "astribot"
+    lerobot_version: "v20" # v16 or v20
     repo_id_list:
       - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
     repack_transforms:

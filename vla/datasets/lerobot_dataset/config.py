@@ -18,6 +18,7 @@ from vla.datasets.lerobot_dataset import input_transforms as in_trans
 @dataclasses.dataclass(frozen=True)
 class DataConfig:
     type: str = dataclasses.field(default="astribot")
+    lerobot_version: str = dataclasses.field(default="v20")
     # List of dataset subfolders to be loaded and merged
     repo_id_list: list[str] = dataclasses.field(default_factory=list)
     # custom dataset_root like /share_space/data/right_arm_pick_place_lerobot_so3_30hz_250118/lerobot_so3_data_30hz/
@@ -139,6 +140,7 @@ class DataConfigFactory(abc.ABC):
 @dataclasses.dataclass(frozen=True)
 class LerobotAstribotDataconfig(DataConfigFactory):
     type: str = "astribot"
+    lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
     repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
@@ -226,6 +228,7 @@ class LerobotAstribotDataconfig(DataConfigFactory):
             model_transforms=model_transforms,
             # dataset IO / selection
             type=self.type,
+            lerobot_version=self.lerobot_version,
             repo_id_list=self.repo_id_list,
             dataset_root=self.dataset_root,
             train_ratios=train_ratios,
@@ -243,6 +246,7 @@ class LerobotAstribotDataconfig(DataConfigFactory):
 @dataclasses.dataclass(frozen=True)
 class LerobotAgibotDataconfig(DataConfigFactory):
     type: str = "agibot"
+    lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
     repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
@@ -326,6 +330,7 @@ class LerobotAgibotDataconfig(DataConfigFactory):
             model_transforms=model_transforms,
             # dataset IO / selection
             type=self.type,
+            lerobot_version=self.lerobot_version,
             repo_id_list=self.repo_id_list,
             dataset_root=self.dataset_root,
             train_ratios=train_ratios,
@@ -343,6 +348,7 @@ class LerobotAgibotDataconfig(DataConfigFactory):
 @dataclasses.dataclass(frozen=True)
 class LerobotAgibotDataconfig(DataConfigFactory):
     type: str = "agibot"
+    lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
     repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
@@ -446,6 +452,7 @@ class LerobotAgibotDataconfig(DataConfigFactory):
 @dataclasses.dataclass(frozen=True)
 class LerobotARXR5Dataconfig(DataConfigFactory):
     type: str = "arxr5"
+    lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
     repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
@@ -545,6 +552,7 @@ class LerobotARXR5Dataconfig(DataConfigFactory):
 @dataclasses.dataclass(frozen=True)
 class LerobotNormDataconfig(DataConfigFactory):
     type: str = "normalizer"
+    lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
     repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
@@ -618,6 +626,7 @@ class LerobotNormDataconfig(DataConfigFactory):
             data_transforms=data_transforms,
             # dataset IO / selection
             type=self.type,
+            lerobot_version=self.lerobot_version,
             repo_id_list=self.repo_id_list,
             dataset_root=self.dataset_root,
             train_ratios=train_ratios,

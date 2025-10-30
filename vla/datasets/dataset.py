@@ -7,7 +7,6 @@ from torch.utils.data import Dataset, ConcatDataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 
 from transformers import PretrainedConfig
-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 import vla.datasets.lerobot_dataset.transforms as _transforms
 from vla.utils import normalize as _normalize
 
@@ -79,6 +78,14 @@ class VlaDataset(Dataset):
             train_episodes_dict = {}
             eval_repo_id_list = []
             eval_episodes_dict = {}
+
+            # 0. check dataset version
+            if data_config.lerobot_version == "v16":
+                import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
+            elif data_config.lerobot_version == "v20":
+                import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+            else:
+                raise ValueError(f"Invalid dataset type: {data_config.lerobot_version}")
 
             # 1. load dataset metadata to read prompts and info
             for idx, folder in enumerate(data_config.repo_id_list):

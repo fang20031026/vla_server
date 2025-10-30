@@ -21,9 +21,6 @@
 ### 安装步骤
 ```bash
 # Python 3.11+
-cd lerobot_path
-pip install -e .
-
 cd vla-framework
 pip install -e .
 

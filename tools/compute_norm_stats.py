@@ -9,7 +9,6 @@ import multiprocessing as mp
 from pathlib import Path
 from torch.utils.data import Dataset
 from transformers import HfArgumentParser, TrainingArguments
-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 
 import vla.utils.normalize as normalize
 from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
@@ -53,6 +52,14 @@ def parse_args():
     return args
 
 def load_lerobot_dataset(data_config, skip_frames = None):
+    # 0. check dataset version
+    if data_config.lerobot_version == "v16":
+        import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
+    elif data_config.lerobot_version == "v20":
+        import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+    else:
+        raise ValueError(f"Invalid dataset version: {data_config.lerobot_version}")
+
     # 1. load dataset metadata to read prompts and info
     for idx, folder in enumerate(data_config.repo_id_list):
         sub_dataset_root = os.path.join(data_config.dataset_root, folder)

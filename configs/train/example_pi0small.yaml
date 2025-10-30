@@ -9,11 +9,12 @@ attn_implementation: "eager"
 model_kwargs:
   max_action_dim: 32
   chunk_size: 32
-  dtype: "bfloat16"
+  dtype: "float16"
 
 ### Dataset Arguments:
 robot_datasets:
   - type: "astribot"
+    lerobot_version: "v16" # v16 or v20
     repo_id_list:
       - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
     repack_transforms:
@@ -60,8 +61,8 @@ save_total_limit: 2
 gradient_checkpointing: false
 gradient_checkpointing_kwargs:
   use_reentrant: false
-fp16: false
-bf16: true
+fp16: true
+bf16: false
 remove_unused_columns: false
 output_dir: "/perception/xavier/checkpoints"
 log_level: "info"
