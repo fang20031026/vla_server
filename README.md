@@ -2,7 +2,7 @@
 
 多模态 VLA 训练与推理框架（Vision-Language-Action）。本仓库提供：
 - 统一的数据加载与变换管线（基于 LeRobot 数据）
-- 多模型族支持（如 `pi0`、`pi05`、`rdt2fm`、`rdt2vq` 等）
+- 多模型族支持（如 `pi0small`、 `pi0`、`pi05`、`rdt2fm`、`rdt2vq` 等）
 - 基于 HuggingFace Transformers 的训练流程与评估扩展
 - WebSocket/HTTP 推理服务与客户端工具
 
@@ -83,6 +83,7 @@ bash train_torchrun.sh example_pi0 --resume_from_checkpoint latest # or checkpoi
 示例配置：
 - `configs/train/example_pi0.yaml`：使用 `pi0` 模型、SO3 动作、`flash_attention_2`
 - `configs/train/example_pi05.yaml`：使用 `pi05` 模型、SO3 动作、`flash_attention_2`
+- `configs/train/example_pi0small.yaml`：使用 `pi0small` 模型、SO3 动作
 - `configs/train/example_rqtvq.yaml`：RDT2-VQ 模型，提供 `normalizer_path`
 - `configs/train/example_rqtfm.yaml`：RDT2-FM 模型
 - `configs/train/example_ds.yaml`：dual_system 双分支模型

@@ -62,7 +62,7 @@ class ModelTransformFactory(GroupFactory):
 
     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         match model_config.model_type:
-            case "pi0" | "pi05" | "dual_system":
+            case "pi0" | "pi05" | "pi0_small" | "dual_system":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(224, 224),

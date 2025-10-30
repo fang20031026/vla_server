@@ -613,5 +613,6 @@ class VlaAdapterProcessor(ProcessorMixin):
         processed["labels"] = labels
         processed["pixel_values"] = pixel_values
         processed["proprio"] = proprio
+        processed["actions"] = actions
 
         return BatchFeature(data={**processed})

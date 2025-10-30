@@ -4,6 +4,7 @@ export CUDA_HOME=your_cuda_path
 export PYTHONWARNINGS="ignore:The video decoding and encoding capabilities of torchvision are deprecated:UserWarning"
 export WANDB_API_KEY=your_wandb_api_key
 export WANDB_DIR=your_wandb_dir
+export WANDB_PROJECT=your_project_name
 
 export CONDA_PREFIX=your_conda_prefix
 export CONDA_ENV=your_conda_env

@@ -395,7 +395,7 @@ class Pi05Model(PreTrainedModel):
         self.time_mlp_out = nn.Linear(config.action_expert_config.width, config.action_expert_config.width)
         
         torch.set_float32_matmul_precision("high")
-        self.predict_actions = torch.compile(self.predict_actions, mode="max-autotune")
+        self.predict_actions = torch.compile(self.predict_actions, mode="default") # mode="max-autotune"
 
         self.gradient_checkpointing = False
 

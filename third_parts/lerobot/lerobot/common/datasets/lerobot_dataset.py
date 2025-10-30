@@ -87,7 +87,7 @@ class LeRobotDatasetMetadata:
         (self.root / "meta").mkdir(exist_ok=True, parents=True)
         self.pull_from_repo(allow_patterns="meta/")
         self.info = load_info(self.root)
-        self.stats = load_stats(self.root)
+        # self.stats = load_stats(self.root)
         self.tasks = load_tasks(self.root)
         self.episodes = load_episodes(self.root)
 
@@ -476,7 +476,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
             self.delta_indices = get_delta_indices(self.delta_timestamps, self.fps)
 
         # Available stats implies all videos have been encoded and dataset is iterable
-        self.consolidated = self.meta.stats is not None
+        # self.consolidated = self.meta.stats is not None
 
     def push_to_hub(
         self,
@@ -1279,7 +1279,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
 
         self.image_transforms = image_transforms
         self.delta_timestamps = delta_timestamps
-        self.stats = aggregate_stats(self._datasets)
+        # self.stats = aggregate_stats(self._datasets)
 
     @property
     def repo_id_to_index(self):

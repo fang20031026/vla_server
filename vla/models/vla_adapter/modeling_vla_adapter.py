@@ -356,6 +356,11 @@ class MLPResNetBlock_Pro(nn.Module):
         x = self.ffn(output + x)
         return x
 
+def learnable_random_perturbations(seq_len, dim, device, dtype):
+    random_perturbations = nn.Parameter(torch.zeros(seq_len, dim, device=device, dtype=dtype))
+    nn.init.normal_(random_perturbations, mean=0.0, std=0.02)
+    return random_perturbations
+
 
 class L1RegressionActionHead(nn.Module):
     """Simple MLP-based action head that generates continuous actions via L1 regression."""
@@ -364,6 +369,7 @@ class L1RegressionActionHead(nn.Module):
         input_dim=4096,
         hidden_dim=4096,
         action_dim=7,
+        chunk_size=32,
         num_task_tokens=512,
         use_pro_version=False,
     ):
@@ -371,6 +377,7 @@ class L1RegressionActionHead(nn.Module):
         self.num_task_tokens = num_task_tokens
         self.action_dim = action_dim
         self.hidden_dim = hidden_dim
+        self.chunk_size = chunk_size
         self.model = MLPResNet(
             num_blocks=24, 
             input_dim=input_dim*action_dim, 
@@ -397,12 +404,12 @@ class L1RegressionActionHead(nn.Module):
         actions_hidden_states = actions_hidden_states[:, :, self.num_task_tokens:, :]
 
         cond_actions_hidden_states = torch.zeros(
-            (batch_size, self.action_dim * NUM_ACTIONS_CHUNK, self.hidden_dim),
+            (batch_size, self.action_dim * self.chunk_size, self.hidden_dim),
             device=device, dtype=actions_hidden_states.dtype
         ).detach()  
 
         rearranged_actions_hidden_states = cond_actions_hidden_states.reshape(
-            batch_size, NUM_ACTIONS_CHUNK, -1
+            batch_size, self.chunk_size, -1
         )  # (batch, chunk_len, action_dim * hidden_dim)
 
         if phase == "Training":
@@ -418,6 +425,53 @@ class L1RegressionActionHead(nn.Module):
             )
 
         return action
+
+
+# === ProprioProjector (nn.Module) Definitions ===
+class ProprioProjector(nn.Module):
+    """
+    Projects proprio state inputs into the LLM's embedding space.
+    """
+    def __init__(self, llm_dim: int, proprio_dim: int) -> None:
+        super().__init__()
+        self.llm_dim = llm_dim
+        self.proprio_dim = proprio_dim
+
+        self.fc1 = nn.Linear(self.proprio_dim, self.llm_dim, bias=True)
+        self.fc2 = nn.Linear(self.llm_dim, self.llm_dim, bias=True)
+        self.act_fn1 = nn.GELU()
+
+    def forward(self, proprio: torch.Tensor = None) -> torch.Tensor:
+        # proprio: (bsz, proprio_dim)
+        projected_features = self.fc1(proprio)
+        projected_features = self.act_fn1(projected_features)
+        projected_features = self.fc2(projected_features)
+        return projected_features
+
+
+class NoisyActionProjector(nn.Module):
+    """
+    [Diffusion] Projects noisy action inputs into the LLM's embedding space.
+
+    Note that since each action is tokenized into 7 tokens in OpenVLA (rather
+    than having 1 token per action), each noisy action token will have dimension 1
+    instead of 7.
+    """
+    def __init__(self, llm_dim: int) -> None:
+        super().__init__()
+        self.llm_dim = llm_dim
+        self.action_token_dim = 1
+
+        self.fc1 = nn.Linear(self.action_token_dim, self.llm_dim, bias=True)
+        self.fc2 = nn.Linear(self.llm_dim, self.llm_dim, bias=True)
+        self.act_fn1 = nn.GELU()
+
+    def forward(self, noisy_actions: torch.Tensor = None) -> torch.Tensor:
+        # noisy_actions: (bsz, num_action_tokens=chunk_len*action_dim, 1)
+        projected_features = self.fc1(noisy_actions)
+        projected_features = self.act_fn1(projected_features)
+        projected_features = self.fc2(projected_features)
+        return projected_features
 
 # === Prismatic Vision Backbone (nn.Module) Definitions (w/ Fused Backbone Support) ===
 class PrismaticVisionBackbone(nn.Module):
@@ -684,13 +738,21 @@ class VlaAdapterModel(PreTrainedModel):
         self.action_queries = nn.Embedding(NUM_TOKENS, self.llm_dim)
         self.action_queries.weight.data.zero_()
 
-        self.action_head = L1RegressionActionHead(
-            input_dim=self.llm_dim,
-            hidden_dim=self.llm_dim,
-            action_dim=config.max_action_dim,
-            num_task_tokens=512,
-            use_pro_version=False,
-        )
+        if self.config.use_l1_regression:
+            self.action_head = L1RegressionActionHead(
+                input_dim=self.llm_dim,
+                hidden_dim=self.llm_dim,
+                action_dim=config.max_action_dim,
+                chunk_size=config.chunk_size,
+                num_task_tokens=512,
+                use_pro_version=False,
+            )
+
+        if self.config.use_proprio:
+            self.proprio_projector = ProprioProjector(
+                llm_dim=config.text_config.hidden_size,
+                proprio_dim=config.max_state_dim,
+            )
 
         # HF Boilerplate =>> initializes weights via `_init_weights()` and sets gradient checkpointing
         self.post_init()
@@ -907,13 +969,14 @@ class VlaAdapterModel(PreTrainedModel):
         output_projector_features: Optional[bool] = None,
         return_dict: Optional[bool] = None,
         proprio=None,
+        actions=None,
         proprio_projector=None,
         noisy_actions=None,
         noisy_action_projector=None,
         diffusion_timestep_embeddings=None,
         use_film: bool = False,
     ) -> Union[Tuple, PrismaticCausalLMOutputWithPast]:
-        # import ipdb;ipdb.set_trace()
+        batch_size = input_ids.shape[0]
         """Run a forward pass through the VLM, returning a PrismaticCausalLMOutputWithPast instance."""
         output_attentions = output_attentions if output_attentions is not None else self.config.output_attentions
         output_hidden_states = (
@@ -1049,9 +1112,8 @@ class VlaAdapterModel(PreTrainedModel):
                     attentions=language_model_output.attentions,
                     projector_features=projected_patch_embeddings,
                 )
-
         # Unpack `language_model_output` and return PrismaticCausalLMOutputWithPast (or tuple if not `return_dict`)
-        if not self.use_l1_regression:
+        if not self.config.use_l1_regression:
             if not return_dict:
                 if output_projector_features and (projected_patch_embeddings is not None):
                     return *language_model_output, projected_patch_embeddings
@@ -1063,13 +1125,14 @@ class VlaAdapterModel(PreTrainedModel):
         else:
             # Get last layer hidden states
             multi_layer_hidden_states = []
-            
+            num_patches = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
+            current_action_mask = self.get_current_action_mask(labels[:,1:])
+            next_actions_mask = self.get_next_actions_mask(labels[:,1:])
             for item in output.hidden_states[0:]:
                 # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
                 # Get hidden states for text portion of prompt+response (after the vision patches)
                 text_hidden_states = item[:, num_patches:-1]
                 # Get hidden states for action portion of response
-                batch_size = batch["input_ids"].shape[0]
                 # actions_hidden_states = text_hidden_states[:, -1, :].reshape(batch_size, 1, -1).to(torch.bfloat16)
                 actions_hidden_states = text_hidden_states[current_action_mask | next_actions_mask].reshape(batch_size, 1,NUM_TOKENS, -1).to(torch.bfloat16)
                 task_latten_states = item[:, :num_patches].reshape(batch_size, 1, num_patches , -1)
@@ -1079,12 +1142,12 @@ class VlaAdapterModel(PreTrainedModel):
 
             predicted_actions = self.action_head.predict_action(
                 multi_layer_hidden_states,
-                proprio=batch["proprio"] if use_proprio else None,
-                proprio_projector=proprio_projector if use_proprio else None,
-                phase=cfg.phase,
+                proprio=proprio if self.config.use_proprio else None,
+                proprio_projector=self.proprio_projector if self.config.use_proprio else None,
+                phase="Training",
                 )
 
-            loss = torch.nn.L1Loss()(predicted_actions, ground_truth_actions)
+            loss = torch.nn.L1Loss()(predicted_actions, actions)
 
             output = {
                 "loss": loss,

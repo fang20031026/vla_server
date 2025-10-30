@@ -391,7 +391,7 @@ class Pi0Model(PreTrainedModel):
         except ImportError:
             raise ValueError(msg) from None
         
-        self.predict_actions = torch.compile(self.predict_actions, mode="max-autotune")        
+        self.predict_actions = torch.compile(self.predict_actions, mode="default") # mode="max-autotune"      
         self.post_init()
 
     def _apply_checkpoint(self, func, *args, **kwargs):

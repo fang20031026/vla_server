@@ -9,13 +9,16 @@ def get_processor(model_type: str, **kwargs):
         case "rdt2fm":
             from vla.models.rdt2fm.processor_rdt2_fm import RDT2FMProcessorConfig, RDT2FMProcessor
             config = RDT2FMProcessorConfig() 
-            processor = RDT2FMProcessor(config=config)
+            return RDT2FMProcessor(config=config)
         case "pi05":
             from vla.models.pi05.processor_pi05 import Pi05Processor
             return Pi05Processor(**kwargs)
         case "pi0":
             from vla.models.pi0.processor_pi0 import Pi0Processor
             return Pi0Processor(**kwargs)
+        case "pi0_small":
+            from vla.models.pi0_small.processor_pi0_small import Pi0SmallProcessor
+            return Pi0SmallProcessor(**kwargs)
         case "dual_system":
             from vla.models.dual_system.processor_dual_system import DualSystemProcessor
             return DualSystemProcessor(**kwargs)

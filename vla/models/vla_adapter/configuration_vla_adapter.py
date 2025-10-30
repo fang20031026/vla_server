@@ -80,9 +80,13 @@ class VlaAdapterConfig(PretrainedConfig):
         pad_token_id: int = 32000,
         pad_to_multiple_of: int = 64,
         output_projector_states: bool = False,
+        max_state_dim: int = 32,
         max_action_dim: int = 32,
         chunk_size: int = 32,
         num_images_in_input: int = 1,
+        output_hidden_states: bool = False,
+        use_l1_regression: bool = False,
+        use_proprio: bool = False,
         **kwargs: str
     ) -> None:
 
@@ -121,8 +125,11 @@ class VlaAdapterConfig(PretrainedConfig):
             else CONFIG_MAPPING[LLM_BACKBONE_TO_HF_METACLASS[self.llm_backbone_id]]()
         )
 
+        self.max_state_dim = max_state_dim
         self.max_action_dim = max_action_dim
         self.chunk_size = chunk_size
         self.num_images_in_input = num_images_in_input
+        self.use_l1_regression = use_l1_regression
+        self.use_proprio = use_proprio
         # Dispatch **kwargs to super() =>> note that `pad_token_id` collides, so we pass it in here as well...
-        super().__init__(pad_token_id=pad_token_id, **kwargs)
+        super().__init__(pad_token_id=pad_token_id, output_hidden_states=output_hidden_states, **kwargs)

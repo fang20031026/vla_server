@@ -1,13 +1,18 @@
-# model args:
+### Model Arguments:
+# === from a pretrained pi05 model === #
 model_name_or_path: "/perception/xavier/checkpoints/pi05_base_bfloat16"
 # attn_implementation: "eager"
 attn_implementation: "flash_attention_2"
-model_kwargs:
-  max_action_dim: 32
-  chunk_size: 32
-  dtype: "bfloat16"
 
-# dataset args:
+# === Initialize the model and train from scratch === #
+# model_name_or_path: "pi05"
+# attn_implementation: "flash_attention_2"
+# model_kwargs:
+#   max_action_dim: 32
+#   chunk_size: 32
+#   dtype: "bfloat16"
+
+### Dataset Arguments:
 robot_datasets:
   - type: "astribot"
     repo_id_list:
@@ -30,8 +35,8 @@ robot_datasets:
 assets_base_dir: "/home/hlzeng/workspace/norm"
 skip_norm: false
 
-# training args:
-deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json"
+### Training Arguments:
+deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json" # only use in multi-gpu training
 max_steps: 100_000
 dataloader_num_workers: 64
 per_device_train_batch_size: 40
