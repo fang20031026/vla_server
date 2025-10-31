@@ -2,7 +2,6 @@ import os
 import logging
 from vla import models
 from transformers import (
-    TrainingArguments,
     HfArgumentParser,
     AutoConfig,
     AutoModel,
@@ -13,8 +12,10 @@ from transformers.trainer_callback import ProgressCallback
 from . import (
     DataArguments,
     ModelArguments,
+    CustomTrainingArguments,
     ExtraInfoSaveCallback,
     LoggingProgressCallback,
+    BEMACallback,
     get_processor,
     VlaTrainer,
 )
@@ -24,7 +25,7 @@ from vla.utils.utils import format_big_number
 
 def train(cfgs, is_main):
     # 1. prepare args for model, data and training
-    parser = HfArgumentParser((ModelArguments, DataArguments, TrainingArguments))
+    parser = HfArgumentParser((ModelArguments, DataArguments, CustomTrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
 
     # 2. create model
@@ -91,6 +92,10 @@ def train(cfgs, is_main):
         data_args=data_args,
         processor_args={**model_args.processor_kwargs},
     ))
+
+    if training_args.bema_enabled:
+        logging.info(f"using BEMA to update the model weights")
+        trainer.add_callback(BEMACallback(**training_args.bema_kwargs))
 
     # 7. train
     if is_main:

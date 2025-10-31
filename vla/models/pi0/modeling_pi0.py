@@ -7,7 +7,7 @@ from torch import Tensor
 from torch import nn
 import torch.nn.functional as F  # noqa: N812
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Callable
 
 from transformers import PreTrainedModel, GemmaForCausalLM, PaliGemmaForConditionalGeneration
 from transformers.models.auto import CONFIG_MAPPING
@@ -191,7 +191,8 @@ class PaliGemmaWithExpertModel(nn.Module):
                 scaling = self.paligemma.language_model.layers[layer_idx].self_attn.scaling
 
                 # Attention computation
-                att_output, _ = modeling_gemma.eager_attention_forward(
+                attention_interface: Callable = modeling_gemma.eager_attention_forward
+                att_output, _ = attention_interface(
                     self.paligemma.language_model.layers[layer_idx].self_attn,
                     query_states,
                     key_states,

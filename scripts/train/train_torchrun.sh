@@ -9,7 +9,7 @@ export WANDB_PROJECT=your_project_name
 export CONDA_PREFIX=your_conda_prefix
 export CONDA_ENV=your_conda_env
 
-export NPROC_PER_NODE=8
+export NPROC_PER_NODE=1
 MASTER_ADDR=${MASTER_ADDR:-"127.0.0.1"}
 MASTER_PORT=${MASTER_PORT:-$(shuf -i 20001-29999 -n 1)}
 NNODES=${WORLD_SIZE:-1}

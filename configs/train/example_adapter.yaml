@@ -46,6 +46,7 @@ model_kwargs:
 ### Dataset Arguments:
 robot_datasets:
   - type: "astribot"
+    lerobot_version: "v20" # v16 or v20
     repo_id_list:
       - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
     repack_transforms:
@@ -67,7 +68,7 @@ assets_base_dir: "/home/hlzeng/workspace/norm"
 skip_norm: false
 
 ### Training Arguments:
-deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json"
+deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json" # only used in multi-gpu training
 max_steps: 100_000
 dataloader_num_workers: 64
 per_device_train_batch_size: 10

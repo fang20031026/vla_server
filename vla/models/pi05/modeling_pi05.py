@@ -9,7 +9,7 @@ import torch.nn.functional as F  # noqa: N812
 from typing import Literal
 
 import pytest
-from typing import Optional
+from typing import Optional, Callable
 from transformers import GemmaForCausalLM
 from transformers import PaliGemmaForConditionalGeneration
 from transformers.models.auto import CONFIG_MAPPING
@@ -151,19 +151,6 @@ class PaliGemmaWithExpertModel(nn.Module):
                     self.gemma_expert.model.gradient_checkpointing = True
                 use_gradient_checkpointing = True
 
-            # # Debug gradient checkpointing status
-            # if hasattr(self, "_debug_gc_printed") and not self._debug_gc_printed:
-            #     print(f"Gemma expert model gradient checkpointing: {use_gradient_checkpointing}")
-            #     print(f"Model training mode: {self.training}")
-            #     print(
-            #         f"Gemma expert model has gradient_checkpointing attr: {hasattr(self.gemma_expert.model, 'gradient_checkpointing')}"
-            #     )
-            #     if hasattr(self.gemma_expert.model, "gradient_checkpointing"):
-            #         print(
-            #             f"Gemma expert model gradient_checkpointing value: {self.gemma_expert.model.gradient_checkpointing}"
-            #         )
-            #     self._debug_gc_printed = True
-
             # Define the complete layer computation function for gradient checkpointing
             def compute_layer_complete(layer_idx, inputs_embeds, attention_mask, position_ids, adarms_cond):
                 models = [self.paligemma.language_model, self.gemma_expert.model]
@@ -208,7 +195,8 @@ class PaliGemmaWithExpertModel(nn.Module):
                 scaling = self.paligemma.language_model.layers[layer_idx].self_attn.scaling
 
                 # Attention computation
-                att_output, _ = modeling_gemma.eager_attention_forward(
+                attention_interface: Callable = modeling_gemma.eager_attention_forward
+                att_output, _ = attention_interface(
                     self.paligemma.language_model.layers[layer_idx].self_attn,
                     query_states,
                     key_states,

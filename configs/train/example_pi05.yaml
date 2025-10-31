@@ -37,7 +37,7 @@ assets_base_dir: "/home/hlzeng/workspace/norm"
 skip_norm: false
 
 ### Training Arguments:
-deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json" # only use in multi-gpu training
+deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json" # only used in multi-gpu training
 max_steps: 100_000
 dataloader_num_workers: 64
 per_device_train_batch_size: 40
@@ -75,3 +75,13 @@ overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false
 seed: 42
+bema_enabled: true
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"

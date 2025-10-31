@@ -15,7 +15,7 @@ attn_implementation: "flash_attention_2"
 ### Dataset Arguments:
 robot_datasets:
   - type: "astribot"
-    lerobot_version: "v20"
+    lerobot_version: "v20" # v16 or v20
     repo_id_list:
       - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
     repack_transforms:
@@ -37,8 +37,8 @@ assets_base_dir: "/home/hlzeng/workspace/norm"
 skip_norm: false
 
 ### Training Arguments:
-deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json" # only use in multi-gpu training
-max_steps: 100_000
+# deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json" # only used in multi-gpu training
+max_steps: 10_000
 dataloader_num_workers: 64
 per_device_train_batch_size: 40
 # per_device_eval_batch_size: 16
@@ -57,7 +57,7 @@ lr_scheduler_kwargs:
   min_lr: !!float "3e-6"
 warmup_steps: 1_000
 save_strategy: "steps"
-save_steps: 10_000
+save_steps: 10
 save_total_limit: 2
 gradient_checkpointing: false
 gradient_checkpointing_kwargs:
@@ -69,8 +69,18 @@ output_dir: "/perception/xavier/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
-report_to: "wandb" #"none" "tensorboard" "wandb" "all"
+report_to: "none" #"none" "tensorboard" "wandb" "all"
 overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false
 seed: 42
+bema_enabled: true
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"

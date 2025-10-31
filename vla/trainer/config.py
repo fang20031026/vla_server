@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass, field
 from typing import Dict, Any, List, Optional, Union
 import pathlib
+from transformers import TrainingArguments
 
 @dataclass
 class ModelArguments:
@@ -33,3 +34,22 @@ class DataArguments:
     robot_datasets: List[Dict[str, Any]] = field(default_factory=list)
     assets_base_dir: pathlib.Path = field(default_factory=pathlib.Path)
     skip_norm: bool = False
+
+@dataclass
+class CustomTrainingArguments(TrainingArguments):
+    _VALID_DICT_FIELDS = TrainingArguments._VALID_DICT_FIELDS + [
+        "bema_kwargs",
+    ]
+
+    bema_enabled: bool = field(
+        default=False,
+        metadata={
+            "help": "If True, use BEMACallback to update the model weights."
+        },
+    )
+    bema_kwargs: Optional[Union[dict[str, Any], str]] = field(
+        default=None,
+        metadata={
+            "help": "BEMACallback key word arguments."
+        },
+    )

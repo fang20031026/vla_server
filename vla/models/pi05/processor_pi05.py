@@ -178,4 +178,6 @@ class Pi05Processor(ProcessorMixin):
         processed["image_masks"] = image_masks
 
         return BatchFeature(data={**processed})
-            
+    
+    def post_process(self, actions: torch.Tensor) -> torch.Tensor:
+        return actions
