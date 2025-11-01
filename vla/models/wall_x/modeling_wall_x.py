@@ -1,6 +1,7 @@
 import math
 import os
 import logging
+from tkinter import W
 import torch
 import numpy as np
 import glob
@@ -38,7 +39,7 @@ from transformers.modeling_outputs import (
 )
 from .configuration_wall_x import WallXConfig
 from .model_utils import ops
-from .model_utils.configuration_qwen2_5_vl import Qwen2_5_VLConfig
+from .configuration_wall_x import Qwen2_5_VLConfig
 from .model_utils.modeling_qwen2_5_vl import (
     Qwen2_5_VisionTransformerPretrainedModel,
     Qwen2_5_VLAttention,
@@ -1009,7 +1010,7 @@ class Qwen2_5_VLMoEModel(Qwen2_5_VLPreTrainedModel):
         return causal_mask
 
 
-class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
+class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
     """
     Qwen2.5 Vision-Language Mixture of Experts model for action processing.
 
@@ -1018,12 +1019,12 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
     """
 
     _tied_weights_keys = ["lm_head.weight"]
-    config_class = WallXConfig
+    config_class = Qwen2_5_VLConfig
     _no_split_modules = ["Qwen2_5_VLDecoderLayer_with_MoE", "Qwen2_5_VLVisionBlock"]
 
     def __init__(
         self,
-        config: WallXConfig
+        config: Qwen2_5_VLConfig
     ):
         super().__init__(config)
 
@@ -1034,9 +1035,6 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         self.model = Qwen2_5_VLMoEModel(config)
         self.vocab_size = config.vocab_size
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
-
-        # Initialize action preprocessor
-        self.action_preprocessor = ActionProcessor(config)
 
         # Initialize weights and apply final processing
         self.post_init()
@@ -1288,6 +1286,19 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
 
             return position_ids, mrope_position_deltas
 
+class WallXModel(Qwen2_5_VLMoEForAction):
+
+    config_class = WallXConfig
+
+    def __init__(
+        self,
+        config: WallXConfig
+    ):
+        super().__init__(config.vl_config)
+
+        # Initialize action preprocessor
+        self.action_preprocessor = ActionProcessor(config)
+
     def forward(
         self,
         input_ids: torch.LongTensor = None,
@@ -1311,15 +1322,15 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         output_attentions = (
             output_attentions
             if output_attentions is not None
-            else self.config.output_attentions
+            else self.config.vl_config.output_attentions
         )
         output_hidden_states = (
             output_hidden_states
             if output_hidden_states is not None
-            else self.config.output_hidden_states
+            else self.config.vl_config.output_hidden_states
         )
         return_dict = (
-            return_dict if return_dict is not None else self.config.use_return_dict
+            return_dict if return_dict is not None else self.config.vl_config.use_return_dict
         )
 
         # Calculate RoPE position IDs if not provided
@@ -1357,9 +1368,9 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
 
         # Calculate token distribution across MoE expert groups
         group_size = torch.zeros(
-            self.config.num_experts, dtype=torch.long, device="cpu"
+            self.config.vl_config.num_experts, dtype=torch.long, device="cpu"
         )
-        for i in range(self.config.num_experts):
+        for i in range(self.config.vl_config.num_experts):
             group_size[i] = (moe_token_types == i).sum()
 
         # Calculate start and end indices for each expert group
@@ -1374,7 +1385,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
             if pixel_values is not None:
                 pixel_values = pixel_values.type(self.visual.dtype)
                 image_embeds = self.visual(pixel_values, grid_thw=image_grid_thw)
-                mask = input_ids == self.config.image_token_id
+                mask = input_ids == self.config.vl_config.image_token_id
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 image_mask = mask_expanded.to(inputs_embeds.device)
@@ -1388,7 +1399,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
             if pixel_values_videos is not None:
                 pixel_values_videos = pixel_values_videos.type(self.visual.dtype)
                 video_embeds = self.visual(pixel_values_videos, grid_thw=video_grid_thw)
-                n_video_tokens = (input_ids == self.config.video_token_id).sum().item()
+                n_video_tokens = (input_ids == self.config.vl_config.video_token_id).sum().item()
                 n_video_features = video_embeds.shape[0]
 
                 # Validate video token and feature count match
@@ -1396,7 +1407,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                     raise ValueError(
                         f"Video features and video tokens do not match: tokens: {n_video_tokens}, features {n_video_features}"
                     )
-                mask = input_ids == self.config.video_token_id
+                mask = input_ids == self.config.vl_config.video_token_id
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 video_mask = mask_expanded.to(inputs_embeds.device)
@@ -1419,7 +1430,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                     agent_pos_mask,
                     use_history=proprioception.shape[1] > 1,
                 )
-                mask = input_ids == self.action_token_id_set["propri_token_id"]
+                mask = input_ids == self.config.vl_config.action_token_id_set["propri_token_id"]
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 proprioception_mask = mask_expanded.to(inputs_embeds.device)
@@ -1455,7 +1466,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                 noisy_action_emb, flow = self.action_preprocessor(
                     action_chunk, dof_mask
                 )
-                mask = input_ids == self.action_token_id_set["action_token_id"]
+                mask = input_ids == self.config.vl_config.action_token_id_set["action_token_id"]
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 action_mask = mask_expanded.to(inputs_embeds.device)
@@ -1504,7 +1515,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
             # Compute standard cross-entropy loss for language modeling
             shift_logits = logits[..., :-1, :].contiguous()
             shift_labels = labels[..., 1:].contiguous()
-            shift_logits = shift_logits.view(-1, self.config.vocab_size)
+            shift_logits = shift_logits.view(-1, self.config.vl_config.vocab_size)
             shift_labels = shift_labels.view(-1)
 
             # Enable model parallelism by moving labels to correct device
@@ -1534,7 +1545,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
             shift_labels = labels[..., 1:].contiguous()
             if self.use_fast_tokenizer:
                 action_mask = (
-                    shift_labels > self.action_token_id_set["fast_action_token_list"][0]
+                    shift_labels > self.config.vl_config.action_token_id_set["fast_action_token_list"][0]
                 )
                 correct_preds = (action_preds == shift_labels) & action_mask
                 action_accuracy = (
@@ -1543,7 +1554,7 @@ class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                 channel_loss_dict["action_accuracy"] = action_accuracy
 
         if action_chunk is not None:
-            action_mask = input_ids == self.action_token_id_set["action_token_id"]
+            action_mask = input_ids == self.config.vl_config.action_token_id_set["action_token_id"]
             if action_mask.any():
                 action_hidden_states = hidden_states[action_mask]
                 flow = flow.reshape(-1, flow.shape[-1])

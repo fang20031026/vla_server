@@ -1,22 +1,3 @@
-# from transformers import PretrainedConfig
-
-# class WallXConfig(PretrainedConfig):
-#     """Configuration for Wall-X model."""
-
-#     model_type = "wall_x"
-
-#     def __init__(
-#         self,
-#         chunk_size: int = 24,
-#         max_state_dim: int = 20,
-#         max_action_dim: int = 20,
-#         **kwargs,
-#     ):
-#         self.chunk_size = chunk_size
-#         self.max_state_dim = max_state_dim
-#         self.max_action_dim = max_action_dim
-
-
 from transformers.configuration_utils import PretrainedConfig
 from transformers.modeling_rope_utils import rope_config_validation
 
@@ -59,7 +40,7 @@ class Qwen2_5_VLVisionConfig(PretrainedConfig):
         self.out_hidden_size = out_hidden_size
 
 
-class WallXConfig(PretrainedConfig):
+class Qwen2_5_VLConfig(PretrainedConfig):
     r"""
     This is the configuration class to store the configuration of a [`Qwen2_5_VLModel`]. It is used to instantiate a
     Qwen2-VL model according to the specified arguments, defining the model architecture. Instantiating a configuration
@@ -165,7 +146,7 @@ class WallXConfig(PretrainedConfig):
     >>> configuration = model.config
     ```"""
 
-    model_type = "wall_x"
+    model_type = "qwen2_5_vl"
     sub_configs = {"vision_config": Qwen2_5_VLVisionConfig}
     keys_to_ignore_at_inference = ["past_key_values"]
     # Default tensor parallel plan for base model `Qwen2_5_VL`
@@ -207,9 +188,6 @@ class WallXConfig(PretrainedConfig):
         rope_scaling=None,
         num_experts=4,
         experts=None,
-        max_state_dim=32,
-        max_action_dim=32,
-        noise_scheduler=None,
         dim_inputs=(2048, 2048),
         attention_moe=False,
         mlp_moe=False,
@@ -245,9 +223,6 @@ class WallXConfig(PretrainedConfig):
 
         self.num_experts = num_experts
         self.experts = experts
-        self.max_state_dim = max_state_dim
-        self.max_action_dim = max_action_dim
-        self.noise_scheduler = noise_scheduler
         self.dim_inputs = tuple(dim_inputs)
         self.attention_moe = attention_moe
         self.mlp_moe = mlp_moe
@@ -266,4 +241,27 @@ class WallXConfig(PretrainedConfig):
         super().__init__(tie_word_embeddings=tie_word_embeddings, **kwargs)
 
 
-__all__ = ["Qwen2_5_VLConfig"]
+class WallXConfig(PretrainedConfig):
+    """Configuration for Wall-X model."""
+
+    model_type = "wall_x"
+    
+    sub_configs = {"vl_config": Qwen2_5_VLConfig}
+    def __init__(
+        self,
+        chunk_size: int = 32,
+        max_state_dim: int = 32,
+        max_action_dim: int = 32,
+        vl_config: dict = None,
+        noise_scheduler: dict = None,
+        **kwargs,
+    ):
+        self.chunk_size = chunk_size
+        self.max_state_dim = max_state_dim
+        self.max_action_dim = max_action_dim
+        self.vl_config = self.sub_configs["vl_config"](**vl_config)
+        self.noise_scheduler = noise_scheduler
+
+        super().__init__(**kwargs)
+
+__all__ = ["WallXConfig"]

@@ -27,7 +27,7 @@ from transformers.utils import (
     logging,
     replace_return_docstrings,
 )
-from .configuration_qwen2_5_vl import Qwen2_5_VLConfig, Qwen2_5_VLVisionConfig
+from ..configuration_wall_x import Qwen2_5_VLConfig, Qwen2_5_VLVisionConfig
 from . import ops
 
 if is_flash_attn_2_available():
