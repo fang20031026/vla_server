@@ -1,0 +1,91 @@
+### Model Arguments:
+# === from a pretrained pi05 model === #
+# model_name_or_path: "/perception/xavier/checkpoints/pi05_base_bfloat16"
+# # attn_implementation: "eager"
+# attn_implementation: "flash_attention_2"
+
+# === Initialize the model and train from scratch === #
+model_name_or_path: "wall_x"
+attn_implementation: "flash_attention_2"
+model_kwargs:
+  noise_scheduler: 
+    beta_alpha: 1.5
+    beta_beta: 1.0
+    s: 0.999
+    num_inference_timesteps: 5
+  dtype: "bfloat16"
+
+### Dataset Arguments:
+robot_datasets:
+  - type: "astribot"
+    lerobot_version: "v20" # v16 or v20
+    repo_id_list:
+      - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
+    repack_transforms:
+      images:
+        cam_high: "images_dict.head.rgb"
+        cam_left_wrist: "images_dict.left.rgb"
+        cam_right_wrist: "images_dict.right.rgb"
+      state: "cartesian_so3_dict.cartesian_pose_state"
+      actions: "cartesian_so3_dict.cartesian_pose_command"
+      prompt: "prompt"
+    dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
+    train_ratios: [1.0]
+    local_files_only: true
+    action_range: [0, 31]
+    action_type: "delta_so3"
+    delta_action_mask: [9, 9, 1, 9, 1, 2]
+    skip_frames: 0
+    use_quantile_norm: false
+assets_base_dir: "/kpfs-regular/xavier/norm"
+skip_norm: true
+
+### Training Arguments:
+# deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json" # only used in multi-gpu training
+max_steps: 100_000
+dataloader_num_workers: 16
+per_device_train_batch_size: 10
+# per_device_eval_batch_size: 16
+# eval_strategy: "steps"
+# eval_steps: 1000
+gradient_accumulation_steps: 1
+optim: "adamw_torch"
+adam_beta1: 0.9
+adam_beta2: 0.95
+adam_epsilon: !!float "1e-08"
+weight_decay: !!float "1e-10"
+max_grad_norm: 1.0
+learning_rate: !!float "5e-5"
+lr_scheduler_type: "cosine_with_min_lr"
+lr_scheduler_kwargs:
+  min_lr: !!float "3e-6"
+warmup_steps: 1_000
+save_strategy: "steps"
+# save_steps: 10_000
+save_steps: 100
+save_total_limit: 2
+gradient_checkpointing: false
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+fp16: false
+bf16: true
+remove_unused_columns: false
+output_dir: "/kpfs-regular/xavier/code/checkpoints"
+log_level: "info"
+logging_strategy: "steps"
+logging_steps: 100
+report_to: "none" #"none" "tensorboard" "wandb" "all"
+overwrite_output_dir: true
+save_safetensors: true
+disable_tqdm: false
+seed: 42
+bema_enabled: false
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"

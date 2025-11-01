@@ -16,3 +16,10 @@ wandb/
 
 # h100 debug
 *h100*
+
+*popcorn*
+*ks*
+
+*build/
+
+*wall_x.egg-info/

@@ -37,9 +37,19 @@ class DataArguments:
 
 @dataclass
 class CustomTrainingArguments(TrainingArguments):
-    _VALID_DICT_FIELDS = TrainingArguments._VALID_DICT_FIELDS + [
-        "bema_kwargs",
-    ]
+    if hasattr(TrainingArguments, "_VALID_DICT_FIELDS"):
+        _VALID_DICT_FIELDS = TrainingArguments._VALID_DICT_FIELDS + [
+            "bema_kwargs",
+        ]
+    else:
+        _VALID_DICT_FIELDS = [
+            "accelerator_config",
+            "fsdp_config",
+            "deepspeed",
+            "gradient_checkpointing_kwargs",
+            "lr_scheduler_kwargs",
+            "bema_kwargs",
+        ]
 
     bema_enabled: bool = field(
         default=False,

@@ -1,20 +1,20 @@
-from transformers import PretrainedConfig
+# from transformers import PretrainedConfig
 
-class WallXConfig(PretrainedConfig):
-    """Configuration for Wall-X model."""
+# class WallXConfig(PretrainedConfig):
+#     """Configuration for Wall-X model."""
 
-    model_type = "wall_x"
+#     model_type = "wall_x"
 
-    def __init__(
-        self,
-        chunk_size: int = 24,
-        max_state_dim: int = 20,
-        max_action_dim: int = 20,
-        **kwargs,
-    ):
-        self.chunk_size = chunk_size
-        self.max_state_dim = max_state_dim
-        self.max_action_dim = max_action_dim
+#     def __init__(
+#         self,
+#         chunk_size: int = 24,
+#         max_state_dim: int = 20,
+#         max_action_dim: int = 20,
+#         **kwargs,
+#     ):
+#         self.chunk_size = chunk_size
+#         self.max_state_dim = max_state_dim
+#         self.max_action_dim = max_action_dim
 
 
 from transformers.configuration_utils import PretrainedConfig
@@ -186,30 +186,31 @@ class WallXConfig(PretrainedConfig):
 
     def __init__(
         self,
-        vocab_size=152064,
-        hidden_size=8192,
-        intermediate_size=29568,
-        num_hidden_layers=80,
-        num_attention_heads=64,
-        num_key_value_heads=8,
+        vocab_size=151936,
+        hidden_size=2048,
+        intermediate_size=11008,
+        num_hidden_layers=36,
+        num_attention_heads=16,
+        num_key_value_heads=2,
         hidden_act="silu",
-        max_position_embeddings=32768,
+        max_position_embeddings=128000,
         initializer_range=0.02,
-        rms_norm_eps=1e-05,
+        rms_norm_eps=1e-06,
         use_cache=True,
         tie_word_embeddings=False,
         rope_theta=1000000.0,
         use_sliding_window=False,
-        sliding_window=4096,
-        max_window_layers=80,
+        sliding_window=32768,
+        max_window_layers=70,
         attention_dropout=0.0,
         vision_config=None,
         rope_scaling=None,
         num_experts=4,
         experts=None,
-        dof_config=None,
+        max_state_dim=32,
+        max_action_dim=32,
         noise_scheduler=None,
-        dim_inputs=(1536, 1536),
+        dim_inputs=(2048, 2048),
         attention_moe=False,
         mlp_moe=False,
         **kwargs,
@@ -244,7 +245,8 @@ class WallXConfig(PretrainedConfig):
 
         self.num_experts = num_experts
         self.experts = experts
-        self.dof_config = dof_config
+        self.max_state_dim = max_state_dim
+        self.max_action_dim = max_action_dim
         self.noise_scheduler = noise_scheduler
         self.dim_inputs = tuple(dim_inputs)
         self.attention_moe = attention_moe

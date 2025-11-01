@@ -14,6 +14,7 @@ from peft import LoraConfig, get_peft_model
 from typing import Optional, List, Tuple, Any, Dict, Union
 
 from transformers import PreTrainedModel, AutoConfig
+from transformers.generation import GenerationMixin
 from transformers.activations import ACT2FN
 from transformers.cache_utils import (
     Cache,
@@ -123,22 +124,15 @@ class ActionProcessor(nn.Module):
         """
         super().__init__()
 
-        # Calculate action and proprioception dimensions from configuration
-        self.dof_config = config.dof_config
-        self.agent_pos_config = config.agent_pos_config
-        self.action_dim = sum([v for k, v in self.dof_config.items()])
-        self.propri_dim = sum([v for k, v in self.agent_pos_config.items()])
+
+        self.action_dim = config.max_action_dim
+        self.propri_dim = config.max_state_dim
 
         # Log configuration details for debugging
         print("ActionProcessor Configuration:", flush=True)
         print(f"  Action dimension: {self.action_dim}", flush=True)
         print(f"  Proprioception dimension: {self.propri_dim}", flush=True)
         print("  DOF configuration:", flush=True)
-        for key, value in self.dof_config.items():
-            print(f"    {key}: {value}", flush=True)
-        print("  Agent position configuration:", flush=True)
-        for key, value in self.agent_pos_config.items():
-            print(f"    {key}: {value}", flush=True)
 
         self.hidden_size = config.hidden_size
 
@@ -1015,7 +1009,7 @@ class Qwen2_5_VLMoEModel(Qwen2_5_VLPreTrainedModel):
         return causal_mask
 
 
-class WallXModel(Qwen2_5_VLForConditionalGeneration):
+class WallXModel(Qwen2_5_VLPreTrainedModel, GenerationMixin):
     """
     Qwen2.5 Vision-Language Mixture of Experts model for action processing.
 
