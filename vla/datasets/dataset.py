@@ -3,12 +3,24 @@ import logging
 import math
 import pathlib
 import numpy as np
+import importlib
 from torch.utils.data import Dataset, ConcatDataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 
 from transformers import PretrainedConfig
 import vla.datasets.lerobot_dataset.transforms as _transforms
 from vla.utils import normalize as _normalize
+
+LEROBOT_DATASET_MODULES = {
+    "v16": "lerobot.common.datasets.lerobot_dataset_v16",
+    "v20": "lerobot.common.datasets.lerobot_dataset",
+}
+
+def _resolve_lerobot_dataset(version: str):
+    module = LEROBOT_DATASET_MODULES.get(version)
+    if module is None:
+        raise ValueError(f"Invalid dataset version: {version}")
+    return importlib.import_module(module)
 
 def _get_lerobot_dataset_config(
     robot_datasets: List[Dict[str, Any]],
@@ -80,13 +92,8 @@ class VlaDataset(Dataset):
             eval_episodes_dict = {}
 
             # 0. check dataset version
-            if data_config.lerobot_version == "v16":
-                import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
-            elif data_config.lerobot_version == "v20":
-                import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
-            else:
-                raise ValueError(f"Invalid dataset type: {data_config.lerobot_version}")
-
+            lerobot_dataset = _resolve_lerobot_dataset(data_config.lerobot_version)
+            
             # 1. load dataset metadata to read prompts and info
             for idx, folder in enumerate(data_config.repo_id_list):
                 sub_dataset_root = os.path.join(data_config.dataset_root, folder)

@@ -71,7 +71,7 @@ class ModelTransformFactory(GroupFactory):
                         _transforms.ConvertHWCToCHW(),
                     ],
                 )
-            case "rynnec_with_expert":
+            case "rynnec_with_expert" | "wall_x":
                 return _transforms.Group(
                     inputs=[
                         _transforms.ResizeImages(180, 320),

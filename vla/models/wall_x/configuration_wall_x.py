@@ -259,7 +259,11 @@ class WallXConfig(PretrainedConfig):
         self.chunk_size = chunk_size
         self.max_state_dim = max_state_dim
         self.max_action_dim = max_action_dim
-        self.vl_config = self.sub_configs["vl_config"](**vl_config)
+        print(vl_config)
+        if isinstance(vl_config, dict):
+            self.vl_config = self.sub_configs["vl_config"](**vl_config)
+        elif vl_config is None:
+            self.vl_config = self.sub_configs["vl_config"]
         self.noise_scheduler = noise_scheduler
 
         super().__init__(**kwargs)

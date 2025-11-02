@@ -135,7 +135,7 @@ class ActionProcessor(nn.Module):
         print(f"  Proprioception dimension: {self.propri_dim}", flush=True)
         print("  DOF configuration:", flush=True)
 
-        self.hidden_size = config.hidden_size
+        self.hidden_size = config.vl_config.hidden_size
 
         # Proprioception projection layer (includes history/current state)
         self.propri_proj = nn.Linear(self.propri_dim * 2, self.hidden_size, bias=False)
@@ -156,7 +156,7 @@ class ActionProcessor(nn.Module):
         self.beta_dist = Beta(alpha_tensor, beta_tensor)
 
         # Sinusoidal positional embedding for timesteps
-        self.time_embed = SinusoidalPosEmb(config.hidden_size)
+        self.time_embed = SinusoidalPosEmb(config.vl_config.hidden_size)
 
         # Action embedding network: project to hidden space
         self.w1 = nn.Linear(
@@ -1036,6 +1036,9 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         self.vocab_size = config.vocab_size
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
+        # Cache for rope deltas
+        self.rope_deltas = None
+
         # Initialize weights and apply final processing
         self.post_init()
 
@@ -1099,7 +1102,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                 - position_ids (torch.LongTensor): 3D position IDs of shape (3, batch_size, sequence_length)
                 - mrope_position_deltas (torch.Tensor): Position deltas for mRoPE of shape (batch_size, 1)
         """
-        spatial_merge_size = self.config.vision_config.spatial_merge_size
+        spatial_merge_size = self.config.spatial_merge_size
         image_token_id = self.config.image_token_id
         video_token_id = self.config.video_token_id
         vision_start_token_id = self.config.vision_start_token_id
@@ -1295,7 +1298,7 @@ class WallXModel(Qwen2_5_VLMoEForAction):
         config: WallXConfig
     ):
         super().__init__(config.vl_config)
-
+        self.config = config
         # Initialize action preprocessor
         self.action_preprocessor = ActionProcessor(config)
 
@@ -1303,19 +1306,33 @@ class WallXModel(Qwen2_5_VLMoEForAction):
         self,
         input_ids: torch.LongTensor = None,
         attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.LongTensor] = None,
         past_key_values: Optional[List[torch.FloatTensor]] = None,
         moe_token_types: Optional[
             torch.LongTensor
         ] = None,  # MoE token type assignments
         labels: Optional[torch.LongTensor] = None,
         use_cache: Optional[bool] = None,
+        output_attentions: Optional[bool] = None,
+        output_hidden_states: Optional[bool] = None,
+        return_dict: Optional[bool] = None,
         pixel_values: Optional[torch.Tensor] = None,
         pixel_values_videos: Optional[torch.FloatTensor] = None,
         image_grid_thw: Optional[torch.LongTensor] = None,
         video_grid_thw: Optional[torch.LongTensor] = None,
+        action_chunk: Optional[torch.FloatTensor] = None,  # Action trajectory chunks
+        proprioception: Optional[
+            torch.FloatTensor
+        ] = None,  # Joint position/orientation data
+        rope_deltas: Optional[torch.LongTensor] = None,
         cache_position: Optional[torch.LongTensor] = None,
         second_per_grid_ts: Optional[torch.Tensor] = None,
+        dof_mask: Optional[torch.FloatTensor] = None,
+        agent_pos_mask: Optional[torch.FloatTensor] = None,
+        **kwargs,
     ) -> Union[Tuple, Qwen2_5_VLACausalLMOutputWithPast]:
+
+        import ipdb;ipdb.set_trace()
         batch_size, seq_length = input_ids.shape
 
         # Set output configuration from model config if not specified

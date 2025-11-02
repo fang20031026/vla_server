@@ -8,6 +8,11 @@
 model_name_or_path: "wall_x"
 attn_implementation: "flash_attention_2"
 model_kwargs:
+  max_state_dim: 32
+  max_action_dim: 32
+  vl_config:
+    hidden_size: 2048
+    rope_theta: 1000000.0
   noise_scheduler: 
     beta_alpha: 1.5
     beta_beta: 1.0
@@ -18,7 +23,7 @@ model_kwargs:
 ### Dataset Arguments:
 robot_datasets:
   - type: "astribot"
-    lerobot_version: "v20" # v16 or v20
+    lerobot_version: "v16" # v16 or v20
     repo_id_list:
       - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
     repack_transforms:
