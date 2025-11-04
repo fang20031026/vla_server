@@ -41,7 +41,7 @@ model_kwargs:
   output_hidden_states: true
   use_l1_regression: true
   use_proprio: true
-
+  use_pro_version: true
 
 ### Dataset Arguments:
 robot_datasets:

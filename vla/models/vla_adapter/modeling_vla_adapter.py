@@ -745,7 +745,7 @@ class VlaAdapterModel(PreTrainedModel):
                 action_dim=config.max_action_dim,
                 chunk_size=config.chunk_size,
                 num_task_tokens=512,
-                use_pro_version=False,
+                use_pro_version=config.use_pro_version,
             )
 
         if self.config.use_proprio:

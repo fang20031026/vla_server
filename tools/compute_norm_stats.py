@@ -4,23 +4,30 @@ import yaml
 import tqdm
 import torch
 import argparse
+import importlib
 import numpy as np
 import multiprocessing as mp
 from pathlib import Path
 from torch.utils.data import Dataset
-from transformers import HfArgumentParser, TrainingArguments
-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+from transformers import HfArgumentParser
 
 import vla.utils.normalize as normalize
 from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
-from vla.trainer.config import DataArguments, ModelArguments
-from vla.datasets.dataset import TransformedDataset
+from vla.trainer.config import DataArguments, ModelArguments, CustomTrainingArguments
+from vla.datasets.dataset import TransformedDataset, LEROBOT_DATASET_MODULES
+
+
+def _resolve_lerobot_dataset(version: str):
+    module = LEROBOT_DATASET_MODULES.get(version)
+    if module is None:
+        raise ValueError(f"Invalid dataset version: {version}")
+    return importlib.import_module(module)
 
 
 class SkipFramesDataset(Dataset):
     def __init__(self, dataset, skip_frames):
         self.dataset = dataset
-        self.skip_frames = skip_frames
+        self.skip_frames = skip_frames + 1
 
     def get_num_frames(self):
         return math.ceil(len(self.dataset) / self.skip_frames)
@@ -44,21 +51,18 @@ def parse_args():
         help="Path to the training configuration YAML file"
     )
     parser.add_argument(
-        "--batch_size",
-        type=int,
-        default=40,
-        help="Number of frames to skip"
-    )
-    parser.add_argument(
         "--skip_frames",
         type=int,
         default=None,
         help="Number of frames to skip"
     )
     args = parser.parse_args()
+    if args.skip_frames is not None and args.skip_frames < 0:
+        parser.error("--skip_frames must be a non-negative integer")
     return args
 
 def load_lerobot_dataset(data_config, chunk_size, skip_frames = None):
+    lerobot_dataset = _resolve_lerobot_dataset(data_config.lerobot_version)
     # 1. load dataset metadata to read prompts and info
     for idx, folder in enumerate(data_config.repo_id_list):
         sub_dataset_root = os.path.join(data_config.dataset_root, folder)
@@ -100,10 +104,8 @@ def load_lerobot_dataset(data_config, chunk_size, skip_frames = None):
     ]
 
     dataset = TransformedDataset(dataset, transforms_list)
-    if skip_frames is not None:
-        dataset = SkipFramesDataset(dataset, skip_frames)
-    else:
-        dataset = SkipFramesDataset(dataset, data_config.skip_frames + 1)
+    effective_skip_frames = skip_frames if skip_frames is not None else data_config.skip_frames + 1
+    dataset = SkipFramesDataset(dataset, effective_skip_frames)
     return dataset
     
 
@@ -117,8 +119,12 @@ def main(args):
     with open(config_path, "r") as f:
         cfgs = yaml.safe_load(f)
 
-    parser = HfArgumentParser((DataArguments, ModelArguments, TrainingArguments))
-    data_args, model_args, _ = parser.parse_dict(cfgs)
+    parser = HfArgumentParser((DataArguments, ModelArguments, CustomTrainingArguments))
+    data_args, model_args, training_args = parser.parse_dict(cfgs)
+
+    batch_size = training_args.per_device_train_batch_size
+    if batch_size is None or batch_size < 1:
+        raise ValueError("per_device_train_batch_size must be a positive integer in the training config")
 
     chunk_size = model_args.model_kwargs["chunk_size"]
     for robot_dataset in data_args.robot_datasets:
@@ -127,12 +133,15 @@ def main(args):
         data_config = LerobotNormDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model_config=model_args.model_kwargs)
         dataset = load_lerobot_dataset(data_config, chunk_size, args.skip_frames)
 
-        num_batches = len(dataset) // args.batch_size
+        if len(dataset) == 0:
+            raise ValueError(f"Dataset {ds_type} has no samples, cannot compute statistics")
+
+        num_batches = math.ceil(len(dataset) / batch_size)
 
         dataloader = torch.utils.data.DataLoader(
             dataset,
             num_workers=min(mp.cpu_count()-1, 80),
-            batch_size=args.batch_size,
+            batch_size=batch_size,
             shuffle=False,
         )
 

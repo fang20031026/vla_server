@@ -87,6 +87,7 @@ class VlaAdapterConfig(PretrainedConfig):
         output_hidden_states: bool = False,
         use_l1_regression: bool = False,
         use_proprio: bool = False,
+        use_pro_version: bool = False,
         **kwargs: str
     ) -> None:
 
@@ -131,5 +132,6 @@ class VlaAdapterConfig(PretrainedConfig):
         self.num_images_in_input = num_images_in_input
         self.use_l1_regression = use_l1_regression
         self.use_proprio = use_proprio
+        self.use_pro_version = use_pro_version
         # Dispatch **kwargs to super() =>> note that `pad_token_id` collides, so we pass it in here as well...
         super().__init__(pad_token_id=pad_token_id, output_hidden_states=output_hidden_states, **kwargs)
