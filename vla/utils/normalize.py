@@ -32,10 +32,9 @@ class RunningStats:
         Update the running statistics with a batch of vectors.
 
         Args:
-            vectors (np.ndarray): A 2D array where each row is a new vector.
+            vectors (np.ndarray): An array where all dimensions except the last are batch dimensions.
         """
-        if batch.ndim == 1:
-            batch = batch.reshape(-1, 1)
+        batch = batch.reshape(-1, batch.shape[-1])
         num_elements, vector_length = batch.shape
         if self._count == 0:
             self._mean = np.mean(batch, axis=0)
@@ -117,6 +116,7 @@ class RunningStats:
             results.append(np.array(q_values))
         return results
 
+
 class _NormStatsDict(pydantic.BaseModel):
     norm_stats: dict[str, NormStats]
 
@@ -137,11 +137,7 @@ def save(directory: pathlib.Path | str, norm_stats: dict[str, NormStats]) -> Non
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(serialize_json(norm_stats))
 
-def new_save(path: str, norm_stats: dict[str, NormStats]) -> None:
-    """Save the normalization stats to a directory."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(serialize_json(norm_stats))
-    
+
 def load(directory: pathlib.Path | str) -> dict[str, NormStats]:
     """Load the normalization stats from a directory."""
     path = pathlib.Path(directory) / "norm_stats.json"

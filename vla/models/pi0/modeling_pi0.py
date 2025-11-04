@@ -612,6 +612,8 @@ class Pi0Model(PreTrainedModel):
         output = {
             "loss": F.mse_loss(u_t, v_t, reduction="mean")
         }
+
+        print("loss:", {output["loss"]})
         return output
 
     @torch.no_grad()

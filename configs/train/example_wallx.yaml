@@ -13,6 +13,8 @@ model_kwargs:
   vl_config:
     hidden_size: 2048
     rope_theta: 1000000.0
+    image_token_id: 151655,
+    video_token_id: 151656,
   noise_scheduler: 
     beta_alpha: 1.5
     beta_beta: 1.0

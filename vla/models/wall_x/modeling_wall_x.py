@@ -1102,7 +1102,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                 - position_ids (torch.LongTensor): 3D position IDs of shape (3, batch_size, sequence_length)
                 - mrope_position_deltas (torch.Tensor): Position deltas for mRoPE of shape (batch_size, 1)
         """
-        spatial_merge_size = self.config.spatial_merge_size
+        spatial_merge_size = self.config.vision_config.spatial_merge_size
         image_token_id = self.config.image_token_id
         video_token_id = self.config.video_token_id
         vision_start_token_id = self.config.vision_start_token_id
@@ -1289,21 +1289,9 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
 
             return position_ids, mrope_position_deltas
 
-class WallXModel(Qwen2_5_VLMoEForAction):
-
-    config_class = WallXConfig
-
-    def __init__(
-        self,
-        config: WallXConfig
-    ):
-        super().__init__(config.vl_config)
-        self.config = config
-        # Initialize action preprocessor
-        self.action_preprocessor = ActionProcessor(config)
-
     def forward(
         self,
+        action_preprocessor,
         input_ids: torch.LongTensor = None,
         attention_mask: Optional[torch.Tensor] = None,
         position_ids: Optional[torch.LongTensor] = None,
@@ -1339,15 +1327,15 @@ class WallXModel(Qwen2_5_VLMoEForAction):
         output_attentions = (
             output_attentions
             if output_attentions is not None
-            else self.config.vl_config.output_attentions
+            else self.config.output_attentions
         )
         output_hidden_states = (
             output_hidden_states
             if output_hidden_states is not None
-            else self.config.vl_config.output_hidden_states
+            else self.config.output_hidden_states
         )
         return_dict = (
-            return_dict if return_dict is not None else self.config.vl_config.use_return_dict
+            return_dict if return_dict is not None else self.config.use_return_dict
         )
 
         # Calculate RoPE position IDs if not provided
@@ -1385,9 +1373,9 @@ class WallXModel(Qwen2_5_VLMoEForAction):
 
         # Calculate token distribution across MoE expert groups
         group_size = torch.zeros(
-            self.config.vl_config.num_experts, dtype=torch.long, device="cpu"
+            self.config.num_experts, dtype=torch.long, device="cpu"
         )
-        for i in range(self.config.vl_config.num_experts):
+        for i in range(self.config.num_experts):
             group_size[i] = (moe_token_types == i).sum()
 
         # Calculate start and end indices for each expert group
@@ -1402,7 +1390,7 @@ class WallXModel(Qwen2_5_VLMoEForAction):
             if pixel_values is not None:
                 pixel_values = pixel_values.type(self.visual.dtype)
                 image_embeds = self.visual(pixel_values, grid_thw=image_grid_thw)
-                mask = input_ids == self.config.vl_config.image_token_id
+                mask = input_ids == self.config.image_token_id
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 image_mask = mask_expanded.to(inputs_embeds.device)
@@ -1416,7 +1404,7 @@ class WallXModel(Qwen2_5_VLMoEForAction):
             if pixel_values_videos is not None:
                 pixel_values_videos = pixel_values_videos.type(self.visual.dtype)
                 video_embeds = self.visual(pixel_values_videos, grid_thw=video_grid_thw)
-                n_video_tokens = (input_ids == self.config.vl_config.video_token_id).sum().item()
+                n_video_tokens = (input_ids == self.config.video_token_id).sum().item()
                 n_video_features = video_embeds.shape[0]
 
                 # Validate video token and feature count match
@@ -1424,7 +1412,7 @@ class WallXModel(Qwen2_5_VLMoEForAction):
                     raise ValueError(
                         f"Video features and video tokens do not match: tokens: {n_video_tokens}, features {n_video_features}"
                     )
-                mask = input_ids == self.config.vl_config.video_token_id
+                mask = input_ids == self.config.video_token_id
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 video_mask = mask_expanded.to(inputs_embeds.device)
@@ -1442,12 +1430,12 @@ class WallXModel(Qwen2_5_VLMoEForAction):
                 agent_pos_mask = agent_pos_mask.to(inputs_embeds.device).to(
                     inputs_embeds.dtype
                 )
-                proprioception = self.action_preprocessor.proprioception_proj(
+                proprioception = action_preprocessor.proprioception_proj(
                     proprioception,
                     agent_pos_mask,
                     use_history=proprioception.shape[1] > 1,
                 )
-                mask = input_ids == self.config.vl_config.action_token_id_set["propri_token_id"]
+                mask = input_ids == self.config.action_token_id_set["propri_token_id"]
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 proprioception_mask = mask_expanded.to(inputs_embeds.device)
@@ -1464,10 +1452,10 @@ class WallXModel(Qwen2_5_VLMoEForAction):
                 # Without this, DDP would hang waiting for a gradient that will never be computed
                 dummy_input = torch.randn(
                     2,
-                    self.action_preprocessor.propri_dim * 2,
+                    action_preprocessor.propri_dim * 2,
                     device=inputs_embeds.device,
                 )
-                dummy_forward = self.action_preprocessor.proprioception_proj(
+                dummy_forward = action_preprocessor.proprioception_proj(
                     dummy_input
                 )
                 dummy_loss = sum(p.sum() for p in dummy_forward)
@@ -1480,10 +1468,10 @@ class WallXModel(Qwen2_5_VLMoEForAction):
                     inputs_embeds.dtype
                 )
                 dof_mask = dof_mask.to(inputs_embeds.device).to(inputs_embeds.dtype)
-                noisy_action_emb, flow = self.action_preprocessor(
+                noisy_action_emb, flow = action_preprocessor(
                     action_chunk, dof_mask
                 )
-                mask = input_ids == self.config.vl_config.action_token_id_set["action_token_id"]
+                mask = input_ids == self.config.action_token_id_set["action_token_id"]
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 action_mask = mask_expanded.to(inputs_embeds.device)
@@ -1532,7 +1520,7 @@ class WallXModel(Qwen2_5_VLMoEForAction):
             # Compute standard cross-entropy loss for language modeling
             shift_logits = logits[..., :-1, :].contiguous()
             shift_labels = labels[..., 1:].contiguous()
-            shift_logits = shift_logits.view(-1, self.config.vl_config.vocab_size)
+            shift_logits = shift_logits.view(-1, self.config.vocab_size)
             shift_labels = shift_labels.view(-1)
 
             # Enable model parallelism by moving labels to correct device
@@ -1562,7 +1550,7 @@ class WallXModel(Qwen2_5_VLMoEForAction):
             shift_labels = labels[..., 1:].contiguous()
             if self.use_fast_tokenizer:
                 action_mask = (
-                    shift_labels > self.config.vl_config.action_token_id_set["fast_action_token_list"][0]
+                    shift_labels > self.config.action_token_id_set["fast_action_token_list"][0]
                 )
                 correct_preds = (action_preds == shift_labels) & action_mask
                 action_accuracy = (
@@ -1571,11 +1559,11 @@ class WallXModel(Qwen2_5_VLMoEForAction):
                 channel_loss_dict["action_accuracy"] = action_accuracy
 
         if action_chunk is not None:
-            action_mask = input_ids == self.config.vl_config.action_token_id_set["action_token_id"]
+            action_mask = input_ids == self.config.action_token_id_set["action_token_id"]
             if action_mask.any():
                 action_hidden_states = hidden_states[action_mask]
                 flow = flow.reshape(-1, flow.shape[-1])
-                _flow_loss = self.action_preprocessor.flow_loss(
+                _flow_loss = action_preprocessor.flow_loss(
                     action_hidden_states, flow, dof_mask
                 )
                 if isinstance(_flow_loss, torch.Tensor):
@@ -1607,3 +1595,83 @@ class WallXModel(Qwen2_5_VLMoEForAction):
             channel_loss_dict=channel_loss_dict,
             channel_loss_count_dict=channel_loss_count_dict,
         )
+
+class WallXModel(PreTrainedModel):
+    config_class = WallXConfig
+    base_model_prefix = "model"
+    supports_gradient_checkpointing = True
+
+    _supports_flash_attn_2 = True
+    _supports_sdpa = True
+
+    _can_compile_fullgraph = True
+    _supports_flex_attn = True
+    _supports_attention_backend = True
+
+    def __init__(
+        self,
+        config: WallXConfig
+    ):
+        super().__init__(config)
+
+        self.model = Qwen2_5_VLMoEForAction(config.vl_config)
+        # Initialize action preprocessor
+        self.action_preprocessor = ActionProcessor(config)
+
+    def forward(
+        self,
+        input_ids: torch.LongTensor = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.LongTensor] = None,
+        past_key_values: Optional[List[torch.FloatTensor]] = None,
+        moe_token_types: Optional[
+            torch.LongTensor
+        ] = None,  # MoE token type assignments
+        labels: Optional[torch.LongTensor] = None,
+        use_cache: Optional[bool] = None,
+        output_attentions: Optional[bool] = None,
+        output_hidden_states: Optional[bool] = None,
+        return_dict: Optional[bool] = None,
+        pixel_values: Optional[torch.Tensor] = None,
+        pixel_values_videos: Optional[torch.FloatTensor] = None,
+        image_grid_thw: Optional[torch.LongTensor] = None,
+        video_grid_thw: Optional[torch.LongTensor] = None,
+        action_chunk: Optional[torch.FloatTensor] = None,  # Action trajectory chunks
+        proprioception: Optional[
+            torch.FloatTensor
+        ] = None,  # Joint position/orientation data
+        rope_deltas: Optional[torch.LongTensor] = None,
+        cache_position: Optional[torch.LongTensor] = None,
+        second_per_grid_ts: Optional[torch.Tensor] = None,
+        dof_mask: Optional[torch.FloatTensor] = None,
+        agent_pos_mask: Optional[torch.FloatTensor] = None,
+        **kwargs,
+    ) -> Union[Tuple, Qwen2_5_VLACausalLMOutputWithPast]:
+     
+        output = self.model(
+            self.action_preprocessor,
+            input_ids,
+            attention_mask,
+            position_ids,
+            past_key_values,
+            moe_token_types,
+            labels,
+            use_cache,
+            output_attentions,
+            output_hidden_states,
+            return_dict,
+            pixel_values,
+            pixel_values_videos,
+            image_grid_thw,
+            video_grid_thw,
+            action_chunk,
+            proprioception,
+            rope_deltas,
+            cache_position,
+            second_per_grid_ts,
+            dof_mask,
+            agent_pos_mask,
+            **kwargs,
+        )
+
+        return output

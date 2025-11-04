@@ -9,6 +9,7 @@ import multiprocessing as mp
 from pathlib import Path
 from torch.utils.data import Dataset
 from transformers import HfArgumentParser, TrainingArguments
+import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
 
 import vla.utils.normalize as normalize
 from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
@@ -43,6 +44,12 @@ def parse_args():
         help="Path to the training configuration YAML file"
     )
     parser.add_argument(
+        "--batch_size",
+        type=int,
+        default=40,
+        help="Number of frames to skip"
+    )
+    parser.add_argument(
         "--skip_frames",
         type=int,
         default=None,
@@ -51,15 +58,7 @@ def parse_args():
     args = parser.parse_args()
     return args
 
-def load_lerobot_dataset(data_config, skip_frames = None):
-    # 0. check dataset version
-    if data_config.lerobot_version == "v16":
-        import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
-    elif data_config.lerobot_version == "v20":
-        import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
-    else:
-        raise ValueError(f"Invalid dataset version: {data_config.lerobot_version}")
-
+def load_lerobot_dataset(data_config, chunk_size, skip_frames = None):
     # 1. load dataset metadata to read prompts and info
     for idx, folder in enumerate(data_config.repo_id_list):
         sub_dataset_root = os.path.join(data_config.dataset_root, folder)
@@ -82,7 +81,7 @@ def load_lerobot_dataset(data_config, skip_frames = None):
         else:
             raise ValueError("Could not find the action key: joints_dict.joints_position_command  in the dataset.")
     # use chunk size 1 for norm stats computation
-    delta_timestamps = {action_key: [t / dataset_meta.fps for t in range(1)]}
+    delta_timestamps = {action_key: [t / dataset_meta.fps for t in range(chunk_size)]}
 
     dataset = lerobot_dataset.MultiLeRobotDataset(
         data_config.repo_id_list,
@@ -91,12 +90,15 @@ def load_lerobot_dataset(data_config, skip_frames = None):
         root=data_config.dataset_root,
         tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
         load_images=False,
+        completion=data_config.completion
         )
+
     print(f"{data_config.type} lerobot dataset total frames num: {dataset.num_frames}")
     transforms_list = [
         *data_config.repack_transforms.inputs,
         *data_config.data_transforms.inputs,
     ]
+
     dataset = TransformedDataset(dataset, transforms_list)
     if skip_frames is not None:
         dataset = SkipFramesDataset(dataset, skip_frames)
@@ -118,28 +120,28 @@ def main(args):
     parser = HfArgumentParser((DataArguments, ModelArguments, TrainingArguments))
     data_args, model_args, _ = parser.parse_dict(cfgs)
 
+    chunk_size = model_args.model_kwargs["chunk_size"]
     for robot_dataset in data_args.robot_datasets:
         ds_type = robot_dataset["type"]
         norm_stats_path = Path(data_args.assets_base_dir) / task_name / ds_type
         data_config = LerobotNormDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model_config=model_args.model_kwargs)
-        dataset = load_lerobot_dataset(data_config, args.skip_frames)
+        dataset = load_lerobot_dataset(data_config, chunk_size, args.skip_frames)
 
-        num_frames = len(dataset)
+        num_batches = len(dataset) // args.batch_size
 
         dataloader = torch.utils.data.DataLoader(
             dataset,
             num_workers=min(mp.cpu_count()-1, 80),
-            batch_size=1,
+            batch_size=args.batch_size,
             shuffle=False,
         )
 
         keys = ["state", "actions"]
         stats = {key: normalize.RunningStats() for key in keys}
 
-        for batch in tqdm.tqdm(dataloader, total=num_frames, desc="Computing stats"):
-            for key in keys:   
-                values = np.asarray(batch[key][0])
-                stats[key].update(values.reshape(-1, values.shape[-1]))
+        for batch in tqdm.tqdm(dataloader, total=num_batches, desc="Computing stats"):
+            for key in keys:
+                stats[key].update(np.asarray(batch[key], dtype=np.float64))
 
         norm_stats = {key: stats.get_statistics() for key, stats in stats.items()}
 
