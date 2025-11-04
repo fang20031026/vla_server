@@ -4,6 +4,9 @@ import torch
 import numpy as np
 from transformers import BatchFeature
 
+from vla.trainer.processor_factory import register_processor
+
+@register_processor("pi0_small")
 class Pi0SmallProcessor(ProcessorMixin):
     attributes: ClassVar[List[str]] = ["tokenizer"]
     tokenizer_class: str = "GemmaTokenizer"

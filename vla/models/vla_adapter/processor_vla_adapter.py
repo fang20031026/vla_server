@@ -13,6 +13,8 @@ from transformers.models.qwen2.tokenization_qwen2_fast import Qwen2TokenizerFast
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 
+from vla.trainer.processor_factory import register_processor
+
 IGNORE_INDEX = -100
 NUM_TOKENS = 64
 ACTION_TOKEN_BEGIN_IDX = 151386
@@ -386,7 +388,7 @@ class PrismaticImageProcessor(ImageProcessingMixin):
     def __call__(self, images: Union[Image.Image, List[Image.Image]], **kwargs) -> BatchFeature:
         return self.preprocess(images, **kwargs)
 
-
+@register_processor("vla_adapter")
 class VlaAdapterProcessor(ProcessorMixin):
     """Processor for VLA Adapter model."""
     attributes: ClassVar[List[str]] = ["image_processor", "tokenizer"]

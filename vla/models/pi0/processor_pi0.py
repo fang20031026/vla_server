@@ -3,6 +3,9 @@ import numpy as np
 from typing import Sequence, Dict, List, ClassVar
 from transformers import ProcessorMixin, GemmaTokenizer, BatchFeature
 
+from vla.trainer.processor_factory import register_processor
+
+@register_processor("pi0")
 class Pi0Processor(ProcessorMixin):
     attributes: ClassVar[List[str]] = ["tokenizer"]
     tokenizer_class: str = "GemmaTokenizer"

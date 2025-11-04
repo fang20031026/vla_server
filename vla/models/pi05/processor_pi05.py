@@ -3,6 +3,9 @@ import numpy as np
 from typing import Sequence, Dict, List, ClassVar
 from transformers import ProcessorMixin, GemmaTokenizer, BatchFeature
 
+from vla.trainer.processor_factory import register_processor
+
+@register_processor("pi05")
 class Pi05Processor(ProcessorMixin):
     attributes: ClassVar[List[str]] = ["tokenizer"]
     tokenizer_class: str = "GemmaTokenizer"
@@ -23,45 +26,8 @@ class Pi05Processor(ProcessorMixin):
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")
 
-    def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
-        train = "actions" in examples[0]
-        processed = {}
-        images, out_images, image_masks = {}, {}, {}
-        states, actions, tokenized_prompt, tokenized_prompt_mask = [], [], [], []
-
-        for example in examples:
-            for key, value in example["images"].items():
-                images.setdefault(key, []).append(value)
-                image_masks.setdefault(key, []).append(example["image_masks"][key])
-    
-            state = example["state"]
-            cleaned_text = example["prompt"].strip().replace("_", " ").replace("\n", " ")
-            discretized_state = np.digitize(state, bins=np.linspace(-1, 1, 256 + 1)[:-1]) - 1
-            state_str = " ".join(map(str, discretized_state))
-            full_prompt = f"Task: {cleaned_text}, State: {state_str};\nAction: "
-            enc = self.tokenizer(
-                full_prompt,
-                add_special_tokens=True,
-                truncation=True,
-                max_length=self.max_len,
-                padding="max_length",
-            )
-            tokens = enc["input_ids"]
-            mask = enc["attention_mask"]
-
-            if train:
-                actions.append(np.asarray(example["actions"]))
-            states.append(np.asarray(state))
-            tokenized_prompt.append(np.asarray(tokens))
-            tokenized_prompt_mask.append(np.asarray(mask))
-        
-        processed["states"] = torch.from_numpy(np.stack(states, axis=0))
-        processed["tokenized_prompt"] = torch.from_numpy(np.stack(tokenized_prompt, axis=0))
-        processed["tokenized_prompt_mask"] = torch.from_numpy(np.stack(tokenized_prompt_mask, axis=0).astype(np.bool_))
-
-        if train:
-            processed["actions"] = torch.from_numpy(np.stack(actions, axis=0))
-
+    def apply_augmentations(self, images, train=True):
+        out_images = {}
         for key in images:
             image = images[key]
             image = torch.from_numpy(np.array(image))
@@ -170,13 +136,50 @@ class Pi05Processor(ProcessorMixin):
                 image = image.permute(0, 3, 1, 2)  # [B, H, W, C] -> [B, C, H, W]
 
             out_images[key] = image
+        return out_images
+    
+    def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
+        train = "actions" in examples[0]
+        processed = {}
+        images, image_masks = {}, {}, {}
+        states, actions, tokenized_prompt, tokenized_prompt_mask = [], [], [], []
+
+        for example in examples:
+            for key, value in example["images"].items():
+                images.setdefault(key, []).append(value)
+                image_masks.setdefault(key, []).append(example["image_masks"][key])
+    
+            state = example["state"]
+            cleaned_text = example["prompt"].strip().replace("_", " ").replace("\n", " ")
+            discretized_state = np.digitize(state, bins=np.linspace(-1, 1, 256 + 1)[:-1]) - 1
+            state_str = " ".join(map(str, discretized_state))
+            full_prompt = f"Task: {cleaned_text}, State: {state_str};\nAction: "
+            enc = self.tokenizer(
+                full_prompt,
+                add_special_tokens=True,
+                truncation=True,
+                max_length=self.max_len,
+                padding="max_length",
+            )
+            tokens = enc["input_ids"]
+            mask = enc["attention_mask"]
+
+            if train:
+                actions.append(np.asarray(example["actions"]))
+            states.append(np.asarray(state))
+            tokenized_prompt.append(np.asarray(tokens))
+            tokenized_prompt_mask.append(np.asarray(mask))
 
         for key in image_masks:
             image_masks[key] = torch.from_numpy(np.array(image_masks[key]))
-
-        processed["images"] = out_images
+        processed["states"] = torch.from_numpy(np.stack(states, axis=0))
+        processed["tokenized_prompt"] = torch.from_numpy(np.stack(tokenized_prompt, axis=0))
+        processed["tokenized_prompt_mask"] = torch.from_numpy(np.stack(tokenized_prompt_mask, axis=0).astype(np.bool_))
+        processed["images"] = self.apply_augmentations(images, train)
         processed["image_masks"] = image_masks
 
+        if train:
+            processed["actions"] = torch.from_numpy(np.stack(actions, axis=0))
         return BatchFeature(data={**processed})
     
     def post_process(self, actions: torch.Tensor) -> torch.Tensor:
