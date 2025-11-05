@@ -41,17 +41,17 @@ def main(args: Args) -> None:
     local_ip = socket.gethostbyname(hostname)
     logging.info("Creating server (host: %s, ip: %s)", hostname, local_ip)
 
-    # server = websocket_policy.WebsocketPolicyServer(
-    #     policy=policy,
-    #     host="0.0.0.0",
-    #     port=args.port,
-    #     metadata=policy_metadata,
-    # )
-    server = WebsocketPolicyServerAsynchronous(
+    server = websocket_policy.WebsocketPolicyServer(
         policy=policy,
         host="0.0.0.0",
         port=args.port,
+        metadata=policy_metadata,
     )
+    # server = WebsocketPolicyServerAsynchronous(
+    #     policy=policy,
+    #     host="0.0.0.0",
+    #     port=args.port,
+    # )
     server.serve_forever()
 
 

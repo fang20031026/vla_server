@@ -16,7 +16,7 @@ from scipy.spatial.transform import Rotation as R
 import os
 import torch
 from tqdm import tqdm
-import lerobot.common.datasets.lerobot_dataset as lerobot_dataset
+import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
 from serving import websocket_policy as _websocket_client_policy
 import vla.datasets.lerobot_dataset.transforms as _transforms
 from vla.datasets.dataset import TransformedDataset
@@ -39,7 +39,7 @@ def load_policy(host="localhost", port=8001):
 class Args:
     # policy address
     host: str = 'localhost'
-    port: int = 8002
+    port: int = 8004
     
     # inference step
     num_steps: int = 24
@@ -89,7 +89,7 @@ def create_openloop_datasets(dataset_root: str, chunk_size: int):
     """
     # 设置数据集配置
     repo_id="lerobot_so3_data_30hz"
-    repo_id_list=["20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"]
+    repo_id_list=["Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"]
     train_ratios=[0.5]
     use_so3=True
     
@@ -183,7 +183,7 @@ if __name__ == '__main__':
     
     # Open-loop Inference
     print("Starting open-loop inference")
-    data_path = "/home/hlzeng/workspace/data"
+    data_path = "/kpfs-regular/share_space/data/lerobot_data_iros"
     
     # 创建开环推理数据集
     dataset = create_openloop_datasets(data_path, chunk_size=32)
@@ -194,16 +194,16 @@ if __name__ == '__main__':
     num_samples = 100
 
     # metrics accumulators
-    sum_abs_error = np.zeros(20, dtype=np.float64)
+    sum_abs_error = np.zeros(31, dtype=np.float64)
     total_steps = 0
 
     for i in tqdm(range(num_samples)):
         batch = dataset[i]
         print('batch keys', batch.keys())
         obs, gt = process_batch(batch)
-        gt = gt[:, 0:20]
+        gt = gt[:, 0:31]
         # print('gt', gt)
-        pred = infer = model.infer(obs)['actions'][:, 0:20]
+        pred = infer = model.infer(obs)['actions'][:, 0:31]
         print('pred action', pred)
         
         # accumulate MAE across timesteps for 31 dims
@@ -220,7 +220,7 @@ if __name__ == '__main__':
     if total_steps > 0:
         per_dim_mae = sum_abs_error / total_steps
         overall_mae = float(per_dim_mae.mean())
-        print('Per-dim MAE (20):', np.round(per_dim_mae, 6))
+        print('Per-dim MAE (31):', np.round(per_dim_mae, 6))
         print('Overall MAE:', round(overall_mae, 6))
     else:
         print('No steps to evaluate.')

@@ -2,7 +2,7 @@
 
 多模态 VLA 训练与推理框架（Vision-Language-Action）。本仓库提供：
 - 统一的数据加载与变换管线（基于 LeRobot 数据）
-- 多模型族支持（如 `pi0small`、 `pi0`、`pi05`、`rdt2fm`、`rdt2vq` 等）
+- 多模型族支持（如 `pi0small`、`pi0`、`pi05`、`rdt2fm`、`rdt2vq`、`vla_adapter` 等）
 - 基于 HuggingFace Transformers 的训练流程与评估扩展
 - WebSocket/HTTP 推理服务与客户端工具
 

@@ -141,7 +141,7 @@ class Pi05Processor(ProcessorMixin):
     def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
         train = "actions" in examples[0]
         processed = {}
-        images, image_masks = {}, {}, {}
+        images, image_masks = {}, {}
         states, actions, tokenized_prompt, tokenized_prompt_mask = [], [], [], []
 
         for example in examples:

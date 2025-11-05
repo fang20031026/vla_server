@@ -59,8 +59,12 @@ class WebsocketPolicyServer:
 
         while True:
             try:
+                t0 = time.perf_counter()
                 obs = msgpack_numpy.unpackb(await websocket.recv())
                 action = self._policy.infer(obs)
+                t1 = time.perf_counter()
+                infer_ms = (t1 - t0) * 1000.0
+                print(f"推理耗时: {infer_ms:.2f} ms")
                 await websocket.send(packer.pack(action))
             except websockets.ConnectionClosed:
                 logging.info(f"Connection from {websocket.remote_address} closed")

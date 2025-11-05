@@ -754,6 +754,9 @@ class VlaAdapterModel(PreTrainedModel):
                 proprio_dim=config.max_state_dim,
             )
 
+        # torch.set_float32_matmul_precision("high")
+        # self.predict_actions = torch.compile(self.predict_actions, mode="default") # mode="max-autotune"
+        
         # HF Boilerplate =>> initializes weights via `_init_weights()` and sets gradient checkpointing
         self.post_init()
     

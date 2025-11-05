@@ -629,4 +629,4 @@ class VlaAdapterProcessor(ProcessorMixin):
         return BatchFeature(data={**processed})
 
     def post_process(self, actions: torch.Tensor) -> torch.Tensor:
-        return actions
+        return actions.unsqueeze(0)
