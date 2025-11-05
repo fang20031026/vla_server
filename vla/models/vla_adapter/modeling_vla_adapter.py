@@ -1155,6 +1155,29 @@ class VlaAdapterModel(PreTrainedModel):
 
             return output
 
+    def _prepare_input_for_action_prediction(self, input_ids, attention_mask):
+        """Prepares input for action prediction by adding necessary tokens"""
+        # Add (ACTION_DIM * NUM_ACTIONS_CHUNK) placeholder tokens to input_ids to simulate action tokens
+        placeholder_action_token_ids = (
+            torch.ones((input_ids.shape[0], NUM_TOKENS)).to(input_ids.device).to(input_ids.dtype)
+        )
+        input_ids = torch.cat([input_ids, placeholder_action_token_ids], dim=-1)
+
+        # Add stop token to sequence (needed in non-causal bi-directional self-attention, as it appears at train time)
+        stop_token_id = torch.ones((input_ids.shape[0], 1)).to(input_ids.device).to(input_ids.dtype) * STOP_INDEX
+        input_ids = torch.cat([input_ids, stop_token_id], dim=-1)
+
+        # Extend the attention mask to fit the new shape of input
+        # Note: Only batch size == 1 supported right now
+        mask_extension = (
+            torch.ones((attention_mask.shape[0], input_ids.shape[-1] - attention_mask.shape[-1]))
+            .to(attention_mask.device)
+            .to(attention_mask.dtype)
+        )
+        attention_mask = torch.cat([attention_mask, mask_extension], dim=-1)
+
+        return input_ids, attention_mask
+        
     # === GenerationMixin Methods ===
     def prepare_inputs_for_generation(
         self,
@@ -1196,3 +1219,22 @@ class VlaAdapterModel(PreTrainedModel):
     # Defer to Language Model (all handle this differently, with different return types)
     def _reorder_cache(self, *args, **kwargs) -> Any:
         return self.language_model._reorder_cache(*args, **kwargs)
+    
+    @torch.no_grad()
+    def predict_actions(
+        self,
+        input_ids: Optional[torch.LongTensor] = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        pixel_values: Optional[torch.FloatTensor] = None,
+    ):
+
+        # Create fake labels tensor (needed for action mask)
+        labels = input_ids.clone()
+        labels[:] = IGNORE_INDEX
+
+        # Get number of tokens in prompt (excluding the start token)
+        NUM_PROMPT_TOKENS = input_ids.shape[-1] - 1  # Subtract action tokens and stop token
+
+        # Prepare inputs by adding necessary tokens
+        input_ids, attention_mask = self._prepare_input_for_action_prediction(input_ids, attention_mask)
+
