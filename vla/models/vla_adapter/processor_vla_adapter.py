@@ -18,6 +18,7 @@ from vla.trainer.processor_factory import register_processor
 IGNORE_INDEX = -100
 NUM_TOKENS = 64
 ACTION_TOKEN_BEGIN_IDX = 151386
+STOP_INDEX = 2  # '</s>'
 # === Prompt Builder ===
 SYS_PROMPTS = {
     "prismatic": "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.",
@@ -510,21 +511,14 @@ class VlaAdapterProcessor(ProcessorMixin):
                 images.setdefault(key, []).append(img)
 
             proprio.append(example["state"])
-            actions.append(example["actions"])
             prompt = example["prompt"]
 
-            current_action = example["actions"][0]
-            future_actions = example["actions"][1:]
+            if train:
+                actions.append(example["actions"])
+                current_action = example["actions"][0]
+                future_actions = example["actions"][1:]
 
             if self.use_minivlm:
-                # Get action chunk string
-                future_actions_string = self.action_tokenizer(future_actions,self.use_minivlm)
-                current_action_string = self.action_tokenizer(current_action,self.use_minivlm)
-
-                action_chunk_string = [current_action_string] + future_actions_string
-                flattened_action_chunk_string = [item for sublist in action_chunk_string for item in sublist]
-                action_chunk_len = len(flattened_action_chunk_string) 
-
                 prompt_builder = QwenPromptBuilder("openvla")
                 conversation = [
                     {"from": "human", "value": f"What action should the robot take to {prompt}?"},
@@ -542,13 +536,22 @@ class VlaAdapterProcessor(ProcessorMixin):
                     del input_ids[-2] 
                     del input_ids[-1] 
 
-                if NUM_TOKENS<len(flattened_action_chunk_string):
-                    input_ids = input_ids + flattened_action_chunk_string[:NUM_TOKENS]
-                else:
-                    remaining_length = NUM_TOKENS - len(flattened_action_chunk_string)
-                    extended_array = random.choices(flattened_action_chunk_string, k=remaining_length)
-                    
-                    input_ids = input_ids + flattened_action_chunk_string + extended_array
+                # Get action chunk string
+                if train:
+                    future_actions_string = self.action_tokenizer(future_actions,self.use_minivlm)
+                    current_action_string = self.action_tokenizer(current_action,self.use_minivlm)
+
+                    action_chunk_string = [current_action_string] + future_actions_string
+                    flattened_action_chunk_string = [item for sublist in action_chunk_string for item in sublist]
+                    action_chunk_len = len(flattened_action_chunk_string) 
+
+                    if NUM_TOKENS<len(flattened_action_chunk_string):
+                        input_ids = input_ids + flattened_action_chunk_string[:NUM_TOKENS]
+                    else:
+                        remaining_length = NUM_TOKENS - len(flattened_action_chunk_string)
+                        extended_array = random.choices(flattened_action_chunk_string, k=remaining_length)
+                        
+                        input_ids = input_ids + flattened_action_chunk_string + extended_array
                 labels = list(input_ids)
                 action_chunk_len = NUM_TOKENS
 
@@ -598,7 +601,7 @@ class VlaAdapterProcessor(ProcessorMixin):
         image_list = [img for img in images.values()]
         pixel_values = torch.cat(image_list, dim=1)  # (B, num_cameras, 3, 224, 224)
         proprio = torch.from_numpy(np.array(proprio))
-        actions = torch.from_numpy(np.array(actions))
+
 
         # Pad sequences to equal length
         input_ids = self.pad_sequence(input_ids_sequence, batch_first=True, padding_value=self.tokenizer.pad_token_id)
@@ -615,6 +618,11 @@ class VlaAdapterProcessor(ProcessorMixin):
         processed["labels"] = labels
         processed["pixel_values"] = pixel_values
         processed["proprio"] = proprio
-        processed["actions"] = actions
+        if train:
+            actions = torch.from_numpy(np.array(actions))
+            processed["actions"] = actions
 
         return BatchFeature(data={**processed})
+
+    def post_process(self, actions: torch.Tensor) -> torch.Tensor:
+        return actions

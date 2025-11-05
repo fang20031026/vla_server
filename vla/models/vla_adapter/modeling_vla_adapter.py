@@ -16,7 +16,7 @@ from transformers import PreTrainedModel, AutoModelForCausalLM
 from transformers.modeling_outputs import ModelOutput
 
 from .configuration_vla_adapter import VlaAdapterConfig
-from .processor_vla_adapter import NUM_TOKENS, IGNORE_INDEX, ACTION_TOKEN_BEGIN_IDX
+from .processor_vla_adapter import NUM_TOKENS, IGNORE_INDEX, ACTION_TOKEN_BEGIN_IDX, STOP_INDEX
 
 
 # === Utility Functions for Monkey-Patching ===
@@ -974,7 +974,6 @@ class VlaAdapterModel(PreTrainedModel):
         noisy_actions=None,
         noisy_action_projector=None,
         diffusion_timestep_embeddings=None,
-        use_film: bool = False,
     ) -> Union[Tuple, PrismaticCausalLMOutputWithPast]:
         batch_size = input_ids.shape[0]
         """Run a forward pass through the VLM, returning a PrismaticCausalLMOutputWithPast instance."""
@@ -1047,7 +1046,7 @@ class VlaAdapterModel(PreTrainedModel):
             )  # (B, lang_seq_len, llm_dim)
 
             # Get visual features
-            projected_patch_embeddings = self._process_vision_features(pixel_values, language_embeddings, use_film)
+            projected_patch_embeddings = self._process_vision_features(pixel_values, language_embeddings, self.config.use_film)
 
             # Process action embeddings
             if noisy_actions is not None:
@@ -1177,7 +1176,22 @@ class VlaAdapterModel(PreTrainedModel):
         attention_mask = torch.cat([attention_mask, mask_extension], dim=-1)
 
         return input_ids, attention_mask
-        
+    
+    def _prepare_labels_for_action_prediction(self, labels, input_ids):
+        """Creates labels tensor for action prediction if not provided"""
+        # Extend labels tensor with fake action labels
+        ARBITRARY_ACTION_TOKEN_IDX = ACTION_TOKEN_BEGIN_IDX + 1
+        labels_extension = (
+            torch.ones((labels.shape[0], input_ids.shape[-1] - labels.shape[-1])).to(labels.device).to(labels.dtype)
+            * ARBITRARY_ACTION_TOKEN_IDX
+        )
+        labels = torch.cat([labels, labels_extension], dim=-1)
+
+        # Replace last label token with stop token
+        labels[:, -1] = STOP_INDEX
+
+        return labels
+
     # === GenerationMixin Methods ===
     def prepare_inputs_for_generation(
         self,
@@ -1219,13 +1233,95 @@ class VlaAdapterModel(PreTrainedModel):
     # Defer to Language Model (all handle this differently, with different return types)
     def _reorder_cache(self, *args, **kwargs) -> Any:
         return self.language_model._reorder_cache(*args, **kwargs)
-    
+
+    def _regression_or_discrete_prediction(
+        self,
+        input_embeddings,
+        all_actions_mask,
+        projected_patch_embeddings,
+        attention_mask,
+        labels,
+        NUM_PATCHES,
+        NUM_PROMPT_TOKENS,
+        proprio=None,
+    ):
+        """Run L1 regression-based continuous action prediction or discrete action tokens prediction."""
+
+        action_queries = self.action_queries.weight  # (1, h)
+        action_queries = action_queries.view(1, action_queries.shape[0], action_queries.shape[1]).repeat(input_embeddings.shape[0], 1, 1)  # (b, chunk_size, h)
+        # Replace action token embeddings with noisy action embeddings
+        input_embeddings = self._replace_input_embeddings(input_embeddings.clone(), all_actions_mask, action_queries)
+
+        # Build multimodal embeddings and attention mask
+        multimodal_embeddings, multimodal_attention_mask = self._build_multimodal_attention(
+            input_embeddings, projected_patch_embeddings, attention_mask
+        )
+
+        # Forward pass through language model
+        language_model_output = self.language_model(
+            input_ids=None,
+            attention_mask=multimodal_attention_mask,
+            position_ids=None,
+            past_key_values=None,
+            inputs_embeds=multimodal_embeddings,
+            labels=None,
+            use_cache=None,
+            output_attentions=False,
+            output_hidden_states=True,
+            return_dict=True,
+        )
+
+        # Extract hidden states for action tokens
+        multi_layer_hidden_states = []
+        
+        for item in language_model_output.hidden_states[0:]:
+            # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
+            # Get hidden states for text portion of prompt+response (after the vision patches)
+            text_hidden_states = item
+            # Get hidden states for action portion of response
+            actions_hidden_states = text_hidden_states[:, NUM_PATCHES+ NUM_PROMPT_TOKENS : NUM_PATCHES + NUM_PROMPT_TOKENS + NUM_TOKENS, :,].reshape(1, 1, NUM_TOKENS, -1).to(torch.bfloat16)
+            
+            batch_size = item.shape[0]
+            task_latten_states = item[:, :NUM_PATCHES].reshape(batch_size, 1, NUM_PATCHES , -1)
+            all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
+            multi_layer_hidden_states.append(all_hidden_states)
+            
+        multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
+        
+
+        # Handle different prediction methods
+        if self.config.use_l1_regression:
+            # L1 regression prediction
+            normalized_actions = self.action_head.predict_action(multi_layer_hidden_states,
+                                                proprio=proprio,
+                                                proprio_projector=self.proprio_projector if self.config.use_proprio else None)
+            normalized_actions = normalized_actions.reshape(self.config.chunk_size, self.config.max_action_dim)
+            normalized_actions = normalized_actions
+        else:
+            # Discrete token-based prediction
+            predicted_action_token_ids = (
+                language_model_output.logits[
+                    :,
+                    NUM_PATCHES + NUM_PROMPT_TOKENS : NUM_PATCHES + NUM_PROMPT_TOKENS + self.config.max_action_dim * self.config.chunk_size,
+                ]
+                .argmax(dim=2)
+                .cpu()
+                .numpy()
+            )
+            discretized_actions = self.vocab_size - predicted_action_token_ids
+            discretized_actions = np.clip(discretized_actions - 1, a_min=0, a_max=self.bin_centers.shape[0] - 1)
+            normalized_actions = self.bin_centers[discretized_actions]
+            normalized_actions = torch.tensor(normalized_actions.reshape(self.config.chunk_size, self.config.max_action_dim))
+
+        return normalized_actions, actions_hidden_states
+
     @torch.no_grad()
     def predict_actions(
         self,
         input_ids: Optional[torch.LongTensor] = None,
         attention_mask: Optional[torch.Tensor] = None,
         pixel_values: Optional[torch.FloatTensor] = None,
+        proprio=None,
     ):
 
         # Create fake labels tensor (needed for action mask)
@@ -1238,3 +1334,38 @@ class VlaAdapterModel(PreTrainedModel):
         # Prepare inputs by adding necessary tokens
         input_ids, attention_mask = self._prepare_input_for_action_prediction(input_ids, attention_mask)
 
+        # Update labels tensor for action mask computation later
+        labels = self._prepare_labels_for_action_prediction(labels, input_ids)
+
+        # Get input embeddings and action masks
+        input_embeddings = self.get_input_embeddings()(input_ids)
+        all_actions_mask = self._process_action_masks(labels)
+
+        # Extract language embeddings
+        language_embeddings = input_embeddings[~all_actions_mask].reshape(
+            input_embeddings.shape[0], -1, input_embeddings.shape[2]
+        )
+
+        # Process vision features
+        projected_patch_embeddings = self._process_vision_features(pixel_values, language_embeddings, self.config.use_film)
+
+        # Add proprioceptive features if provided
+        if self.config.use_proprio:
+            proprio = torch.Tensor(proprio).to(projected_patch_embeddings.device, dtype=projected_patch_embeddings.dtype)
+
+        # Calculate number of patches (including proprio token and/or diffusion timestep embedding if present)
+        NUM_PATCHES = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
+
+        # Run regression or discrete token-based prediction
+        normalized_actions, actions_hidden_states = self._regression_or_discrete_prediction(
+            input_embeddings,
+            all_actions_mask,
+            projected_patch_embeddings,
+            attention_mask,
+            labels,
+            NUM_PATCHES,
+            NUM_PROMPT_TOKENS,
+            proprio=proprio, # [32]
+            )
+        
+        return normalized_actions
