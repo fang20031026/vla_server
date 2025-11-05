@@ -1,3 +1,4 @@
+import math
 import numpy as np
 from typing import Any, ClassVar, List, Optional, Dict, Union, Sequence, Tuple
 import random
@@ -285,6 +286,21 @@ class PrismaticImageProcessor(ImageProcessingMixin):
         self.tvf_resize_params, self.tvf_crop_params, self.tvf_normalize_params = [], [], []
         self.tvf_do_letterbox, self.tvf_letterbox_fill = False, None
 
+        self.image_augment_kwargs = {
+            "random_resized_crop": {"scale": (0.9, 0.9), "ratio": (1.0, 1.0)},
+            "random_brightness": (0.2,),
+            "random_contrast": (0.8, 1.2),
+            "random_saturation": (0.8, 1.2),
+            "random_hue": (0.05,),
+            "augment_order": [
+                "random_resized_crop",
+                "random_brightness",
+                "random_contrast",
+                "random_saturation",
+                "random_hue",
+            ],
+        }
+
         for idx in range(len(input_sizes)):
             transform = timm.data.create_transform(
                 input_size=self.input_sizes[idx],
@@ -343,8 +359,74 @@ class PrismaticImageProcessor(ImageProcessingMixin):
         # Dispatch **kwargs to super()
         super().__init__(**kwargs)
 
-    def apply_transform(self, img: Image.Image) -> torch.Tensor:
+    def apply_augmentations(self, image: Image.Image, train: bool = False) -> Image.Image:
+        if not train:
+            return image
+
+        aug_cfg = self.image_augment_kwargs
+        width, height = image.size
+
+        for aug in aug_cfg.get("augment_order", []):
+            if aug == "random_resized_crop" and "random_resized_crop" in aug_cfg:
+                crop_cfg = aug_cfg["random_resized_crop"]
+                scale_min, scale_max = crop_cfg.get("scale", (1.0, 1.0))
+                ratio_min, ratio_max = crop_cfg.get("ratio", (1.0, 1.0))
+
+                scale = scale_min if scale_min == scale_max else random.uniform(scale_min, scale_max)
+                if ratio_min == ratio_max:
+                    ratio = ratio_min
+                else:
+                    ratio = math.exp(random.uniform(math.log(ratio_min), math.log(ratio_max)))
+
+                target_area = scale * width * height
+                crop_w = int(round(math.sqrt(target_area * ratio)))
+                crop_h = int(round(math.sqrt(target_area / ratio)))
+
+                crop_w = min(crop_w, width)
+                crop_h = min(crop_h, height)
+
+                if crop_w == width and crop_h == height:
+                    left = 0
+                    top = 0
+                else:
+                    left = random.randint(0, width - crop_w)
+                    top = random.randint(0, height - crop_h)
+
+                image = TVF.resized_crop(
+                    image,
+                    top,
+                    left,
+                    crop_h,
+                    crop_w,
+                    size=(height, width),
+                    interpolation=TVF.InterpolationMode.BICUBIC,
+                )
+
+            elif aug == "random_brightness" and "random_brightness" in aug_cfg:
+                (delta,) = aug_cfg["random_brightness"]
+                factor = 1.0 + random.uniform(-delta, delta)
+                image = TVF.adjust_brightness(image, factor)
+
+            elif aug == "random_contrast" and "random_contrast" in aug_cfg:
+                low, high = aug_cfg["random_contrast"]
+                factor = random.uniform(low, high)
+                image = TVF.adjust_contrast(image, factor)
+
+            elif aug == "random_saturation" and "random_saturation" in aug_cfg:
+                low, high = aug_cfg["random_saturation"]
+                factor = random.uniform(low, high)
+                image = TVF.adjust_saturation(image, factor)
+
+            elif aug == "random_hue" and "random_hue" in aug_cfg:
+                (max_delta,) = aug_cfg["random_hue"]
+                hue_factor = random.uniform(-max_delta, max_delta)
+                image = TVF.adjust_hue(image, hue_factor)
+
+        return image
+
+    def apply_transform(self, img: Image.Image, train: bool = False) -> torch.Tensor:
         """Apply `functional` variant of TIMM's Transform = Compose([Resize -> CenterCrop -> ToTensor -> Normalize])"""
+        img = self.apply_augmentations(img, train=train)
         if self.tvf_do_letterbox:
             img = letterbox_pad_transform(img, self.tvf_letterbox_fill)
 
@@ -496,7 +578,6 @@ class VlaAdapterProcessor(ProcessorMixin):
             padding_side,  # type: ignore[arg-type]
         )
 
-
     def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
         train = "actions" in examples[0]
         processed = {}
@@ -507,7 +588,7 @@ class VlaAdapterProcessor(ProcessorMixin):
         labels_sequence = []
         for example in examples:
             for key, value in example["images"].items():
-                img = self.image_processor.apply_transform(Image.fromarray(value))
+                img = self.image_processor.apply_transform(Image.fromarray(value), train=train)
                 images.setdefault(key, []).append(img)
 
             proprio.append(example["state"])

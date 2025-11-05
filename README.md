@@ -20,7 +20,11 @@
 
 ### 安装步骤
 ```bash
-# Python 3.11+
+# Conda env Python 3.11+
+conda create -y -n vla_framework python==3.11
+conda activate vla_framework
+
+# install vla-framework
 cd vla-framework
 pip install -e .
 

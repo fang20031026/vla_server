@@ -2,6 +2,8 @@ import torch
 from typing import Sequence, Dict, ClassVar, List, Optional, Union, Tuple, Any
 from transformers import ProcessorMixin, AutoProcessor, BatchFeature
 
+from vla.trainer.processor_factory import register_processor
+
 CAMERA_NAME_MAPPING = {
     "head": "front view",
     "left wrist": "left wrist view",
@@ -177,6 +179,7 @@ def preprocesser_call(
 
     return BatchFeature(data={**text_inputs, **image_inputs, **videos_inputs})
 
+@register_processor("wall_x")
 class WallXProcessor(ProcessorMixin):
     """
     A processor for Wall-X model.
@@ -193,11 +196,12 @@ class WallXProcessor(ProcessorMixin):
     ):
         if vl_processor is None:
             vl_processor = AutoProcessor.from_pretrained(
-                "x-square-robot/wall-oss-fast", use_fast=True
+                "x-square-robot/wall-oss-fast", use_fast=True,
+                local_files_only=True,
             )
         if action_tokenizer is None:
             action_tokenizer = AutoProcessor.from_pretrained(
-                    "/kpfs-regular/xavier/code_new/fast", trust_remote_code=True
+                    "/home/hlzeng/workspace/fast", trust_remote_code=True
                 )
         super().__init__(vl_processor, action_tokenizer, **kwargs)
 
