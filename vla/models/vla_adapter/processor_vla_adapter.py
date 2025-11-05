@@ -552,28 +552,31 @@ class VlaAdapterProcessor(ProcessorMixin):
                         extended_array = random.choices(flattened_action_chunk_string, k=remaining_length)
                         
                         input_ids = input_ids + flattened_action_chunk_string + extended_array
-                labels = list(input_ids)
-                action_chunk_len = NUM_TOKENS
+                    labels = list(input_ids)
+                    action_chunk_len = NUM_TOKENS
 
             else:
-                future_actions_string = ''.join(self.action_tokenizer(future_actions, use_minivlm=False))
-
-                # Get action chunk string
-                current_action_string = self.action_tokenizer(current_action, use_minivlm=False)
-                action_chunk_string = current_action_string + future_actions_string
-                action_chunk_len = len(action_chunk_string)
-                
                 prompt_builder = PurePromptBuilder("openvla")
-                conversation = [
-                    {"from": "human", "value": f"What action should the robot take to {prompt}?"},
-                    {"from": "gpt", "value": action_chunk_string[0]},
-                ]
+                if train:
+                    future_actions_string = ''.join(self.action_tokenizer(future_actions, use_minivlm=False))
+
+                    # Get action chunk string
+                    current_action_string = self.action_tokenizer(current_action, use_minivlm=False)
+                    action_chunk_string = current_action_string + future_actions_string
+                    action_chunk_len = len(action_chunk_string)
+                    
+                    conversation = [
+                        {"from": "human", "value": f"What action should the robot take to {prompt}?"},
+                        {"from": "gpt", "value": action_chunk_string[0]},
+                    ]
+                    action_chunk_len = 1
+                else:
                 # remove action token
-                # conversation = [
-                #     {"from": "human", "value": f"What action should the robot take to {prompt}?"},
-                #     {"from": "gpt", "value": ""},
-                # ]
-                action_chunk_len = 1
+                    conversation = [
+                        {"from": "human", "value": f"What action should the robot take to {prompt}?"},
+                        {"from": "gpt", "value": ""},
+                    ]
+
 
                 for turn in conversation:
                     prompt_builder.add_turn(turn["from"], turn["value"])
@@ -583,17 +586,18 @@ class VlaAdapterProcessor(ProcessorMixin):
                 labels = list(input_ids)
 
             # Convert to tensor and set ignore indices
-            input_ids, labels = torch.tensor(input_ids), torch.tensor(labels)
+            input_ids = torch.tensor(input_ids)
             
-            # [CRITICAL] We do not want to take the loss for anything but the predicted action tokens!
-            labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
-            if not self.predict_stop_token:
-                labels[-1] = IGNORE_INDEX
+            if train:
+                # [CRITICAL] We do not want to take the loss for anything but the predicted action tokens!
+                labels = torch.tensor(labels)
+                labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
+                if not self.predict_stop_token:
+                    labels[-1] = IGNORE_INDEX
+                labels_sequence.append(labels)
             
             # Add to sequence
             input_ids_sequence.append(input_ids)
-            labels_sequence.append(labels)
-
 
         for key in images:
             images[key] = torch.stack(images[key], dim=0)  # (B, 3, 224, 224)
@@ -602,25 +606,25 @@ class VlaAdapterProcessor(ProcessorMixin):
         pixel_values = torch.cat(image_list, dim=1)  # (B, num_cameras, 3, 224, 224)
         proprio = torch.from_numpy(np.array(proprio))
 
-
         # Pad sequences to equal length
         input_ids = self.pad_sequence(input_ids_sequence, batch_first=True, padding_value=self.tokenizer.pad_token_id)
-        labels = self.pad_sequence(labels_sequence, batch_first=True, padding_value=IGNORE_INDEX)
 
         # Truncate (if necessary)
-        input_ids, labels = input_ids[:, : self.tokenizer.model_max_length], labels[:, : self.tokenizer.model_max_length]
+        input_ids = input_ids[:, : self.tokenizer.model_max_length]
 
         # Get `attention_mask` by checking for `pad_token_id`
         attention_mask = input_ids.ne(self.tokenizer.pad_token_id)
 
         processed["input_ids"] = input_ids
         processed["attention_mask"] = attention_mask
-        processed["labels"] = labels
         processed["pixel_values"] = pixel_values
         processed["proprio"] = proprio
         if train:
+            labels = self.pad_sequence(labels_sequence, batch_first=True, padding_value=IGNORE_INDEX)
+            labels = labels[:, : self.tokenizer.model_max_length]
             actions = torch.from_numpy(np.array(actions))
             processed["actions"] = actions
+            processed["labels"] = labels
 
         return BatchFeature(data={**processed})
 
