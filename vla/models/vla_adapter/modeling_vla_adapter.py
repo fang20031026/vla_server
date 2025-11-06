@@ -1053,7 +1053,6 @@ class VlaAdapterModel(PreTrainedModel):
 
             # Process action embeddings
             if noisy_actions is not None:
-                
 
                 action_queries = self.action_queries.weight  # (1, h)
                 action_queries = action_queries.view(1, action_queries.shape[0], action_queries.shape[1]).repeat(input_embeddings.shape[0], 1, 1)  # (b, chunk_size, h)
@@ -1125,22 +1124,27 @@ class VlaAdapterModel(PreTrainedModel):
             return output
 
         else:
-            # Get last layer hidden states
-            multi_layer_hidden_states = []
-            num_patches = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
-            current_action_mask = self.get_current_action_mask(labels[:,1:])
-            next_actions_mask = self.get_next_actions_mask(labels[:,1:])
-            for item in output.hidden_states[0:]:
-                # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
-                # Get hidden states for text portion of prompt+response (after the vision patches)
-                text_hidden_states = item[:, num_patches:-1]
-                # Get hidden states for action portion of response
-                # actions_hidden_states = text_hidden_states[:, -1, :].reshape(batch_size, 1, -1).to(torch.bfloat16)
-                actions_hidden_states = text_hidden_states[current_action_mask | next_actions_mask].reshape(batch_size, 1,NUM_TOKENS, -1).to(torch.bfloat16)
-                task_latten_states = item[:, :num_patches].reshape(batch_size, 1, num_patches , -1)
-                all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
-                multi_layer_hidden_states.append(all_hidden_states)
-            multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
+            # # Get hidden states for action portion of response without language tokens
+            # # Get last layer hidden states
+            # multi_layer_hidden_states = []
+            # num_patches = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
+            # current_action_mask = self.get_current_action_mask(labels[:,1:])
+            # next_actions_mask = self.get_next_actions_mask(labels[:,1:])
+
+            # for item in output.hidden_states[0:]:
+            #     # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
+            #     # Get hidden states for text portion of prompt+response (after the vision patches)
+            #     text_hidden_states = item[:, num_patches:-1]
+            #     # Get hidden states for action portion of response
+            #     # actions_hidden_states = text_hidden_states[:, -1, :].reshape(batch_size, 1, -1).to(torch.bfloat16)
+            #     actions_hidden_states = text_hidden_states[current_action_mask | next_actions_mask].reshape(batch_size, 1,NUM_TOKENS, -1).to(torch.bfloat16)
+            #     task_latten_states = item[:, :num_patches].reshape(batch_size, 1, num_patches , -1)
+            #     all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
+            #     multi_layer_hidden_states.append(all_hidden_states)
+            # multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
+
+            # Get hidden states for action portion of response with language tokens
+            multi_layer_hidden_states = torch.cat(output.hidden_states, dim = 0).unsqueeze(0)
 
             predicted_actions = self.action_head.predict_action(
                 multi_layer_hidden_states,
@@ -1274,23 +1278,26 @@ class VlaAdapterModel(PreTrainedModel):
             return_dict=True,
         )
 
-        # Extract hidden states for action tokens
-        multi_layer_hidden_states = []
+        # # Get hidden states for action portion of response without language tokens
+        # # Extract hidden states for action tokens
+        # multi_layer_hidden_states = []
         
-        for item in language_model_output.hidden_states[0:]:
-            # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
-            # Get hidden states for text portion of prompt+response (after the vision patches)
-            text_hidden_states = item
-            # Get hidden states for action portion of response
-            actions_hidden_states = text_hidden_states[:, NUM_PATCHES+ NUM_PROMPT_TOKENS : NUM_PATCHES + NUM_PROMPT_TOKENS + NUM_TOKENS, :,].reshape(1, 1, NUM_TOKENS, -1).to(torch.bfloat16)
+        # for item in language_model_output.hidden_states[0:]:
+        #     # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
+        #     # Get hidden states for text portion of prompt+response (after the vision patches)
+        #     text_hidden_states = item
+        #     # Get hidden states for action portion of response
+        #     actions_hidden_states = text_hidden_states[:, NUM_PATCHES+ NUM_PROMPT_TOKENS : NUM_PATCHES + NUM_PROMPT_TOKENS + NUM_TOKENS, :,].reshape(1, 1, NUM_TOKENS, -1).to(torch.bfloat16)
             
-            batch_size = item.shape[0]
-            task_latten_states = item[:, :NUM_PATCHES].reshape(batch_size, 1, NUM_PATCHES , -1)
-            all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
-            multi_layer_hidden_states.append(all_hidden_states)
+        #     batch_size = item.shape[0]
+        #     task_latten_states = item[:, :NUM_PATCHES].reshape(batch_size, 1, NUM_PATCHES , -1)
+        #     all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
+        #     multi_layer_hidden_states.append(all_hidden_states)
             
-        multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
+        # multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
         
+        # Get hidden states for action portion of response with language tokens
+        multi_layer_hidden_states = torch.cat(language_model_output.hidden_states, dim = 0).unsqueeze(0)
 
         # Handle different prediction methods
         if self.config.use_l1_regression:
