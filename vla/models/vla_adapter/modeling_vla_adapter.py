@@ -739,12 +739,13 @@ class VlaAdapterModel(PreTrainedModel):
         self.action_queries.weight.data.zero_()
 
         if self.config.use_l1_regression:
+            self.num_patches = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
             self.action_head = L1RegressionActionHead(
                 input_dim=self.llm_dim,
                 hidden_dim=self.llm_dim,
                 action_dim=config.max_action_dim,
                 chunk_size=config.chunk_size,
-                num_task_tokens=512,
+                num_task_tokens=self.num_patches,
                 use_pro_version=config.use_pro_version,
             )
 
@@ -1144,7 +1145,7 @@ class VlaAdapterModel(PreTrainedModel):
             # multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
 
             # Get hidden states for action portion of response with language tokens
-            multi_layer_hidden_states = torch.cat(output.hidden_states, dim = 0).unsqueeze(0)
+            multi_layer_hidden_states = torch.cat([layer_hidden_states.unsqueeze(1) for layer_hidden_states in output.hidden_states], dim = 1)
 
             predicted_actions = self.action_head.predict_action(
                 multi_layer_hidden_states,
@@ -1297,7 +1298,7 @@ class VlaAdapterModel(PreTrainedModel):
         # multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
         
         # Get hidden states for action portion of response with language tokens
-        multi_layer_hidden_states = torch.cat(language_model_output.hidden_states, dim = 0).unsqueeze(0)
+        multi_layer_hidden_states = torch.cat([layer_hidden_states.unsqueeze(1) for layer_hidden_states in language_model_output.hidden_states], dim = 1)
 
         # Handle different prediction methods
         if self.config.use_l1_regression:

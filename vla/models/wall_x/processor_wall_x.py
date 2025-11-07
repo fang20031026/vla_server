@@ -385,6 +385,7 @@ class WallXProcessor(ProcessorMixin):
             processed["action_chunk"]
         )
 
+        # import ipdb;ipdb.set_trace()
         inputs = preprocesser_call(
             processor=self.vl_processor,
             images=image_input,

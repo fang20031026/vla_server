@@ -47,6 +47,8 @@ from .model_utils.modeling_qwen2_5_vl import (
     Qwen2_5_VLSdpaAttention,
 )
 
+torch.backends.cudnn.benchmark = False
+
 @dataclass
 class Qwen2_5_VLACausalLMOutputWithPast(ModelOutput):
     loss: Optional[torch.FloatTensor] = None
@@ -1291,7 +1293,6 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
 
     def forward(
         self,
-        action_preprocessor,
         input_ids: torch.LongTensor = None,
         attention_mask: Optional[torch.Tensor] = None,
         position_ids: Optional[torch.LongTensor] = None,
@@ -1318,6 +1319,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         second_per_grid_ts: Optional[torch.Tensor] = None,
         dof_mask: Optional[torch.FloatTensor] = None,
         agent_pos_mask: Optional[torch.FloatTensor] = None,
+        action_preprocessor: Optional[ActionProcessor] = None,
         **kwargs,
     ) -> Union[Tuple, Qwen2_5_VLACausalLMOutputWithPast]:
 
@@ -1625,6 +1627,7 @@ class WallXModel(PreTrainedModel):
         attention_mask: Optional[torch.Tensor] = None,
         position_ids: Optional[torch.LongTensor] = None,
         past_key_values: Optional[List[torch.FloatTensor]] = None,
+        inputs_embeds: Optional[torch.FloatTensor] = None,
         moe_token_types: Optional[
             torch.LongTensor
         ] = None,  # MoE token type assignments
@@ -1648,30 +1651,31 @@ class WallXModel(PreTrainedModel):
         agent_pos_mask: Optional[torch.FloatTensor] = None,
         **kwargs,
     ) -> Union[Tuple, Qwen2_5_VLACausalLMOutputWithPast]:
-     
+
         output = self.model(
-            self.action_preprocessor,
-            input_ids,
-            attention_mask,
-            position_ids,
-            past_key_values,
-            moe_token_types,
-            labels,
-            use_cache,
-            output_attentions,
-            output_hidden_states,
-            return_dict,
-            pixel_values,
-            pixel_values_videos,
-            image_grid_thw,
-            video_grid_thw,
-            action_chunk,
-            proprioception,
-            rope_deltas,
-            cache_position,
-            second_per_grid_ts,
-            dof_mask,
-            agent_pos_mask,
+            input_ids = input_ids,
+            attention_mask = attention_mask,
+            position_ids = position_ids,
+            past_key_values = past_key_values,
+            inputs_embeds = inputs_embeds,
+            moe_token_types = moe_token_types,
+            labels = labels,
+            use_cache = use_cache,
+            output_attentions = output_attentions,
+            output_hidden_states = output_hidden_states,
+            return_dict = return_dict,
+            pixel_values = pixel_values,
+            pixel_values_videos = pixel_values_videos,
+            image_grid_thw = image_grid_thw,
+            video_grid_thw = video_grid_thw,
+            action_chunk = action_chunk,
+            proprioception = proprioception,
+            rope_deltas = rope_deltas,
+            cache_position = cache_position,
+            second_per_grid_ts = second_per_grid_ts,
+            dof_mask = dof_mask,
+            agent_pos_mask = agent_pos_mask,
+            action_preprocessor = self.action_preprocessor,
             **kwargs,
         )
 

@@ -53,8 +53,8 @@ skip_norm: false
 ### Training Arguments:
 # deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json" # only used in multi-gpu training
 max_steps: 100_000
-dataloader_num_workers: 16
-per_device_train_batch_size: 10
+dataloader_num_workers: 0
+per_device_train_batch_size: 1
 # per_device_eval_batch_size: 16
 # eval_strategy: "steps"
 # eval_steps: 1000
@@ -78,7 +78,7 @@ gradient_checkpointing: false
 gradient_checkpointing_kwargs:
   use_reentrant: false
 fp16: false
-bf16: true
+bf16: false
 remove_unused_columns: false
 output_dir: "/perception/xavier/checkpoints"
 log_level: "info"

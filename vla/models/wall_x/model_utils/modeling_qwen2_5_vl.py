@@ -99,6 +99,7 @@ class Qwen2_5_VisionPatchEmbed(nn.Module):
             self.patch_size,
             self.patch_size,
         )
+        import ipdb;ipdb.set_trace()
         hidden_states = self.proj(hidden_states.to(dtype=target_dtype)).view(
             -1, self.embed_dim
         )
