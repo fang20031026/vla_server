@@ -12,12 +12,10 @@ from termcolor import colored
 from vla.datasets.lerobot_dataset import transforms as _transforms
 from vla.utils import normalize as _normalize
 from transformers import PretrainedConfig
-from vla.datasets.lerobot_dataset import input_transforms as in_trans
-
 
 @dataclasses.dataclass(frozen=True)
 class DataConfig:
-    type: str = dataclasses.field(default="astribot")
+    dataset_name: str = dataclasses.field(default="astribot")
     lerobot_version: str = dataclasses.field(default="v20")
     # List of dataset subfolders to be loaded and merged
     repo_id_list: list[str] = dataclasses.field(default_factory=list)
@@ -138,7 +136,7 @@ class DataConfigFactory(abc.ABC):
 
 @dataclasses.dataclass(frozen=True)
 class LerobotAstribotDataconfig(DataConfigFactory):
-    type: str = "astribot"
+    dataset_name: str = "astribot"
     lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
@@ -189,8 +187,8 @@ class LerobotAstribotDataconfig(DataConfigFactory):
             print("use custom data_transforms")
 
         data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-            outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
+            inputs=[_transforms.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
+            outputs=[_transforms.AstribotS1Outputs(action_range=self.action_range)],
         )
 
         # Use delta joint actions
@@ -219,315 +217,8 @@ class LerobotAstribotDataconfig(DataConfigFactory):
             repack_transforms=repack_transforms,
             data_transforms=data_transforms,
             # dataset IO / selection
-            type=self.type,
+            dataset_name=self.dataset_name,
             lerobot_version=self.lerobot_version,
-            repo_id_list=self.repo_id_list,
-            dataset_root=self.dataset_root,
-            train_ratios=train_ratios,
-            local_files_only=self.local_files_only,
-            # misc flags
-            use_quantile_norm=self.use_quantile_norm,
-            # action config
-            action_range=self.action_range,
-            action_type=self.action_type,
-            # misc config
-            skip_frames=self.skip_frames,
-        )
-
-
-@dataclasses.dataclass(frozen=True)
-class LerobotAgibotDataconfig(DataConfigFactory):
-    type: str = "agibot"
-    lerobot_version: str = "v20"
-    repo_id_list: list = dataclasses.field(default_factory=list)
-    local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
-    repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
-    dataset_root: str | None = None # custom dataset_root
-    train_ratios: list[float] = dataclasses.field(default_factory=lambda: [1.0])  # list training ratios for each dataset
-    data_transforms: tyro.conf.Suppress[_transforms.Group | None] = None
-    use_quantile_norm: bool = False
-
-    action_type: str = "delta_so3"
-    action_range: tuple[int, int] = (0, 31)
-    # Optional mask to control delta repacking for either joint or so3; if None, fall back to defaults
-    delta_action_mask: Sequence[int] | None = None
-
-    # Optional skip frames to reduce redundancy
-    skip_frames: int = 0
-
-    @override
-    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
-        if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
-            raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
-
-        if self.repack_transforms is not None:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(self.repack_transforms),
-                ],
-            )
-        else:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(
-                        {
-                            "images": {
-                                "head": "images_dict.head.rgb",
-                                "left wrist": "images_dict.left.rgb",
-                                "right wrist": "images_dict.right.rgb",
-                            },
-
-                            "state": "joints_dict.joints_position_state",
-                            "actions": "joints_dict.joints_position_command",
-                            "prompt": "prompt",
-                        }
-                    )
-                ]
-        )
-        if self.data_transforms is not None:
-            print("use custom data_transforms")
-
-        data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-            outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
-        )
-
-        # Use delta joint actions
-        if self.action_type == "delta_joints":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (7, -1, 24)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions(delta_action_mask)],
-            )
-        # Use delta so3 actions
-        elif self.action_type == "delta_so3":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (9, 9, 1, 9, 1, 5)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions_so3(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
-            )
-        
-        model_transforms = ModelTransformFactory()(model)
-        
-        if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
-            train_ratios = [1.0] * len(self.repo_id_list)
-        else:
-            train_ratios = self.train_ratios
-
-        return dataclasses.replace(
-            self.create_base_config(norm_stats_path),
-            # core
-            repack_transforms=repack_transforms,
-            data_transforms=data_transforms,
-            model_transforms=model_transforms,
-            # dataset IO / selection
-            type=self.type,
-            lerobot_version=self.lerobot_version,
-            repo_id_list=self.repo_id_list,
-            dataset_root=self.dataset_root,
-            train_ratios=train_ratios,
-            local_files_only=self.local_files_only,
-            # misc flags
-            use_quantile_norm=self.use_quantile_norm,
-            # action config
-            action_range=self.action_range,
-            action_type=self.action_type,
-            # misc config
-            skip_frames=self.skip_frames,
-        )
-
-
-@dataclasses.dataclass(frozen=True)
-class LerobotAgibotDataconfig(DataConfigFactory):
-    type: str = "agibot"
-    lerobot_version: str = "v20"
-    repo_id_list: list = dataclasses.field(default_factory=list)
-    local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
-    repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
-    dataset_root: str | None = None # custom dataset_root
-    train_ratios: list[float] = dataclasses.field(default_factory=lambda: [1.0])  # list training ratios for each dataset
-    data_transforms: tyro.conf.Suppress[_transforms.Group | None] = None
-    use_quantile_norm: bool = False
-
-    action_type: str = "delta_so3"
-    action_range: tuple[int, int] = (0, 31)
-    # Optional mask to control delta repacking for either joint or so3; if None, fall back to defaults
-    delta_action_mask: Sequence[int] | None = None
-
-    # Optional skip frames to reduce redundancy
-    skip_frames: int = 0
-
-    @override
-    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
-        if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
-            raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
-
-        if self.repack_transforms is not None:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(self.repack_transforms),
-                ],
-            )
-        else:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(
-                        {
-                            "images": {
-                                "head": "images_dict.head.rgb",
-                                "left wrist": "images_dict.left.rgb",
-                                "right wrist": "images_dict.right.rgb",
-                            },
-
-                            "state": "joints_dict.joints_position_state",
-                            "actions": "joints_dict.joints_position_command",
-                            "prompt": "prompt",
-                        }
-                    )
-                ]
-        )
-        if self.data_transforms is not None:
-            print("use custom data_transforms")
-
-        # data_transforms = self.data_transforms or _transforms.Group(
-        #     inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-        #     outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
-        # )
-        data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-            outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
-        )
-
-        # Use delta joint actions
-        if self.action_type == "delta_joints":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (7, -1, 24)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions(delta_action_mask)],
-            )
-        # Use delta so3 actions
-        elif self.action_type == "delta_so3":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (9, 9, 1, 9, 1, 5)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions_so3(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
-            )
-        
-        model_transforms = ModelTransformFactory()(model)
-        
-        if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
-            train_ratios = [1.0] * len(self.repo_id_list)
-        else:
-            train_ratios = self.train_ratios
-
-        return dataclasses.replace(
-            self.create_base_config(norm_stats_path),
-            # core
-            repack_transforms=repack_transforms,
-            data_transforms=data_transforms,
-            model_transforms=model_transforms,
-            # dataset IO / selection
-            type=self.type,
-            repo_id_list=self.repo_id_list,
-            dataset_root=self.dataset_root,
-            train_ratios=train_ratios,
-            local_files_only=self.local_files_only,
-            # misc flags
-            use_quantile_norm=self.use_quantile_norm,
-            # action config
-            action_range=self.action_range,
-            action_type=self.action_type,
-            # misc config
-            skip_frames=self.skip_frames,
-        )
-
-@dataclasses.dataclass(frozen=True)
-class LerobotARXR5Dataconfig(DataConfigFactory):
-    type: str = "arxr5"
-    lerobot_version: str = "v20"
-    repo_id_list: list = dataclasses.field(default_factory=list)
-    local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
-    repack_transforms: dict | None = None  # Repack transforms. Default is used if not provided.
-    dataset_root: str | None = None # custom dataset_root
-    train_ratios: list[float] = dataclasses.field(default_factory=lambda: [1.0])  # list training ratios for each dataset
-    data_transforms: tyro.conf.Suppress[_transforms.Group | None] = None
-    use_quantile_norm: bool = False
-
-    action_type: str = "delta_so3"
-    action_range: tuple[int, int] = (0, 31)
-    # Optional mask to control delta repacking for either joint or so3; if None, fall back to defaults
-    delta_action_mask: Sequence[int] | None = None
-
-    # Optional skip frames to reduce redundancy
-    skip_frames: int = 0
-
-    @override
-    def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
-        if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
-            raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
-
-        if self.repack_transforms is not None:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(self.repack_transforms),
-                ],
-            )
-        else:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(
-                        {
-                            "images": {
-                                "head": "images_dict.head.rgb",
-                                "left wrist": "images_dict.left.rgb",
-                                "right wrist": "images_dict.right.rgb",
-                            },
-
-                            "state": "joints_dict.joints_position_state",
-                            "actions": "joints_dict.joints_position_command",
-                            "prompt": "prompt",
-                        }
-                    )
-                ]
-        )
-        if self.data_transforms is not None:
-            print("use custom data_transforms")
-
-        data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-            outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
-        )
-
-        # Use delta joint actions
-        if self.action_type == "delta_joints":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (7, -1, 24)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions(delta_action_mask)],
-            )
-        # Use delta so3 actions
-        elif self.action_type == "delta_so3":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (9, 9, 1, 9, 1, 5)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions_so3(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
-            )
-        
-        model_transforms = ModelTransformFactory()(model)
-        
-        if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
-            train_ratios = [1.0] * len(self.repo_id_list)
-        else:
-            train_ratios = self.train_ratios
-
-        return dataclasses.replace(
-            self.create_base_config(norm_stats_path),
-            # core
-            repack_transforms=repack_transforms,
-            data_transforms=data_transforms,
-            model_transforms=model_transforms,
-            # dataset IO / selection
-            type=self.type,
             repo_id_list=self.repo_id_list,
             dataset_root=self.dataset_root,
             train_ratios=train_ratios,
@@ -543,7 +234,7 @@ class LerobotARXR5Dataconfig(DataConfigFactory):
 
 @dataclasses.dataclass(frozen=True)
 class LerobotNormDataconfig(DataConfigFactory):
-    type: str = "normalizer"
+    dataset_name: str = "normalizer"
     lerobot_version: str = "v20"
     repo_id_list: list = dataclasses.field(default_factory=list)
     local_files_only: bool = False  # If true, will disable syncing the dataset from the huggingface hub.
@@ -585,8 +276,8 @@ class LerobotNormDataconfig(DataConfigFactory):
             print("use custom data_transforms")
 
         data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[in_trans.AstribotS1Inputs(action_dim=model_config["max_action_dim"], action_range=self.action_range)],
-            outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
+            inputs=[_transforms.AstribotS1Inputs(action_dim=model_config["max_action_dim"], action_range=self.action_range)],
+            outputs=[_transforms.AstribotS1Outputs(action_range=self.action_range)],
         )
 
         # Use delta joint actions
@@ -604,8 +295,6 @@ class LerobotNormDataconfig(DataConfigFactory):
                 outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
             )
         
-
-        
         if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
             train_ratios = [1.0] * len(self.repo_id_list)
         else:
@@ -617,7 +306,7 @@ class LerobotNormDataconfig(DataConfigFactory):
             repack_transforms=repack_transforms,
             data_transforms=data_transforms,
             # dataset IO / selection
-            type=self.type,
+            dataset_name=self.dataset_name,
             lerobot_version=self.lerobot_version,
             repo_id_list=self.repo_id_list,
             dataset_root=self.dataset_root,

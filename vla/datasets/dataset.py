@@ -32,13 +32,13 @@ def _get_lerobot_dataset_config(
     """
     data_config = []
     for robot_dataset in robot_datasets:
-        ds_type = robot_dataset["type"]
-        norm_stats_path = pathlib.Path(assets_base_dir) / ds_type / "norm_stats.json"
-        if ds_type == "astribot":
+        dataset_name = robot_dataset["dataset_name"]
+        norm_stats_path = pathlib.Path(assets_base_dir) / dataset_name / "norm_stats.json"
+        if dataset_name == "astribot":
             from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
             data_config.append(LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model=model_config))
         else:
-            raise ValueError(f"Invalid dataset type: {ds_type}")
+            raise ValueError(f"Invalid dataset type: {dataset_name}")
     return data_config
 
 class TransformedDataset(Dataset):

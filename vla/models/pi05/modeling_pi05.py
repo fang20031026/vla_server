@@ -527,16 +527,14 @@ class Pi05Model(PreTrainedModel):
         self,
         images: torch.Tensor,
         image_masks: torch.BoolTensor,
-        states: torch.Tensor,
+        state: torch.Tensor,
         actions: torch.Tensor,
-        tokenized_prompt: torch.Tensor,
-        tokenized_prompt_mask: torch.BoolTensor,
+        input_ids: torch.Tensor,
+        attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
         time: Optional[torch.Tensor] = None,
     ) -> Tensor:
         """Do a full training forward pass and compute the loss (batch_size x num_steps x num_motors)"""
-        images = list(images.values())
-        image_masks = list(image_masks.values())
         if noise is None:
             noise = self.sample_noise(actions.shape, actions.device)
 
@@ -548,8 +546,8 @@ class Pi05Model(PreTrainedModel):
         u_t = noise - actions
         u_t = u_t.to(dtype=self.action_out_proj.weight.dtype)
 
-        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, tokenized_prompt, tokenized_prompt_mask)
-        suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(states, x_t, time)
+        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
+        suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time)
         if (
             self.paligemma_with_expert.paligemma.language_model.layers[0].self_attn.q_proj.weight.dtype
             == torch.bfloat16
@@ -602,22 +600,20 @@ class Pi05Model(PreTrainedModel):
         self,
         images: torch.Tensor,
         image_masks: torch.BoolTensor,
-        states: torch.Tensor,
-        tokenized_prompt: torch.Tensor,
-        tokenized_prompt_mask: torch.BoolTensor,
+        state: torch.Tensor,
+        input_ids: torch.Tensor,
+        attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
         num_steps: int = 10
         ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
-        device = states.device
-        bsize = states.shape[0]
-        images = list(images.values())
-        image_masks = list(image_masks.values())
+        device = state.device
+        bsize = state.shape[0]
         if noise is None:
             actions_shape = (bsize, self.config.chunk_size, self.config.max_action_dim)
             noise = self.sample_noise(actions_shape, device)
 
-        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, tokenized_prompt, tokenized_prompt_mask)
+        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
         prefix_att_2d_masks = make_att_2d_masks(prefix_pad_masks, prefix_att_masks)
         prefix_position_ids = torch.cumsum(prefix_pad_masks, dim=1) - 1
 
@@ -641,7 +637,7 @@ class Pi05Model(PreTrainedModel):
         while time >= -dt / 2:
             expanded_time = time.expand(bsize)
             v_t = self.denoise_step(
-                states,
+                state,
                 prefix_pad_masks,
                 past_key_values,
                 x_t,

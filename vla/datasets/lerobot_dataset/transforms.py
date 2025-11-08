@@ -1,10 +1,9 @@
 import dataclasses
 import numpy as np
 import torch
-from typing import Any, Protocol, TypeAlias, TypeVar, runtime_checkable
+from typing import Any, Protocol, TypeAlias, TypeVar, runtime_checkable, ClassVar
 from collections.abc import Sequence
 from vla.utils import normalize as _normalize
-from vla.utils import image_tools
 from vla.utils import geometry as _geometry
 from vla.utils import tree as _tree
 
@@ -23,7 +22,6 @@ __all__ = [
     "pad_to_dim",
     "make_bool_mask",
     "InjectDefaultPrompt",
-    "ResizeImages",
     "ConvertImageToFloat",
     "ConvertHWCToCHW",
     "DeltaActions",
@@ -38,7 +36,6 @@ __all__ = [
 T = TypeVar("T")
 S = TypeVar("S")
 # Dataset transforms
-
 
 @runtime_checkable
 class DataTransformFn(Protocol):
@@ -217,6 +214,67 @@ def make_bool_mask(*dims: int) -> tuple[bool, ...]:
             result.extend([False] * (-dim))
     return tuple(result)
 
+@dataclasses.dataclass(frozen=True)
+class AstribotS1Inputs(DataTransformFn):
+    """Inputs for the Astribot S1 VLA policy."""
+    action_dim: int    # The action dimension of the model. Will be used to pad state and actions.
+    EXPECTED_CAMERAS: ClassVar[tuple[str, ...]] = ("head", "left_wrist", "right_wrist")
+    action_range: tuple[int, int] = (0, 24)
+    default_image_size: tuple[int, int] = (224, 224)
+
+    def __call__(self, data: dict) -> dict:
+        inputs = {}
+        if "images" in data:
+            in_images = data["images"]
+            if not any(name in self.EXPECTED_CAMERAS for name in in_images.keys()):
+                raise ValueError(
+                    f"Expected at least one of {self.EXPECTED_CAMERAS}, got {tuple(in_images)}"
+                )
+
+            images, image_masks = {}, {}
+            for name in self.EXPECTED_CAMERAS:
+                if name in in_images:
+                    images[name] = in_images[name]
+                    image_masks[name] = torch.tensor(True)
+                else:
+                    images[name] = torch.zeros(self.default_image_size, dtype=torch.float32)
+                    image_masks[name] = torch.tensor(False)
+
+            inputs = {
+                "images": images,
+                "image_masks": image_masks,
+            }
+
+        if "state" in data:
+            state = np.array(data["state"])
+            state = state[self.action_range[0]:self.action_range[1]]
+            inputs["state"] = pad_to_dim(state, self.action_dim)
+
+        # Actions are only available during training.
+        if "actions" in data:
+            actions = np.array(data["actions"])
+            actions = actions[:, self.action_range[0]:self.action_range[1]]
+            inputs["valid_actions_dim"] = actions.shape[-1]
+            inputs["actions"] = pad_to_dim(actions, self.action_dim)
+
+        # if "action_is_pad" in data:
+        #     action_is_pad = data["action_is_pad"]
+        #     action_is_pad = action_is_pad[self.action_range[0]:self.action_range[1]]
+        #     inputs["action_is_pad"] = pad_to_dim(action_is_pad, self.action_dim)
+
+        if "prompt" in data:
+            inputs["prompt"] = data["prompt"]
+
+        return inputs
+
+@dataclasses.dataclass(frozen=True)
+class AstribotS1Outputs(DataTransformFn):
+    """Outputs for the S1Lockfreedom policy."""
+    action_range: tuple[int, int] = (0, 24)
+    def __call__(self, data: dict) -> dict:
+        actions = np.asarray(data["actions"])
+        actions = actions[:, 0:self.action_range[1] - self.action_range[0]]
+        return {"actions": actions}
 
 @dataclasses.dataclass(frozen=True)
 class InjectDefaultPrompt(DataTransformFn):
@@ -232,73 +290,6 @@ class InjectDefaultPrompt(DataTransformFn):
             raise ValueError("prompt must be a string")
         return data
     
-@dataclasses.dataclass(frozen=True)
-class ResizeImages(DataTransformFn):
-    height: int
-    width: int
-
-    def __call__(self, data: DataDict) -> DataDict:
-        if "images" not in data:
-            return data
-        data["images"] = {
-            k: image_tools.resize_with_pad(np.asarray(v), self.height, self.width)
-            for k, v in data["images"].items()
-        }
-        return data
-
-@dataclasses.dataclass(frozen=True)
-class ConvertImageToFloat(DataTransformFn):
-    src_min: float = 0.0
-    src_max: float = 255.0
-    tgt_min: float = -1.0
-    tgt_max: float = 1.0
-    clip: bool = True
-    eps: float = 1e-8
-
-    def __call__(self, data: DataDict) -> DataDict:
-        if "images" not in data:
-            return data
-        def _convert(v):
-            arr = np.asarray(v, dtype=np.float32)
-            if self.clip:
-                arr = np.clip(arr, self.src_min, self.src_max)
-            scaled = (arr - self.src_min) / (self.src_max - self.src_min + self.eps)
-            return scaled * (self.tgt_max - self.tgt_min) + self.tgt_min
-
-        data["images"] = {k: _convert(v) for k, v in data["images"].items()}
-        return data
-
-@dataclasses.dataclass(frozen=True)
-class ConvertHWCToCHW(DataTransformFn):
-    def __call__(self, data: DataDict) -> DataDict:
-        if "images" not in data:
-            return data
-        data["images"] = {k: np.asarray(v).transpose(2, 0, 1) for k, v in data["images"].items()}
-        return data
-
-# @dataclasses.dataclass(frozen=True)
-# class AugmentImages(DataTransformFn):
-#     head_tf: A.Compose = dataclasses.field(default_factory=lambda: A.Compose([
-#             A.Rotate(limit=5, interpolation=cv2.INTER_LINEAR, border_mode=cv2.BORDER_REFLECT_101, p=1.0),
-#             A.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5, hue=0, p=1.0),
-#         ]))
-#     wrist_tf: A.Compose = dataclasses.field(default_factory=lambda: A.Compose([
-#             A.ColorJitter(brightness=0.3, contrast=0.4, saturation=0.5, hue=0, p=1.0),
-#         ]))
-
-#     def __call__(self, data: DataDict) -> DataDict:
-#         if "images" not in data:
-#             return data
-#         for k, v in data["images"].items():
-#             if "wrist" in k and data["image_masks"][k]:
-#                 data["images"][k] = self.wrist_tf(image = v)["image"]
-#             elif "base" in k and data["image_masks"][k]:
-#                 resize_crop_tf = A.RandomResizedCrop(size=(v.shape[0], v.shape[1]),
-#                     scale=(0.95, 1.0), ratio=(1.0, 1.0), interpolation=cv2.INTER_LINEAR, p=1.0)
-#                 data["images"][k] = resize_crop_tf(image = v)["image"]
-#                 data["images"][k] = self.head_tf(image = data["images"][k])["image"]
-#         return data
-
 @dataclasses.dataclass(frozen=True)
 class DeltaActions(DataTransformFn):
     """Repacks absolute actions into delta action space."""
@@ -590,20 +581,7 @@ class Unnormalize(DataTransformFn):
         assert stats.q99 is not None
         return (x + 1.0) / 2.0 * (stats.q99 - stats.q01 + 1e-6) + stats.q01
 
-@dataclasses.dataclass(frozen=True)
-class RDT2Normalize(DataTransformFn):
-    normalizer: Any | None
-
-    def __call__(self, data: DataDict) -> DataDict:
-
-        if self.normalizer is None:
-            raise ValueError("normalizer is required for RDTNormalize. Download from: http://ml.cs.tsinghua.edu.cn/~lingxuan/rdt2/umi_normalizer_wo_downsample_indentity_rot.pt")
-        data["actions"] = self.normalizer["action"].normalize(data["actions"]).detach()
-
-        return data
-
 class RemoveStrings:
-
     def __call__(self, x: dict) -> dict:
         return {k: v for k, v in x.items() if not np.issubdtype(np.asarray(v).dtype, np.str_)}
 

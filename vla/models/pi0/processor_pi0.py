@@ -88,7 +88,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
                     processed["images"].append(resized_image)
                     processed["image_masks"].append(torch.stack([instance["image_masks"][cam_key] for instance in instances], axis=0))
             elif key == "state":
-                processed["states"] = torch.from_numpy(np.stack([instance["state"] for instance in instances], axis=0))
+                processed["state"] = torch.from_numpy(np.stack([instance["state"] for instance in instances], axis=0))
             elif key == "prompt":
                 cleaned_text = [instance["prompt"].strip().replace("_", " ").replace("\n", " ") for instance in instances]
                 inputs = self.tokenizer(

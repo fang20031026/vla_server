@@ -544,7 +544,7 @@ class Pi0Model(PreTrainedModel):
         self,
         images: torch.Tensor,
         image_masks: torch.BoolTensor,
-        states: torch.Tensor,
+        state: torch.Tensor,
         actions: torch.Tensor,
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
@@ -566,7 +566,7 @@ class Pi0Model(PreTrainedModel):
         u_t = u_t.to(dtype=self.action_out_proj.weight.dtype)
 
         prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
-        suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(states, x_t, time)
+        suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time)
         if (
             self.paligemma_with_expert.paligemma.language_model.layers[0].self_attn.q_proj.weight.dtype
             == torch.bfloat16
@@ -619,17 +619,15 @@ class Pi0Model(PreTrainedModel):
         self,
         images: torch.Tensor,
         image_masks: torch.BoolTensor,
-        states: torch.Tensor,
+        state: torch.Tensor,
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
         num_steps: int = 10
         ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
-        device = states.device
-        bsize = states.shape[0]
-        images = list(images.values())
-        image_masks = list(image_masks.values())
+        device = state.device
+        bsize = state.shape[0]
         if noise is None:
             actions_shape = (bsize, self.config.chunk_size, self.config.max_action_dim)
             noise = self.sample_noise(actions_shape, device)
@@ -658,7 +656,7 @@ class Pi0Model(PreTrainedModel):
         while time >= -dt / 2:
             expanded_time = time.expand(bsize)
             v_t = self.denoise_step(
-                states,
+                state,
                 prefix_pad_masks,
                 past_key_values,
                 x_t,
