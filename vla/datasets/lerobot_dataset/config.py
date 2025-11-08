@@ -34,8 +34,7 @@ class DataConfig:
     # before the data is normalized. See `model.Observation` and `model.Actions` to learn about the
     # normalized data.
     data_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
-    # Model specific transforms. Will be applied after the data is normalized.
-    model_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
+
     # If true, will use quantile normalization. Otherwise, normal z-score normalization will be used.
     use_quantile_norm: bool = False
 
@@ -57,53 +56,53 @@ class GroupFactory(Protocol):
     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         """Create a group."""
 
-@dataclasses.dataclass(frozen=True)
-class ModelTransformFactory(GroupFactory):
-    """Creates model transforms for standard models."""
+# @dataclasses.dataclass(frozen=True)
+# class ModelTransformFactory(GroupFactory):
+#     """Creates model transforms for standard models."""
 
-    def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
-        match model_config.model_type:
-            case "pi0" | "pi05" | "pi0_small" | "dual_system":
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.ResizeImages(224, 224),
-                        _transforms.ConvertImageToFloat(0, 255, -1, 1),
-                        _transforms.ConvertHWCToCHW(),
-                    ],
-                )
-            case "rynnec_with_expert" | "wall_x":
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.ResizeImages(180, 320),
-                        _transforms.ConvertImageToFloat(0, 255, 0, 1),
-                        _transforms.ConvertHWCToCHW(),
-                    ],
-                )
-            case "rynnec-infer":
-                return _transforms.Group(
-                    inputs=[
-                        # image processing used in inference
-                        _transforms.ResizeImages(180, 320),
-                        _transforms.ConvertImageToFloat(0, 255, 0, 1),
-                        _transforms.ConvertHWCToCHW(),
-                    ],
-                )
-            case "rdt2vq" | "rdt2fm":
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.ResizeImages(384, 384),
-                        _transforms.RerangeGripper(0.0, 100.0, 0.088, 0.0),
-                    ],
-                    outputs=[
-                        _transforms.RerangeGripper(0.088, 0.0, 0.0, 100.0),
-                    ],
-                )
-            case "vla_adapter":
-                return _transforms.Group(
-                    inputs=[
-                        _transforms.ResizeImages(224, 224),
-                    ],
-                )
+#     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
+#         match model_config.model_type:
+#             case "pi0" | "pi05" | "pi0_small" | "dual_system":
+#                 return _transforms.Group(
+#                     inputs=[
+#                         # _transforms.ResizeImages(224, 224),
+#                         # _transforms.ConvertImageToFloat(0, 255, -1, 1),
+#                         # _transforms.ConvertHWCToCHW(),
+#                     ],
+#                 )
+#             case "rynnec_with_expert" | "wall_x":
+#                 return _transforms.Group(
+#                     inputs=[
+#                         _transforms.ResizeImages(180, 320),
+#                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
+#                         _transforms.ConvertHWCToCHW(),
+#                     ],
+#                 )
+#             case "rynnec-infer":
+#                 return _transforms.Group(
+#                     inputs=[
+#                         # image processing used in inference
+#                         _transforms.ResizeImages(180, 320),
+#                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
+#                         _transforms.ConvertHWCToCHW(),
+#                     ],
+#                 )
+#             case "rdt2vq" | "rdt2fm":
+#                 return _transforms.Group(
+#                     inputs=[
+#                         _transforms.ResizeImages(384, 384),
+#                         _transforms.RerangeGripper(0.0, 100.0, 0.088, 0.0),
+#                     ],
+#                     outputs=[
+#                         _transforms.RerangeGripper(0.088, 0.0, 0.0, 100.0),
+#                     ],
+#                 )
+#             case "vla_adapter":
+#                 return _transforms.Group(
+#                     inputs=[
+#                         _transforms.ResizeImages(224, 224),
+#                     ],
+#                 )
             
 
 @dataclasses.dataclass(frozen=True)
@@ -193,10 +192,6 @@ class LerobotAstribotDataconfig(DataConfigFactory):
             inputs=[in_trans.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
             outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
         )
-        # data_transforms = self.data_transforms or _transforms.Group(
-        #     inputs=[in_trans.DualSystemInputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-        #     outputs=[in_trans.AstribotS1Outputs(action_range=self.action_range)],
-        # )
 
         # Use delta joint actions
         if self.action_type == "delta_joints":
@@ -213,8 +208,6 @@ class LerobotAstribotDataconfig(DataConfigFactory):
                 outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
             )
         
-        model_transforms = ModelTransformFactory()(model)
-        
         if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
             train_ratios = [1.0] * len(self.repo_id_list)
         else:
@@ -225,7 +218,6 @@ class LerobotAstribotDataconfig(DataConfigFactory):
             # core
             repack_transforms=repack_transforms,
             data_transforms=data_transforms,
-            model_transforms=model_transforms,
             # dataset IO / selection
             type=self.type,
             lerobot_version=self.lerobot_version,

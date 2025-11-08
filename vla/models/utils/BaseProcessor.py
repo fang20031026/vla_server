@@ -1,7 +1,8 @@
 import math
 import torch
 import torch.nn.functional as F
-from typing import Tuple
+from typing import Tuple, Any, List
+from torchvision.transforms import v2 as T
 
 
 class BaseProcessor:
@@ -61,3 +62,38 @@ class BaseProcessor:
         if not channels_first:
             output = output.permute(0, 2, 3, 1)
         return output
+
+    def _build_transform_from_config(
+        self, cam_cfg: dict[str, Any]
+    ) -> T.Compose | None:
+        transforms_chain: List[Any] = []
+
+        for key, value in cam_cfg.items():
+            if key == "random_resized_crop":
+                scale = tuple(value.get("scale", (1.0, 1.0)))
+                ratio = tuple(value.get("ratio", (1.0, 1.0)))
+                antialias = value.get("antialias", True)
+                transforms_chain.append(
+                    T.Lambda(lambda img, scale=scale, ratio=ratio, antialias=antialias: T.RandomResizedCrop(size=tuple(img.shape[-2:]), scale=scale, ratio=ratio, antialias=antialias)(img))
+                )
+            elif key == "rotation":
+                degrees = value.get("degrees", (-5.0, 5.0))
+                fill = value.get("fill", 0.0)
+                transforms_chain.append(T.RandomRotation(degrees=degrees, fill=fill))
+            elif key == "color_jitter":
+                brightness = value.get("brightness", (0.7, 1.3))
+                contrast = value.get("contrast", (0.6, 1.4))
+                saturation = value.get("saturation", (0.5, 1.5))
+                hue = value.get("hue", 0.0)
+                transforms_chain.append(T.ColorJitter(brightness=brightness, contrast=contrast, saturation=saturation, hue=hue))
+            else:
+                raise ValueError(f"Invalid key: {key}")
+        return T.Compose(transforms_chain) if transforms_chain else None
+
+    def _build_image_transformers(
+        self, image_augmentation: dict[str, dict[str, Any]] | None
+    ) -> dict[str, T.Compose | None]:
+        transforms: dict[str, T.Compose | None] = {}
+        for cam_key, cam_cfg in image_augmentation.items():
+            transforms[cam_key] = self._build_transform_from_config(cam_cfg)
+        return transforms

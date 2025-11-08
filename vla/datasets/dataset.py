@@ -179,7 +179,6 @@ class VlaDataset(Dataset):
                 logging.info(f"{data_config.type} normalization stats: {_normalize.serialize_json(norm_stats)}")
                 logging.info(f"use_quantiles: {data_config.use_quantile_norm}")
                 transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
-            transforms_list.extend([*data_config.model_transforms.inputs])
 
             dataset = TransformedDataset(dataset, transforms_list)
             datasets.append(dataset)

@@ -1,5 +1,6 @@
 import dataclasses
 import numpy as np
+import torch
 from typing import Any, Protocol, TypeAlias, TypeVar, runtime_checkable
 from collections.abc import Sequence
 from vla.utils import normalize as _normalize
@@ -168,8 +169,15 @@ class ActionIsPad(DataTransformFn):
                 action_is_pad[idx] = 0
         return {**data, "action_is_pad": action_is_pad}
 
-def pad_to_dim(x: np.ndarray, target_dim: int, axis: int = -1) -> np.ndarray:
-    """Pad an array to the target dimension with zeros along the specified axis."""
+def pad_to_dim(x: np.ndarray | torch.Tensor, target_dim: int, axis: int = -1) -> np.ndarray | torch.Tensor:
+    """Pad an array (NumPy or torch.Tensor) to the target dimension with zeros along the specified axis."""
+    if isinstance(x, torch.Tensor):
+        return _pad_to_dim_tensor(x, target_dim, axis)
+    else:
+        return _pad_to_dim_numpy(x, target_dim, axis)
+
+
+def _pad_to_dim_numpy(x: np.ndarray, target_dim: int, axis: int = -1) -> np.ndarray:
     current_dim = x.shape[axis]
     if current_dim < target_dim:
         pad_width = [(0, 0)] * len(x.shape)
@@ -177,6 +185,16 @@ def pad_to_dim(x: np.ndarray, target_dim: int, axis: int = -1) -> np.ndarray:
         return np.pad(x, pad_width)
     return x
 
+
+def _pad_to_dim_tensor(x: torch.Tensor, target_dim: int, axis: int = -1) -> torch.Tensor:
+    axis = axis if axis >= 0 else x.dim() + axis
+    current_dim = x.size(axis)
+    if current_dim < target_dim:
+        pad_sizes = [0] * (2 * x.dim())
+        dim_index = 2 * (x.dim() - axis - 1)
+        pad_sizes[dim_index + 1] = target_dim - current_dim
+        return torch.nn.functional.pad(x, pad_sizes, mode="constant", value=0)
+    return x
 
 def make_bool_mask(*dims: int) -> tuple[bool, ...]:
     """Make a boolean mask for the given dimensions.

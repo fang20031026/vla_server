@@ -1,6 +1,7 @@
 import dataclasses
 import numpy as np
 import einops
+import torch
 from typing import ClassVar
 from vla.datasets.lerobot_dataset import transforms
 
@@ -18,16 +19,16 @@ class AstribotS1Inputs(transforms.DataTransformFn):
             if set(in_images) - set(self.EXPECTED_CAMERAS):
                 raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
 
-            for name, image in in_images.items():
-                image = np.asarray(image)
-                if np.issubdtype(image.dtype, np.floating):
-                    image = (255 * image).astype(np.uint8)
-                image = einops.rearrange(image, "c h w -> h w c")
-                in_images[name] = image
+            # for name, image in in_images.items():
+            #     image = np.asarray(image)
+            #     if np.issubdtype(image.dtype, np.floating):
+            #         image = (255 * image).astype(np.uint8)
+            #     image = einops.rearrange(image, "c h w -> h w c")
+            #     in_images[name] = image
 
             # Assume that head image always exists.
             images = {"head": in_images["cam_high"]}
-            image_masks = {"head": np.True_}
+            image_masks = {"head": torch.tensor(True)}
 
             # Add the extra images.
             extra_image_names = {
@@ -38,10 +39,10 @@ class AstribotS1Inputs(transforms.DataTransformFn):
             for dest, source in extra_image_names.items():
                 if source in in_images:
                     images[dest] = in_images[source]
-                    image_masks[dest] = np.True_
+                    image_masks[dest] = torch.tensor(True)
                 else:
                     images[dest] = np.zeros_like(in_images["head"])
-                    image_masks[dest] = np.False_
+                    image_masks[dest] = torch.tensor(False)
 
             inputs = {
                 "images": images,
@@ -49,21 +50,21 @@ class AstribotS1Inputs(transforms.DataTransformFn):
             }
 
         if "state" in data:
-            state = np.asarray(data["state"])
+            state = np.array(data["state"])
             state = state[self.action_range[0]:self.action_range[1]]
             inputs["state"] = transforms.pad_to_dim(state, self.action_dim)
 
         # Actions are only available during training.
         if "actions" in data:
-            actions = np.asarray(data["actions"])
+            actions = np.array(data["actions"])
             actions = actions[:, self.action_range[0]:self.action_range[1]]
             inputs["valid_actions_dim"] = actions.shape[-1]
             inputs["actions"] = transforms.pad_to_dim(actions, self.action_dim)
 
-        if "action_is_pad" in data:
-            action_is_pad = np.asarray(data["action_is_pad"])
-            action_is_pad = action_is_pad[self.action_range[0]:self.action_range[1]]
-            inputs["action_is_pad"] = transforms.pad_to_dim(action_is_pad, self.action_dim)
+        # if "action_is_pad" in data:
+        #     action_is_pad = data["action_is_pad"]
+        #     action_is_pad = action_is_pad[self.action_range[0]:self.action_range[1]]
+        #     inputs["action_is_pad"] = transforms.pad_to_dim(action_is_pad, self.action_dim)
 
         if "prompt" in data:
             inputs["prompt"] = data["prompt"]
