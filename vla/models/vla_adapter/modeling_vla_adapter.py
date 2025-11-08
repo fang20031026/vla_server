@@ -1125,27 +1125,27 @@ class VlaAdapterModel(PreTrainedModel):
             return output
 
         else:
-            # # Get hidden states for action portion of response without language tokens
-            # # Get last layer hidden states
-            # multi_layer_hidden_states = []
-            # num_patches = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
-            # current_action_mask = self.get_current_action_mask(labels[:,1:])
-            # next_actions_mask = self.get_next_actions_mask(labels[:,1:])
+            # Get hidden states for action portion of response without language tokens
+            # Get last layer hidden states
+            multi_layer_hidden_states = []
+            num_patches = self.vision_backbone.get_num_patches() * self.vision_backbone.get_num_images_in_input()
+            current_action_mask = self.get_current_action_mask(labels[:,1:])
+            next_actions_mask = self.get_next_actions_mask(labels[:,1:])
 
-            # for item in output.hidden_states[0:]:
-            #     # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
-            #     # Get hidden states for text portion of prompt+response (after the vision patches)
-            #     text_hidden_states = item[:, num_patches:-1]
-            #     # Get hidden states for action portion of response
-            #     # actions_hidden_states = text_hidden_states[:, -1, :].reshape(batch_size, 1, -1).to(torch.bfloat16)
-            #     actions_hidden_states = text_hidden_states[current_action_mask | next_actions_mask].reshape(batch_size, 1,NUM_TOKENS, -1).to(torch.bfloat16)
-            #     task_latten_states = item[:, :num_patches].reshape(batch_size, 1, num_patches , -1)
-            #     all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
-            #     multi_layer_hidden_states.append(all_hidden_states)
-            # multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
+            for item in output.hidden_states[0:]:
+                # last_hidden_states = output.hidden_states[-1]  # (B, seq_len, D)
+                # Get hidden states for text portion of prompt+response (after the vision patches)
+                text_hidden_states = item[:, num_patches:-1]
+                # Get hidden states for action portion of response
+                # actions_hidden_states = text_hidden_states[:, -1, :].reshape(batch_size, 1, -1).to(torch.bfloat16)
+                actions_hidden_states = text_hidden_states[current_action_mask | next_actions_mask].reshape(batch_size, 1,NUM_TOKENS, -1).to(torch.bfloat16)
+                task_latten_states = item[:, :num_patches].reshape(batch_size, 1, num_patches , -1)
+                all_hidden_states = torch.cat((task_latten_states, actions_hidden_states),2)
+                multi_layer_hidden_states.append(all_hidden_states)
+            multi_layer_hidden_states = torch.cat(multi_layer_hidden_states, dim = 1)
 
             # Get hidden states for action portion of response with language tokens
-            multi_layer_hidden_states = torch.cat([layer_hidden_states.unsqueeze(1) for layer_hidden_states in output.hidden_states], dim = 1)
+            # multi_layer_hidden_states = torch.cat([layer_hidden_states.unsqueeze(1) for layer_hidden_states in output.hidden_states], dim = 1)
 
             predicted_actions = self.action_head.predict_action(
                 multi_layer_hidden_states,

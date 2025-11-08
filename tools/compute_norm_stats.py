@@ -16,7 +16,6 @@ from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
 from vla.trainer.config import DataArguments, ModelArguments, CustomTrainingArguments
 from vla.datasets.dataset import TransformedDataset, LEROBOT_DATASET_MODULES
 
-
 def _resolve_lerobot_dataset(version: str):
     module = LEROBOT_DATASET_MODULES.get(version)
     if module is None:
@@ -94,7 +93,6 @@ def load_lerobot_dataset(data_config, chunk_size, skip_frames = None):
         root=data_config.dataset_root,
         tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
         load_images=False,
-        completion=data_config.completion
         )
 
     print(f"{data_config.type} lerobot dataset total frames num: {dataset.num_frames}")

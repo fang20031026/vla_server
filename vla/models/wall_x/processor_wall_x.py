@@ -197,11 +197,11 @@ class WallXProcessor(ProcessorMixin):
         if vl_processor is None:
             vl_processor = AutoProcessor.from_pretrained(
                 "x-square-robot/wall-oss-fast", use_fast=True,
-                local_files_only=True,
+                # local_files_only=True,
             )
         if action_tokenizer is None:
             action_tokenizer = AutoProcessor.from_pretrained(
-                    "/home/hlzeng/workspace/fast", trust_remote_code=True
+                    "/kpfs-regular/xavier/code_new/fast", trust_remote_code=True
                 )
         super().__init__(vl_processor, action_tokenizer, **kwargs)
 
