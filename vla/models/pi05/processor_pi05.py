@@ -1,6 +1,6 @@
 import torch
 import numpy as np
-from typing import Sequence, Dict, List, ClassVar, Any, Literal
+from typing import Sequence, Dict, List, ClassVar, Any, Literal, Optional
 from transformers import ProcessorMixin, GemmaTokenizer, BatchFeature
 
 from vla.utils.BaseProcessor import (
@@ -19,7 +19,7 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
     tokenizer_class: str = "GemmaTokenizer"
     def __init__(
         self,
-        key_mapping: dict | None = None,
+        key_mapping: Optional[dict] = None,
         image_resolution: dict[str, (int, int)] = {"head": (224, 224), "left wrist": (224, 224), "right wrist": (224, 224)},
         image_augmentation: dict[str, dict[str, Any]] = _DEFAULT_IMAGE_AUGMENTATION,
         max_action_dim: int = 32,

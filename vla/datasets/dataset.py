@@ -45,10 +45,10 @@ class VlaDataset(Dataset):
     """
     def __init__(
         self,
-        model_config: PretrainedConfig,
         robot_datasets: List[Dict[str, Any]] = None,
+        load_images: bool = True,
     ):
-        self.model_config = model_config
+        self.load_images = load_images
         if robot_datasets is not None:
             self.data_config = []
             for robot_dataset in robot_datasets:
@@ -114,8 +114,7 @@ class VlaDataset(Dataset):
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
                 tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
-                # use_coarse_task=model_config.use_coarse_task,
-                # replace_state_with_action=model_config.replace_state_with_action
+                load_images=self.load_images,
             )
 
             logging.info(f"{data_config.dataset_name} lerobot dataset total frames num: {dataset.num_frames}")
@@ -129,8 +128,7 @@ class VlaDataset(Dataset):
                     root=data_config.dataset_root,
                     episodes=eval_episodes_dict,
                     tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
-                    # use_coarse_task=model_config.use_coarse_task,
-                    # replace_state_with_action=model_config.replace_state_with_action
+                    load_images=self.load_images,
                 )
                 eval_datasets.append(eval_dataset)
 
