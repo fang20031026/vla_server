@@ -13,6 +13,58 @@ NormStats: TypeAlias = _normalize.NormStats
 StatsBundle: TypeAlias = Dict[str, NormStats]
 StatsMap: TypeAlias = Dict[str, StatsBundle]
 
+_DEFAULT_IMAGE_AUGMENTATION: dict[str, dict[str, Any]] = {
+    "head": {
+        "random_resized_crop": {
+            "scale": (0.95, 0.95),
+            "ratio": (1.0, 1.0),
+        },
+        "rotation": {
+            "degrees": (-5.0, 5.0),
+            "fill": 0.0,
+        },  
+        "color_jitter": {
+            "brightness": (0.7, 1.3),
+            "contrast": (0.6, 1.4),
+            "saturation": (0.5, 1.5),
+        },
+    },
+    "left wrist": {
+        "color_jitter": {
+            "brightness": (0.7, 1.3),
+            "contrast": (0.6, 1.4),
+            "saturation": (0.5, 1.5),
+        },
+    },
+    "right wrist": {
+        "color_jitter": {
+            "brightness": (0.7, 1.3),
+            "contrast": (0.6, 1.4),
+            "saturation": (0.5, 1.5),
+        },
+    },
+}
+
+_DEFAULT_KEY_MAPPING: dict = {
+    "images": {
+        "head": "cam_high",
+        "left_wrist": "cam_left_wrist",
+        "right_wrist": "cam_right_wrist",
+    },
+    "state": "state",
+    "actions": "actions",
+    "prompt": "prompt"
+}
+
+
+_DEFAULT_VALID_ACTION: dict[str, (int, int)] = {
+    "torso": (0, 9),
+    "left_arm": (9, 18),
+    "left_gripper": (18, 19),
+    "right_arm": (19, 28),
+    "right_gripper": (28, 29),
+    "head": (29, 31),
+}
 
 @dataclass(frozen=True)
 class _MaskSegment:
@@ -81,7 +133,7 @@ class StateActionTransform:
         state_batch = np.asarray(state_batch, dtype=np.float32, copy=False)
         actions_batch = np.asarray(actions_batch, dtype=np.float32, copy=False)
 
-        state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch)
+        state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch, inverse=False)
 
         self._apply_delta_batch(
             state_batch,
@@ -92,6 +144,54 @@ class StateActionTransform:
         )
 
         return state_batch, actions_batch
+
+    def restore(
+        self,
+        state_batch: np.ndarray | None,
+        delta_actions_batch: np.ndarray | None,
+    ) -> np.ndarray | None:
+        if self.mode == "absolute" or delta_actions_batch is None:
+            return delta_actions_batch
+
+        if state_batch is None:
+            raise ValueError("State batch is required to restore delta action transforms.")
+
+        state_batch = np.asarray(state_batch, dtype=np.float32, copy=False)
+        delta_actions_batch = np.asarray(delta_actions_batch, dtype=np.float32, copy=False)
+
+        state_converted, _ = self._convert_coordinate_frames(state_batch, None, inverse=False)
+
+        if self._mask_info is None:
+            return delta_actions_batch
+
+        delta_converted = np.asarray(delta_actions_batch, dtype=np.float32, copy=False)
+        absolute_actions = np.asarray(delta_converted, dtype=np.float32, copy=True)
+
+        for segment in self._mask_info.segments:
+            if not segment.active:
+                continue
+            seg_slice = segment.slice
+
+            if self.mode == "delta_so3" and segment.length == 9:
+                state_segment = state_converted[..., seg_slice]
+                delta_segment = delta_converted[..., seg_slice]
+                restored_segment = self._restore_delta_so3_block(
+                    state_segment,
+                    delta_segment,
+                    axis=self.action_axis,
+                )
+                absolute_actions[..., seg_slice] = restored_segment
+            else:
+                reference = np.asarray(state_converted[..., seg_slice], dtype=np.float32, copy=False)
+                target = absolute_actions[..., seg_slice]
+                while reference.ndim < target.ndim:
+                    reference = reference[..., np.newaxis, :]
+                if reference.shape != target.shape:
+                    reference = np.broadcast_to(reference, target.shape)
+                absolute_actions[..., seg_slice] = delta_converted[..., seg_slice] + reference
+
+        _, absolute_actions_converted = self._convert_coordinate_frames(state_batch, absolute_actions, inverse=True)
+        return absolute_actions_converted
 
     # --- mask helpers ---
     def _prepare_mask_info(self, mask: tuple[int, ...]) -> _MaskInfo:
@@ -178,6 +278,42 @@ class StateActionTransform:
         delta = np.concatenate([Td, delta_so3], axis=1).reshape(original_shape)
         return delta.astype(np.float32)
 
+    def _restore_delta_so3_block(
+        self,
+        state_block: np.ndarray,
+        delta_block: np.ndarray,
+        *,
+        axis: Literal["self", "state"],
+    ) -> np.ndarray:
+        state_aligned = np.asarray(state_block, dtype=np.float32, copy=False)
+        delta_aligned = np.asarray(delta_block, dtype=np.float32, copy=False)
+
+        if state_aligned.shape != delta_aligned.shape:
+            while state_aligned.ndim < delta_aligned.ndim:
+                state_aligned = state_aligned[..., np.newaxis, :]
+            if state_aligned.shape != delta_aligned.shape:
+                state_aligned = np.broadcast_to(state_aligned, delta_aligned.shape)
+
+        original_shape = delta_aligned.shape
+        state_flat = state_aligned.reshape(-1, 9)
+        delta_flat = delta_aligned.reshape(-1, 9)
+
+        T1 = state_flat[:, :3]
+        R1 = self._so3_to_matrix_batch(state_flat[:, 3:])
+        Td = delta_flat[:, :3]
+        Rd = self._so3_to_matrix_batch(delta_flat[:, 3:])
+
+        if axis == "self":
+            R2 = np.einsum("nij,njk->nik", R1, Rd)
+            T2 = np.einsum("nij,nj->ni", R1, Td) + T1
+        else:
+            R2 = np.einsum("nij,njk->nik", Rd, R1)
+            T2 = Td + T1
+
+        restored_so3 = self._matrix_to_so3_batch(R2)
+        restored = np.concatenate([T2, restored_so3], axis=1).reshape(original_shape)
+        return restored.astype(np.float32)
+
     @staticmethod
     def _so3_to_matrix_batch(so3: np.ndarray) -> np.ndarray:
         so3 = np.asarray(so3, dtype=np.float32).reshape(-1, 2, 3)
@@ -203,12 +339,14 @@ class StateActionTransform:
         self,
         state_batch: np.ndarray,
         actions_batch: np.ndarray,
+        *,
+        inverse: bool = False,
     ) -> tuple[np.ndarray, np.ndarray]:
-        # TODO: extend to convert (state, actions) into torso/world frames once the dataset
-        # supplies the necessary transformation matrices.
-        if self.state_axis == "torso":
-            raise ValueError("Torso state axis is not supported yet.")
-        return state_batch, actions_batch
+        if self.state_axis == "base":
+            return state_batch, actions_batch
+        elif self.state_axis == "torso": #TODO: implement torso coordinate transforms
+            raise ValueError(f"Torso coordinate transforms are not supported yet.")
+
 
 
 class BaseProcessor:
@@ -484,3 +622,37 @@ class BaseProcessor:
             return state_batch, actions_batch
 
         return action_transform.apply(state_batch, actions_batch)
+
+    @staticmethod
+    def _select_and_pad_valid_dims(
+        batch: np.ndarray | None,
+        valid_ranges: dict[str, tuple[int, int]],
+        *,
+        max_dim: int,
+    ) -> np.ndarray | None:
+        if batch is None:
+            return None
+
+        batch = np.asarray(batch, dtype=np.float32, copy=False)
+        segments: list[np.ndarray] = []
+
+        for start, end in valid_ranges.values():
+            if end > batch.shape[-1]:
+                raise ValueError(f"valid_action range {(start, end)} exceeds batch dimension {batch.shape[-1]}.")
+            segments.append(batch[..., start:end])
+
+        if segments:
+            selected = np.concatenate(segments, axis=-1)
+        else:
+            selected = np.empty((*batch.shape[:-1], 0), dtype=np.float32)
+
+        current_dim = selected.shape[-1]
+        if current_dim > max_dim:
+            raise ValueError(f"Selected dimension {current_dim} exceeds max_action_dim={max_dim}.")
+
+        if current_dim < max_dim:
+            pad_width = [(0, 0)] * selected.ndim
+            pad_width[-1] = (0, max_dim - current_dim)
+            selected = np.pad(selected, pad_width, mode="constant", constant_values=0.0)
+
+        return selected.astype(np.float32, copy=False)

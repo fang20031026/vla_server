@@ -21,28 +21,12 @@ class DataConfig:
     repo_id_list: list[str] = dataclasses.field(default_factory=list)
     # custom dataset_root like /share_space/data/right_arm_pick_place_lerobot_so3_30hz_250118/lerobot_so3_data_30hz/
     dataset_root: str = dataclasses.field(default_factory=str)
-    # Contains precomputed normalization stats. If None, normalization will not be performed.
-    norm_stats: dict[str, _transforms.NormStats] | None = None
     # Per-dataset train split ratios
     train_ratios: list[float] = dataclasses.field(default_factory=list)
-    # Used to adopt the inputs from a dataset specific format to a common format
-    # which is expected by the data transforms.
-    repack_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
-    # Data transforms, typically include robot specific transformations. Will be applied
-    # before the data is normalized. See `model.Observation` and `model.Actions` to learn about the
-    # normalized data.
-    data_transforms: _transforms.Group = dataclasses.field(default_factory=_transforms.Group)
-
-    # If true, will use quantile normalization. Otherwise, normal z-score normalization will be used.
-    use_quantile_norm: bool = False
-
     # If true, disable remote syncing and only use local files
     local_files_only: bool = False
-
     # Action configuration
-    action_type: str = dataclasses.field(default="delta_so3")
-    action_range: tuple[int, int] = dataclasses.field(default=(0, 31))
-
+    action_key: str = dataclasses.field(default="cartesian_so3_dict.cartesian_pose_command")
     # Optional skip frames to reduce redundancy
     skip_frames: int = dataclasses.field(default=0)
 
@@ -54,53 +38,7 @@ class GroupFactory(Protocol):
     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
         """Create a group."""
 
-# @dataclasses.dataclass(frozen=True)
-# class ModelTransformFactory(GroupFactory):
-#     """Creates model transforms for standard models."""
 
-#     def __call__(self, model_config: PretrainedConfig) -> _transforms.Group:
-#         match model_config.model_type:
-#             case "pi0" | "pi05" | "pi0_small" | "dual_system":
-#                 return _transforms.Group(
-#                     inputs=[
-#                         # _transforms.ResizeImages(224, 224),
-#                         # _transforms.ConvertImageToFloat(0, 255, -1, 1),
-#                         # _transforms.ConvertHWCToCHW(),
-#                     ],
-#                 )
-#             case "rynnec_with_expert" | "wall_x":
-#                 return _transforms.Group(
-#                     inputs=[
-#                         _transforms.ResizeImages(180, 320),
-#                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
-#                         _transforms.ConvertHWCToCHW(),
-#                     ],
-#                 )
-#             case "rynnec-infer":
-#                 return _transforms.Group(
-#                     inputs=[
-#                         # image processing used in inference
-#                         _transforms.ResizeImages(180, 320),
-#                         _transforms.ConvertImageToFloat(0, 255, 0, 1),
-#                         _transforms.ConvertHWCToCHW(),
-#                     ],
-#                 )
-#             case "rdt2vq" | "rdt2fm":
-#                 return _transforms.Group(
-#                     inputs=[
-#                         _transforms.ResizeImages(384, 384),
-#                         _transforms.RerangeGripper(0.0, 100.0, 0.088, 0.0),
-#                     ],
-#                     outputs=[
-#                         _transforms.RerangeGripper(0.088, 0.0, 0.0, 100.0),
-#                     ],
-#                 )
-#             case "vla_adapter":
-#                 return _transforms.Group(
-#                     inputs=[
-#                         _transforms.ResizeImages(224, 224),
-#                     ],
-#                 )
             
 
 @dataclasses.dataclass(frozen=True)
@@ -109,30 +47,13 @@ class DataConfigFactory(abc.ABC):
     base_config: tyro.conf.Suppress[DataConfig | None] = None
 
     @abc.abstractmethod
-    def create(self, norm_stats_path: pathlib.Path | None, model_config: PretrainedConfig) -> DataConfig:
+    def create(self, model_config: PretrainedConfig) -> DataConfig:
         """Create a data config.
 
         Args:
             norm_stats_path: Path to a serialized norm_stats.json to load, or None to skip.
             model_config: The policy config influencing transforms.
         """
-
-    def create_base_config(self, norm_stats_path: pathlib.Path) -> DataConfig:
-        return dataclasses.replace(
-            self.base_config or DataConfig(),
-            norm_stats=self._load_norm_stats(norm_stats_path),
-        )
-
-    def _load_norm_stats(self, norm_stats_path: pathlib.Path) -> dict[str, _transforms.NormStats] | None:
-        try:
-            logging.info(f"norm_stats_path: {norm_stats_path}")
-            logging.info(f"repo_id_list: {self.repo_id_list}")
-            norm_stats = _normalize.deserialize_json(norm_stats_path.read_text())
-            return norm_stats
-        except Exception as e:
-            logging.warning(colored(f"Norm stats not found in {norm_stats_path}, skipping.", "red", attrs=["bold"]))
-        return None
-
 
 @dataclasses.dataclass(frozen=True)
 class LerobotAstribotDataconfig(DataConfigFactory):
@@ -156,56 +77,7 @@ class LerobotAstribotDataconfig(DataConfigFactory):
 
     @override
     def create(self, norm_stats_path: pathlib.Path | None, model: PretrainedConfig) -> DataConfig:
-        if self.action_type not in ["joints", "delta_joints", "so3", "delta_so3"]:
-            raise ValueError(f"Invalid action type: {self.action_type}, should be one of [joints, delta_joints, so3, delta_so3]")
 
-        if self.repack_transforms is not None:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(self.repack_transforms),
-                ],
-            )
-        else:
-            repack_transforms = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(
-                        {
-                            "images": {
-                                "head": "images_dict.head.rgb",
-                                "left wrist": "images_dict.left.rgb",
-                                "right wrist": "images_dict.right.rgb",
-                            },
-
-                            "state": "joints_dict.joints_position_state",
-                            "actions": "joints_dict.joints_position_command",
-                            "prompt": "prompt",
-                        }
-                    )
-                ]
-        )
-        if self.data_transforms is not None:
-            print("use custom data_transforms")
-
-        data_transforms = self.data_transforms or _transforms.Group(
-            inputs=[_transforms.AstribotS1Inputs(action_dim=model.max_action_dim, action_range=self.action_range)],
-            outputs=[_transforms.AstribotS1Outputs(action_range=self.action_range)],
-        )
-
-        # Use delta joint actions
-        # if self.action_type == "delta_joints":
-        #     delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (7, -1, 24)
-        #     data_transforms = data_transforms.push(
-        #         inputs=[_transforms.DeltaActions(delta_action_mask)],
-        #         outputs=[_transforms.AbsoluteActions(delta_action_mask)],
-        #     )
-        # # Use delta so3 actions
-        # elif self.action_type == "delta_so3":
-        #     delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (9, 9, 1, 9, 1, 5)
-        #     data_transforms = data_transforms.push(
-        #         inputs=[_transforms.DeltaActions_so3(delta_action_mask)],
-        #         outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
-        #     )
-        
         if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
             train_ratios = [1.0] * len(self.repo_id_list)
         else:

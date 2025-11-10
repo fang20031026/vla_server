@@ -1,15 +1,14 @@
 import os
-import logging
 import math
-import pathlib
-import numpy as np
+import logging
 import importlib
+import numpy as np
+import dataclasses
 from torch.utils.data import Dataset, ConcatDataset
 from typing import Sequence, SupportsIndex, Any, List, Dict
 
 from transformers import PretrainedConfig
 import vla.datasets.lerobot_dataset.transforms as _transforms
-from vla.utils import normalize as _normalize
 
 LEROBOT_DATASET_MODULES = {
     "v16": "lerobot.common.datasets.lerobot_dataset_v16",
@@ -22,24 +21,25 @@ def _resolve_lerobot_dataset(version: str):
         raise ValueError(f"Invalid dataset version: {version}")
     return importlib.import_module(module)
 
-def _get_lerobot_dataset_config(
-    robot_datasets: List[Dict[str, Any]],
-    assets_base_dir: str,
-    model_config: PretrainedConfig,
-):
-    """
-    Get the lerobot dataset config.
-    """
-    data_config = []
-    for robot_dataset in robot_datasets:
-        dataset_name = robot_dataset["dataset_name"]
-        norm_stats_path = pathlib.Path(assets_base_dir) / dataset_name / "norm_stats.json"
-        if dataset_name == "astribot":
-            from vla.datasets.lerobot_dataset.config import LerobotAstribotDataconfig
-            data_config.append(LerobotAstribotDataconfig(**robot_dataset).create(norm_stats_path=norm_stats_path, model=model_config))
-        else:
-            raise ValueError(f"Invalid dataset type: {dataset_name}")
-    return data_config
+@dataclasses.dataclass(frozen=True)
+class DataConfig:
+    dataset_name: str = dataclasses.field(default="astribot")
+    lerobot_version: str = dataclasses.field(default="v20")
+    # List of dataset subfolders to be loaded and merged
+    repo_id_list: list[str] = dataclasses.field(default_factory=list)
+    # custom dataset_root like /share_space/data/right_arm_pick_place_lerobot_so3_30hz_250118/lerobot_so3_data_30hz/
+    dataset_root: str = dataclasses.field(default_factory=str)
+    # Per-dataset train split ratios
+    train_ratios: list[float] = dataclasses.field(default_factory=list)
+    # If true, disable remote syncing and only use local files
+    local_files_only: bool = False
+    # Action configuration
+    action_key: str = dataclasses.field(default="cartesian_so3_dict.cartesian_pose_command")
+    # Optional skip frames to reduce redundancy
+    skip_frames: int = dataclasses.field(default=0)
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
 
 class TransformedDataset(Dataset):
     def __init__(self, dataset: Dataset, transforms: Sequence[_transforms.DataTransformFn]):
@@ -73,8 +73,9 @@ class VlaDataset(Dataset):
         self.assets_base_dir = assets_base_dir
         self.skip_norm = skip_norm
         if robot_datasets is not None:
-            self.robot_datasets = robot_datasets
-            self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.assets_base_dir, self.model_config)
+            self.data_config = []
+            for robot_dataset in robot_datasets:
+                self.data_config.append(DataConfig(**robot_dataset))
             self.action_dataset, self.dataset_names, self.eval_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
         self.num_frames = self.get_num_frames()
         self.num_episodes = self.get_num_episodes()
@@ -124,33 +125,12 @@ class VlaDataset(Dataset):
                     eval_repo_id_list.append("/".join(folder.split("/")[-2:]))
                     eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
 
-            # 2. chocie action type (joint or so3)
-            if "so3" in data_config.action_type:
-                if "cartesian_so3_dict.cartesian_pose_command" in dataset_meta.names:
-                    action_key = "cartesian_so3_dict.cartesian_pose_command"
-                else:
-                    raise ValueError("Could not find the action key: cartesian_so3_dict.cartesian_pose_command  in the dataset.")
-            else:
-                if "joints_dict.joints_position_command" in dataset_meta.names:
-                    action_key = "joints_dict.joints_position_command"
-                else:
-                    raise ValueError("Could not find the action key: joints_dict.joints_position_command  in the dataset.")
-
             # 3. create multi lerobot dataset
-            if self.model_config.model_type == "dual_system":
-                delta_timestamps = {
-                    "slow": {action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]},
-                    "fast": {action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size_fast)]},
-                }
-                delta_step = self.model_config.delta_step
-            else:
-                delta_timestamps = {action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]}
-
+            delta_timestamps = {data_config.action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]}
 
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
                 delta_timestamps=delta_timestamps,
-                # delta_step=delta_step,   #TODO only use in dual system, remove in other models
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
@@ -160,36 +140,12 @@ class VlaDataset(Dataset):
             )
 
             logging.info(f"{data_config.dataset_name} lerobot dataset total frames num: {dataset.num_frames}")
-
-            # 4. use the LeRobot dataset task to define the prompt.
-            dataset = TransformedDataset(dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
-
-            # 5. if using cross-embodied, pad the action with info
-            # if model_config.using_cross_embodied:
-            #     dataset = TransformedDataset(dataset, [_transforms.ActionIsPad(info_dict, action_key)])
-            
-            # 6. prepare dataset for model input
-            transforms_list = [
-                *data_config.repack_transforms.inputs,
-                *data_config.data_transforms.inputs,
-            ]
-            if not self.skip_norm:
-                norm_stats = {}
-                if data_config.norm_stats is None:
-                    raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
-                norm_stats = data_config.norm_stats
-                logging.info(f"{data_config.dataset_name} normalization stats: {_normalize.serialize_json(norm_stats)}")
-                logging.info(f"use_quantiles: {data_config.use_quantile_norm}")
-                transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
-
-            dataset = TransformedDataset(dataset, transforms_list)
             datasets.append(dataset)
 
             if len(eval_repo_id_list) > 0:
                 eval_dataset = lerobot_dataset.MultiLeRobotDataset(
                     eval_repo_id_list,
                     delta_timestamps=delta_timestamps,
-                    # delta_step=delta_step,  #TODO only use in dual system, remove in other models
                     local_files_only=data_config.local_files_only,
                     root=data_config.dataset_root,
                     episodes=eval_episodes_dict,
@@ -197,8 +153,6 @@ class VlaDataset(Dataset):
                     # use_coarse_task=model_config.use_coarse_task,
                     # replace_state_with_action=model_config.replace_state_with_action
                 )
-                eval_dataset = TransformedDataset(eval_dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
-                eval_dataset = TransformedDataset(eval_dataset, transforms_list)
                 eval_datasets.append(eval_dataset)
 
             dataset_skip_frames.append(data_config.skip_frames + 1)

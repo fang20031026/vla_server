@@ -442,6 +442,8 @@ class Pi05Model(PreTrainedModel):
 
             img_emb = self._apply_checkpoint(image_embed_func, img)
 
+            # img_emb = img_emb[:, 48:208] # TODO: if use full image, remove this line
+            
             bsize, num_img_embs = img_emb.shape[:2]
 
             embs.append(img_emb)

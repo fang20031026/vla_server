@@ -675,6 +675,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
                 for cam in image_keys:
                     item[cam] = self.image_transforms(item[cam])
 
+        item["prompt"] = self.meta.tasks[item["task_index"].item()]
         return item
 
     def __repr__(self):
