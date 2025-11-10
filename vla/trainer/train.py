@@ -62,8 +62,6 @@ def train(cfgs, is_main):
     # 4. create dataset
     dataset = VlaDataset(
         robot_datasets=data_args.robot_datasets,
-        assets_base_dir=data_args.assets_base_dir,
-        skip_norm=data_args.skip_norm,
         model_config=model.config
     )
     

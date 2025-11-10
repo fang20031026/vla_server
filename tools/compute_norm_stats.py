@@ -7,6 +7,7 @@ import argparse
 import importlib
 import numpy as np
 import multiprocessing as mp
+
 from pathlib import Path
 from torch.utils.data import Dataset
 from transformers import HfArgumentParser
@@ -14,7 +15,7 @@ from transformers import HfArgumentParser
 import vla.utils.normalize as normalize
 from vla.datasets.lerobot_dataset.config import LerobotNormDataconfig
 from vla.trainer.config import DataArguments, ModelArguments, CustomTrainingArguments
-from vla.datasets.dataset import TransformedDataset, LEROBOT_DATASET_MODULES
+from vla.datasets.dataset import TransformedDataset, LEROBOT_DATASET_MODULES, Dataconfig
 
 def _resolve_lerobot_dataset(version: str):
     module = LEROBOT_DATASET_MODULES.get(version)

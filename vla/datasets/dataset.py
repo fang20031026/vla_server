@@ -4,11 +4,9 @@ import logging
 import importlib
 import numpy as np
 import dataclasses
-from torch.utils.data import Dataset, ConcatDataset
-from typing import Sequence, SupportsIndex, Any, List, Dict
-
+from typing import Any, List, Dict
 from transformers import PretrainedConfig
-import vla.datasets.lerobot_dataset.transforms as _transforms
+from torch.utils.data import Dataset, ConcatDataset
 
 LEROBOT_DATASET_MODULES = {
     "v16": "lerobot.common.datasets.lerobot_dataset_v16",
@@ -33,30 +31,13 @@ class DataConfig:
     train_ratios: list[float] = dataclasses.field(default_factory=list)
     # If true, disable remote syncing and only use local files
     local_files_only: bool = False
-    # Action configuration
-    action_key: str = dataclasses.field(default="cartesian_so3_dict.cartesian_pose_command")
+    # Delta_timestamps configuration
+    delta_timestamps: dict[str, (int, int)] = dataclasses.field(default_factory=dict)
     # Optional skip frames to reduce redundancy
     skip_frames: int = dataclasses.field(default=0)
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
-
-class TransformedDataset(Dataset):
-    def __init__(self, dataset: Dataset, transforms: Sequence[_transforms.DataTransformFn]):
-        self._dataset = dataset
-        self._transform = _transforms.compose(transforms)
-
-    def __getitem__(self, index: SupportsIndex) -> Any:
-        return self._transform(self._dataset[index])
-
-    def __len__(self) -> int:
-        return len(self._dataset)
-        
-    def __getattr__(self, name):
-        # check if the attribute is pickle related special attributes
-        if name.startswith('__') and name.endswith('__'):
-            raise AttributeError(f"'{self.__class__.__name__}' object has no attribute '{name}'")
-        return getattr(self._dataset, name)
 
 class VlaDataset(Dataset):
     """
@@ -65,13 +46,9 @@ class VlaDataset(Dataset):
     def __init__(
         self,
         model_config: PretrainedConfig,
-        assets_base_dir: str = None,
         robot_datasets: List[Dict[str, Any]] = None,
-        skip_norm: bool = False,
     ):
         self.model_config = model_config
-        self.assets_base_dir = assets_base_dir
-        self.skip_norm = skip_norm
         if robot_datasets is not None:
             self.data_config = []
             for robot_dataset in robot_datasets:
@@ -87,8 +64,6 @@ class VlaDataset(Dataset):
         dataset_skip_frames = []
         for data_config in self.data_config:
             assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
-            tasks_list = []
-            info_dict = {}
             train_episodes_dict = {}
             eval_repo_id_list = []
             eval_episodes_dict = {}
@@ -96,8 +71,12 @@ class VlaDataset(Dataset):
             dataset_names.append(data_config.dataset_name)
             # 0. check dataset version
             lerobot_dataset = _resolve_lerobot_dataset(data_config.lerobot_version)
+            if data_config.train_ratios is None or len(data_config.train_ratios) < len(data_config.repo_id_list):
+                train_ratios = [1.0] * len(data_config.repo_id_list)
+            else:
+                train_ratios = data_config.train_ratios
             
-            # 1. load dataset metadata to read prompts and info
+            # 1. load dataset metadata to split train and eval episodes
             for idx, folder in enumerate(data_config.repo_id_list):
                 sub_dataset_root = os.path.join(data_config.dataset_root, folder)
                 logging.info(f"[data set {idx}]: root path {sub_dataset_root}")
@@ -107,15 +86,13 @@ class VlaDataset(Dataset):
                     root=sub_dataset_root,
                     local_files_only=data_config.local_files_only
                 )
-                tasks_list.append(dataset_meta.tasks)
-                info_dict["/".join(folder.split("/")[-2:])] = dataset_meta.info
 
                 epi_num = dataset_meta.total_episodes
                 logging.info(f"[data set {idx}]: total episode num: {epi_num}")
 
                 # train val split
                 total_result = np.arange(epi_num)
-                train_ratio = data_config.train_ratios[idx]
+                train_ratio = train_ratios[idx]
                 train_choice_idx = np.random.choice(epi_num, int(epi_num * train_ratio), replace=False)
                 eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
                 train_choice = np.sort(total_result[train_choice_idx]).tolist()
@@ -126,7 +103,9 @@ class VlaDataset(Dataset):
                     eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
 
             # 3. create multi lerobot dataset
-            delta_timestamps = {data_config.action_key: [t / dataset_meta.fps for t in range(self.model_config.chunk_size)]}
+            delta_timestamps = {}
+            for key, (delta_step, num_frames) in data_config.delta_timestamps.items():
+                delta_timestamps[key] = [t * delta_step / dataset_meta.fps for t in range(num_frames)]
 
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,
