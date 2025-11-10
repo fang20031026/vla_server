@@ -18,7 +18,7 @@ import websockets.frames
 import websockets.sync.client
 from typing_extensions import override
 
-from serving import base_policy as _base_policy
+from serving.policy import BasePolicy
 from serving import msgpack_numpy
 
 
@@ -27,7 +27,7 @@ class WebsocketPolicyServer:
 
     def __init__(
         self,
-        policy: _base_policy.BasePolicy,
+        policy: BasePolicy,
         host: str = "0.0.0.0",
         port: int = 8000,
         metadata: dict | None = None,
@@ -78,7 +78,7 @@ class WebsocketPolicyServer:
                 raise
 
 
-class WebsocketClientPolicy(_base_policy.BasePolicy):
+class WebsocketClientPolicy(BasePolicy):
     """Implements the Policy interface by communicating with a server over websocket."""
 
     def __init__(self, host: str = "0.0.0.0", port: int = 8000) -> None:

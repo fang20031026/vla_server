@@ -8,7 +8,7 @@ import multiprocessing as mp
 from multiprocessing.shared_memory import SharedMemory
 
 from . import msgpack_numpy
-from . import base_policy as _base_policy
+from .policy import BasePolicy
 
 mp_lock = mp.Lock()
 HEAD_IMG_SIZE = (3, 224, 224)   # 假设头部图像尺寸为 224x224x3
@@ -174,7 +174,7 @@ class SubAndPubWorker(mp.Process):
 
 class WebsocketPolicyServerAsynchronous:
 
-    def __init__(self, policy: _base_policy.BasePolicy, host: str = "0.0.0.0", port: int = 8000) -> None:
+    def __init__(self, policy: BasePolicy, host: str = "0.0.0.0", port: int = 8000) -> None:
         self._policy = policy
         
         # 共享内存缓冲区（假设图像尺寸为 640x480x3 的 uint8 数组）
@@ -252,7 +252,7 @@ class WebsocketPolicyServerAsynchronous:
             else:
                 time.sleep(0.001)
 
-class BasePolicy(_base_policy.BasePolicy):
+class BasePolicy(BasePolicy):
     def __init__(self):
         pass
 

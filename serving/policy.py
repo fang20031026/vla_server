@@ -1,20 +1,28 @@
+import json
 import os
+import logging
 import random
 import numpy as np
 import torch
 import time
 import cv2
-from typing import Any, TypeAlias, Dict, Any
-from collections.abc import Sequence
-from serving import base_policy as _base_policy
+import abc
+from pathlib import Path
+from typing import Any, Dict
 from typing_extensions import override
-from vla.datasets.lerobot_dataset import transforms as _transforms
-from vla.utils.tree import tree_map
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
 from transformers import AutoModel, AutoProcessor
 
-BasePolicy: TypeAlias = _base_policy.BasePolicy
+from vla.trainer.processor_factory import get_processor
+
+class BasePolicy(abc.ABC):
+    @abc.abstractmethod
+    def infer(self, obs: Dict) -> Dict:
+        """Infer actions from observations."""
+
+    def reset(self) -> None:
+        """Reset the policy to its initial state."""
+        pass
+
 
 def _env_flag(var_name: str, default: bool = False) -> bool:
     v = os.getenv(var_name)
@@ -46,14 +54,10 @@ class Policy(BasePolicy):
         processor: AutoProcessor,
         *,
         seed: int = 0,
-        transforms: Sequence[_transforms.DataTransformFn] = (),
-        output_transforms: Sequence[_transforms.DataTransformFn] = (),
         metadata: dict[str, Any] | None = None,
     ):
         self._model = model
         self._processor = processor
-        self._input_transform = _transforms.compose(transforms)
-        self._output_transform = _transforms.compose(output_transforms)
         self._metadata = metadata or {}
         self._device = next(model.parameters()).device
         model.eval()
@@ -68,19 +72,13 @@ class Policy(BasePolicy):
     def infer_wo_transform(self, obs: dict) -> dict:  # type: ignore[misc]
         return self._infer(obs, apply_input_transform=False)
 
-    def _infer(self, obs: dict, *, apply_input_transform: bool) -> dict:
-        inputs = tree_map(lambda x: x, obs)
-        if apply_input_transform:
-            inputs = self._input_transform(inputs)
-        state = inputs.get("state", None)
-
-        if not isinstance(inputs, (list, tuple)):
-            inputs = (inputs,)
+    def _infer(self, obs: dict) -> dict:
+        state = obs.get("state", None)
+        if not isinstance(obs, (list, tuple)):
+            obs = (obs,)
         
-        batched_inputs = tree_map(
-            lambda x: x.to(self._device, non_blocking=True) if isinstance(x, torch.Tensor) else x,
-            self._processor(inputs),
-        )
+        batched_inputs = self._processor(obs)
+
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)
@@ -88,19 +86,6 @@ class Policy(BasePolicy):
 
         outputs = {"state": state, "actions": actions}
 
-        def unbatch_to_numpy(x: Any) -> Any:
-            if isinstance(x, torch.Tensor):
-                x = x.detach().cpu()
-                if x.dtype in (torch.bfloat16, torch.float16):
-                    # numpy lacks native support for these low precision dtypes
-                    x = x.to(dtype=torch.float32)
-                if x.dim() > 0:
-                    x = x[0]
-                return x.numpy()
-            return x
-
-        outputs = tree_map(unbatch_to_numpy, outputs)
-        outputs = self._output_transform(outputs)
         return outputs
 
     def _generate_mock_observation(self) -> Dict[str, Any]:
@@ -137,48 +122,35 @@ class Policy(BasePolicy):
         with torch.no_grad():
             obs = self._generate_mock_observation()
             for _ in range(3):
-                outputs = self._infer(obs, apply_input_transform=True)
+                outputs = self._infer(obs)
         print(f"finish warm up model")
 
     @property
     def metadata(self) -> dict[str, Any]:
         return self._metadata
 
-class Observation(BaseModel):
-    data: dict
-
-def create_server(policy: Policy, host: str = "0.0.0.0", port: int = 8000):
-    app = FastAPI(title="Policy Server")
+def create_trained_policy(
+    checkpoint_dir: Path | str,
+    *,
+    attn_implementation: str = "flash_attention_2",
+    torch_dtype: torch.dtype = torch.bfloat16,
+):
+    logging.info("Loading model...")
+    model = AutoModel.from_pretrained(
+        checkpoint_dir,
+        attn_implementation=attn_implementation,
+        torch_dtype=torch_dtype,
+        device_map="auto",
+    )
     
-    def jsonify(x: Any) -> Any:
-        return x.tolist() if isinstance(x, np.ndarray) else x
+    with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
+        extra_args = json.load(f)
+        processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
 
-    @app.post("/infer")
-    async def infer(obs: Observation):
-        try:
-            result = policy.infer(obs.data)
-            return tree_map(jsonify, result)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+    processor_args["phase"] = "eval"
+    processor = get_processor(model_type=model.config.model_type, **processor_args)
     
-    @app.post("/infer_wo_transform")
-    async def infer_wo_transform(obs: Observation):
-        try:
-            result = policy.infer_wo_transform(obs.data)
-            return tree_map(jsonify, result)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
-    
-    @app.get("/metadata")
-    async def get_metadata():
-        return policy.metadata
-    
-    return app
-
-def run_server(policy: Policy, host: str = "0.0.0.0", port: int = 8000):
-    app = create_server(policy, host, port)
-    import uvicorn
-    uvicorn.run(app, host=host, port=port)
-
-if __name__ == "__main__":
-    pass
+    return Policy(
+        model,
+        processor,
+    )

@@ -4,7 +4,8 @@ import socket
 import tyro
 from serving import websocket_policy
 from serving.websocket_policy_server_asynchronous import WebsocketPolicyServerAsynchronous
-from serving import policy_factory as _policy_factory
+from serving import create_trained_policy
+import torch
 
 
 @dataclasses.dataclass
@@ -29,8 +30,8 @@ class Args:
 
 def create_policy(args: Args):
     """Create a policy from the given arguments."""
-    return _policy_factory.create_trained_policy(
-        args.checkpoint, attn_implementation=args.attn_implementation, default_prompt=args.default_prompt
+    return create_trained_policy(
+        args.checkpoint, attn_implementation=args.attn_implementation, torch_dtype=torch.bfloat16
     )
 
 
