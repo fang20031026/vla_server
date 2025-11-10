@@ -1,8 +1,214 @@
 import math
+import pathlib
+from dataclasses import dataclass
+import numpy as np
 import torch
 import torch.nn.functional as F
-from typing import Tuple, Any, List
+from typing import Tuple, Any, List, TypeAlias, Sequence, Dict, Literal, Optional
 from torchvision.transforms import v2 as T
+
+from vla.utils import normalize as _normalize
+
+NormStats: TypeAlias = _normalize.NormStats
+StatsBundle: TypeAlias = Dict[str, NormStats]
+StatsMap: TypeAlias = Dict[str, StatsBundle]
+
+
+@dataclass(frozen=True)
+class _MaskSegment:
+    start: int
+    stop: int
+    active: bool
+
+    @property
+    def length(self) -> int:
+        return self.stop - self.start
+
+    @property
+    def slice(self) -> slice:
+        return slice(self.start, self.stop)
+
+
+@dataclass(frozen=True)
+class _MaskInfo:
+    bool_mask: np.ndarray
+    segments: tuple[_MaskSegment, ...]
+    total_dims: int
+
+
+class StateActionTransform:
+    """Helper that applies configurable action/state transforms in-place."""
+
+    def __init__(
+        self,
+        mode: Literal["delta_joints", "delta_so3", "absolute"],
+        mask: tuple[int, ...] | None,
+        *,
+        state_axis: Literal["base", "torso"] = "base",
+        action_axis: Literal["self", "state"] = "self",
+    ) -> None:
+        if mode not in {"delta_joints", "delta_so3", "absolute"}:
+            raise ValueError(f"Unsupported transform mode: {mode}, expected one of {'delta_joints', 'delta_so3', 'absolute'}")
+        if state_axis not in {"base", "torso"}:
+            raise ValueError(f"Unsupported state axis: {state_axis}, expected one of {'base', 'torso'}")
+        if action_axis not in {"self", "state"}:
+            raise ValueError(f"Unsupported action axis: {action_axis}, expected one of {'self', 'state'}")
+
+        self.mode = mode
+        self.state_axis = state_axis
+        self.action_axis = action_axis
+
+        if mode == "absolute":
+            self._mask_info = None
+            return
+
+        if mask is None:
+            raise ValueError("delta_action_mask must be provided when action_mode requires delta conversion.")
+
+        self._mask_info = self._prepare_mask_info(mask)
+
+    def apply(
+        self,
+        state_batch: np.ndarray | None,
+        actions_batch: np.ndarray | None,
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        if self.mode == "absolute" or actions_batch is None:
+            return state_batch, actions_batch
+
+        if state_batch is None:
+            raise ValueError("State batch is required to apply delta action transforms.")
+
+        state_batch = np.asarray(state_batch, dtype=np.float32, copy=False)
+        actions_batch = np.asarray(actions_batch, dtype=np.float32, copy=False)
+
+        state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch)
+
+        self._apply_delta_batch(
+            state_batch,
+            actions_batch,
+            self._mask_info,
+            mode=self.mode,
+            axis=self.action_axis,
+        )
+
+        return state_batch, actions_batch
+
+    # --- mask helpers ---
+    def _prepare_mask_info(self, mask: tuple[int, ...]) -> _MaskInfo:
+        result: list[bool] = []
+        for dim in mask:
+            if dim > 0:
+                result.extend([True] * dim)
+            elif dim < 0:
+                result.extend([False] * (-dim))
+        bool_mask = np.array(result, dtype=bool)
+        segments: list[_MaskSegment] = []
+        start = 0
+        for value in mask:
+            length = abs(value)
+            stop = start + length
+            segments.append(_MaskSegment(start, stop, value > 0))
+            start = stop
+        return _MaskInfo(bool_mask=bool_mask, segments=tuple(segments), total_dims=bool_mask.shape[0])
+
+    # --- delta action transforms ---
+    def _apply_delta_batch(
+        self,
+        state_batch: np.ndarray,
+        actions_batch: np.ndarray,
+        mask_info: _MaskInfo,
+        *,
+        mode: Literal["delta_joints", "delta_so3"],
+        axis: Literal["self", "state"],
+    ) -> None:
+        for segment in mask_info.segments:
+            if not segment.active:
+                continue
+            seg_slice = segment.slice
+            if mode == "delta_so3" and segment.length == 9:
+                state_segment = np.asarray(state_batch[..., seg_slice], dtype=np.float32, copy=False)
+                actions_segment = np.asarray(actions_batch[..., seg_slice], dtype=np.float32, copy=False)
+                delta_segment = self._compute_delta_so3_block(
+                    state_segment,
+                    actions_segment,
+                    axis=axis,
+                )
+                actions_batch[..., seg_slice] = delta_segment
+            else:
+                active_state = state_batch[..., seg_slice]
+                reference = np.asarray(active_state, dtype=np.float32, copy=False)
+                while reference.ndim < actions_batch[..., seg_slice].ndim:
+                    reference = reference[..., np.newaxis, :]
+                if reference.shape != actions_batch[..., seg_slice].shape:
+                    reference = np.broadcast_to(reference, actions_batch[..., seg_slice].shape)
+                actions_batch[..., seg_slice] -= reference
+
+    def _compute_delta_so3_block(
+        self,
+        state_block: np.ndarray,
+        actions_block: np.ndarray,
+        *,
+        axis: Literal["self", "state"],
+    ) -> np.ndarray:
+        state_aligned = np.asarray(state_block, dtype=np.float32, copy=False)
+        if state_aligned.shape != actions_block.shape:
+            while state_aligned.ndim < actions_block.ndim:
+                state_aligned = state_aligned[..., np.newaxis, :]
+            if state_aligned.shape != actions_block.shape:
+                state_aligned = np.broadcast_to(state_aligned, actions_block.shape)
+        original_shape = actions_block.shape
+        state_flat = state_aligned.reshape(-1, 9)
+        actions_flat = actions_block.reshape(-1, 9)
+
+        T1 = state_flat[:, :3]
+        R1 = self._so3_to_matrix_batch(state_flat[:, 3:])
+        T2 = actions_flat[:, :3]
+        R2 = self._so3_to_matrix_batch(actions_flat[:, 3:])
+
+        if axis == "self":
+            R1_T = np.transpose(R1, (0, 2, 1))
+            Rd = np.einsum("nij,njk->nik", R1_T, R2)
+            Td = np.einsum("nij,nj->ni", R1_T, (T2 - T1))
+        else:  # state frame
+            R1_T = np.transpose(R1, (0, 2, 1))
+            Rd = np.einsum("nij,njk->nik", R2, R1_T)
+            Td = T2 - T1
+
+        delta_so3 = self._matrix_to_so3_batch(Rd)
+        delta = np.concatenate([Td, delta_so3], axis=1).reshape(original_shape)
+        return delta.astype(np.float32)
+
+    @staticmethod
+    def _so3_to_matrix_batch(so3: np.ndarray) -> np.ndarray:
+        so3 = np.asarray(so3, dtype=np.float32).reshape(-1, 2, 3)
+        eps = 1e-8
+        r1 = so3[:, 0]
+        r2 = so3[:, 1]
+        r1_norm = np.linalg.norm(r1, axis=1, keepdims=True)
+        r2_norm = np.linalg.norm(r2, axis=1, keepdims=True)
+        r1_unit = r1 / np.maximum(r1_norm, eps)
+        r2_unit = r2 / np.maximum(r2_norm, eps)
+        r3 = np.cross(r1_unit, r2_unit)
+        r3_norm = np.linalg.norm(r3, axis=1, keepdims=True)
+        r3_unit = r3 / np.maximum(r3_norm, eps)
+        matrix = np.stack((r1_unit, r2_unit, r3_unit), axis=1)
+        return matrix
+
+    @staticmethod
+    def _matrix_to_so3_batch(matrix: np.ndarray) -> np.ndarray:
+        matrix = np.asarray(matrix, dtype=np.float32).reshape(-1, 3, 3)
+        return matrix[:, :2, :].reshape(-1, 6)
+
+    def _convert_coordinate_frames(
+        self,
+        state_batch: np.ndarray,
+        actions_batch: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        # TODO: extend to convert (state, actions) into torso/world frames once the dataset
+        # supplies the necessary transformation matrices.
+        if self.state_axis == "torso":
+            raise ValueError("Torso state axis is not supported yet.")
+        return state_batch, actions_batch
 
 
 class BaseProcessor:
@@ -97,3 +303,184 @@ class BaseProcessor:
         for cam_key, cam_cfg in image_augmentation.items():
             transforms[cam_key] = self._build_transform_from_config(cam_cfg)
         return transforms
+
+    def _load_normalization_stats(
+        self,
+        normalization_base_path: str,
+        normalization_dataset_names: List[str],
+        share_normalization_stats: bool,
+    ) -> dict[str, NormStats]:
+        base_path = pathlib.Path(normalization_base_path)
+
+        target_names = (
+            [normalization_dataset_names[0]] if share_normalization_stats else normalization_dataset_names
+        )
+
+        normalization_stats: dict[str, Any] = {}
+        for name in target_names:
+            norm_stats_path = base_path / name / "norm_stats.json"
+            if not norm_stats_path.exists():
+                raise FileNotFoundError(f"Normalization stats not found at: {norm_stats_path}, please run `tools/compute_norm_stats.py --config-path=<your-config-path>` to compute the normalization stats.")
+            raw_stats = _normalize.deserialize_json(norm_stats_path.read_text())
+            normalization_stats[name] = self._sanitize_norm_stats(raw_stats)
+
+        return normalization_stats
+
+    def _sanitize_norm_stats(self, stats_map: Dict[str, NormStats]) -> Dict[str, NormStats]:
+        sanitized: Dict[str, NormStats] = {}
+        eps = 1e-6
+        for key, stats in stats_map.items():
+            std = stats.std.astype(np.float32)
+            std = np.where(std == 0.0, eps, std)
+            q01 = stats.q01.astype(np.float32) if stats.q01 is not None else None
+            q99 = stats.q99.astype(np.float32) if stats.q99 is not None else None
+            if q01 is not None and q99 is not None:
+                scale = q99 - q01
+                need_fix = scale == 0.0
+                if np.any(need_fix):
+                    q99 = np.where(need_fix, q01 + eps, q99)
+            sanitized[key] = NormStats(mean=stats.mean.astype(np.float32), std=std, q01=q01, q99=q99)
+        return sanitized
+
+    def _normalize(self, x, stats: NormStats, mode: Literal["mean_std", "quantile"]):
+        if mode == "mean_std":
+            std = stats.std.astype(np.float32)
+            std = np.where(std == 0.0, 1e-6, std)
+            return ((x - stats.mean) / std).astype(np.float32)
+        if mode == "quantile":
+            assert stats.q01 is not None
+            assert stats.q99 is not None
+            scale = (stats.q99 - stats.q01).astype(np.float32)
+            scale = np.where(scale == 0.0, 1e-6, scale)
+            return (((x - stats.q01) / scale) * 2.0 - 1.0).astype(np.float32)
+        raise ValueError(f"Unsupported normalization mode: {mode}")
+
+    def _normalize_batch(self, x, stats: NormStats, mode: Literal["mean_std", "quantile"]):
+        x = np.asarray(x, dtype=np.float32, copy=False)
+        if mode == "mean_std":
+            return ((x - stats.mean) / stats.std).astype(np.float32)
+        if mode == "quantile":
+            assert stats.q01 is not None
+            assert stats.q99 is not None
+            return (((x - stats.q01) / (stats.q99 - stats.q01)) * 2.0 - 1.0).astype(np.float32)
+        raise ValueError(f"Unsupported normalization mode: {mode}")
+
+    def _normalize_field_batch(
+        self,
+        batch: np.ndarray,
+        field: str,
+        instances: Sequence[Dict[str, Any]],
+        *,
+        stats_map: StatsMap | None,
+        shared_stats: StatsBundle | None,
+        mode: Literal["mean_std", "quantile", "none"],
+    ) -> np.ndarray:
+        batch = np.asarray(batch, dtype=np.float32, copy=False)
+
+        if stats_map is None or mode == "none":
+            return batch
+
+        if shared_stats is not None:
+            stats = shared_stats.get(field)
+            if stats is None:
+                raise KeyError(f"Shared normalization stats for field `{field}` not found.")
+            return self._normalize_batch(batch, stats, mode)
+
+        normalized = batch.copy()
+        index_groups: Dict[str, List[int]] = {}
+
+        for idx, instance in enumerate(instances):
+            dataset_name = instance.get("dataset_name")
+            if dataset_name is None:
+                raise KeyError("Missing `dataset_name` in instance; unable to select normalization stats.")
+            index_groups.setdefault(dataset_name, []).append(idx)
+
+        for dataset_name, indices in index_groups.items():
+            stats_bundle = stats_map.get(dataset_name)
+            if stats_bundle is None:
+                raise KeyError(f"Normalization stats for dataset `{dataset_name}` not found.")
+            stats = stats_bundle.get(field)
+            if stats is None:
+                raise KeyError(f"Normalization stats for field `{field}` not found in dataset `{dataset_name}`.")
+            normalized_subset = self._normalize_batch(normalized[indices], stats, mode)
+            normalized[indices] = normalized_subset
+
+        return normalized
+
+    def _unnormalize_batch(self, x, stats: NormStats, mode: Literal["mean_std", "quantile"]):
+        x = np.asarray(x, dtype=np.float32, copy=False)
+        if mode == "mean_std":
+            return x * stats.std + stats.mean
+        elif mode == "quantile":
+            assert stats.q01 is not None
+            assert stats.q99 is not None
+            return ((x + 1.0) / 2.0) * (stats.q99 - stats.q01) + stats.q01
+        else:
+            raise ValueError(f"Unsupported normalization mode: {mode}, expected one of {'mean_std', 'quantile'}")
+
+    def _unnormalize_actions_batch(
+        self,
+        batch: np.ndarray,
+        instances: Sequence[Dict[str, Any]] | None,
+        *,
+        stats_map: Dict[str, Dict[str, NormStats]] | None,
+        shared_stats: Dict[str, NormStats] | None,
+        mode: Literal["mean_std", "quantile", "none"],
+    ) -> np.ndarray:
+        batch = np.asarray(batch, dtype=np.float32, copy=False)
+
+        if stats_map is None or mode == "none":
+            return batch
+
+        if shared_stats is not None:
+            stats = shared_stats.get("actions")
+            if stats is None:
+                raise KeyError(f"Shared normalization stats for actions not found.")
+            return self._unnormalize_batch(batch, stats, mode)
+
+        unnormalized = batch.copy()
+        groups = self._group_indices_by_dataset(instances or [])
+        if not groups:
+            groups = {"__all__": list(range(batch.shape[0]))}
+
+        for dataset_name, indices in groups.items():
+            stats_bundle = self._get_stats_bundle(stats_map, dataset_name)
+            if stats_bundle is None:
+                continue
+            stats = stats_bundle.get("actions")
+            if stats is None:
+                continue
+            unnormalized_subset = self._unnormalize_batch(unnormalized[indices], stats, mode)
+            unnormalized[indices] = unnormalized_subset
+
+        return unnormalized
+
+    def _build_action_transform(
+        self,
+        action_mode: Literal["delta_so3", "delta_joints", "absolute"],
+        delta_action_mask: tuple[int, ...] | None,
+        *,
+        state_axis: Literal["base", "torso"] = "base",
+        action_axis: Literal["self", "state"] = "self",
+    ) -> Optional[StateActionTransform]:
+        if action_mode == "absolute":
+            return None
+
+        return StateActionTransform(
+            action_mode,
+            delta_action_mask,
+            state_axis=state_axis,
+            action_axis=action_axis,
+        )
+
+    def _apply_action_mode(
+        self,
+        state_batch: np.ndarray | None,
+        actions_batch: np.ndarray | None,
+        *,
+        action_transform: Optional[StateActionTransform],
+    ) -> tuple[np.ndarray | None, np.ndarray | None]:
+        if actions_batch is None or action_transform is None:
+            return state_batch, actions_batch
+
+        return action_transform.apply(state_batch, actions_batch)

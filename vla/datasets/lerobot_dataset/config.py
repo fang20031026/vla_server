@@ -192,19 +192,19 @@ class LerobotAstribotDataconfig(DataConfigFactory):
         )
 
         # Use delta joint actions
-        if self.action_type == "delta_joints":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (7, -1, 24)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions(delta_action_mask)],
-            )
-        # Use delta so3 actions
-        elif self.action_type == "delta_so3":
-            delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (9, 9, 1, 9, 1, 5)
-            data_transforms = data_transforms.push(
-                inputs=[_transforms.DeltaActions_so3(delta_action_mask)],
-                outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
-            )
+        # if self.action_type == "delta_joints":
+        #     delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (7, -1, 24)
+        #     data_transforms = data_transforms.push(
+        #         inputs=[_transforms.DeltaActions(delta_action_mask)],
+        #         outputs=[_transforms.AbsoluteActions(delta_action_mask)],
+        #     )
+        # # Use delta so3 actions
+        # elif self.action_type == "delta_so3":
+        #     delta_action_mask = tuple(self.delta_action_mask) if self.delta_action_mask is not None else (9, 9, 1, 9, 1, 5)
+        #     data_transforms = data_transforms.push(
+        #         inputs=[_transforms.DeltaActions_so3(delta_action_mask)],
+        #         outputs=[_transforms.AbsoluteActions_so3(delta_action_mask)],
+        #     )
         
         if self.train_ratios is None or len(self.train_ratios) < len(self.repo_id_list):
             train_ratios = [1.0] * len(self.repo_id_list)

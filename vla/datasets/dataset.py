@@ -75,12 +75,13 @@ class VlaDataset(Dataset):
         if robot_datasets is not None:
             self.robot_datasets = robot_datasets
             self.data_config = _get_lerobot_dataset_config(self.robot_datasets, self.assets_base_dir, self.model_config)
-            self.action_dataset, self.eval_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
+            self.action_dataset, self.dataset_names, self.eval_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
         self.num_frames = self.get_num_frames()
         self.num_episodes = self.get_num_episodes()
 
     def load_lerobot_dataset(self):
         datasets = []
+        dataset_names = []
         eval_datasets = []
         dataset_skip_frames = []
         for data_config in self.data_config:
@@ -91,6 +92,7 @@ class VlaDataset(Dataset):
             eval_repo_id_list = []
             eval_episodes_dict = {}
 
+            dataset_names.append(data_config.dataset_name)
             # 0. check dataset version
             lerobot_dataset = _resolve_lerobot_dataset(data_config.lerobot_version)
             
@@ -157,7 +159,7 @@ class VlaDataset(Dataset):
                 # replace_state_with_action=model_config.replace_state_with_action
             )
 
-            logging.info(f"{data_config.type} lerobot dataset total frames num: {dataset.num_frames}")
+            logging.info(f"{data_config.dataset_name} lerobot dataset total frames num: {dataset.num_frames}")
 
             # 4. use the LeRobot dataset task to define the prompt.
             dataset = TransformedDataset(dataset, [_transforms.PromptFromMutiLeRobotTask(tasks_list)])
@@ -176,7 +178,7 @@ class VlaDataset(Dataset):
                 if data_config.norm_stats is None:
                     raise ValueError("Normalization stats not found. Make sure to run `tools/compute_norm_stats.py --config-path=<your-config-path>`.")
                 norm_stats = data_config.norm_stats
-                logging.info(f"{data_config.type} normalization stats: {_normalize.serialize_json(norm_stats)}")
+                logging.info(f"{data_config.dataset_name} normalization stats: {_normalize.serialize_json(norm_stats)}")
                 logging.info(f"use_quantiles: {data_config.use_quantile_norm}")
                 transforms_list.append(_transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm))
 
@@ -202,7 +204,7 @@ class VlaDataset(Dataset):
             dataset_skip_frames.append(data_config.skip_frames + 1)
 
         eval_datasets = ConcatDataset(eval_datasets) if len(eval_datasets) > 0 else None
-        return datasets, eval_datasets, dataset_skip_frames
+        return datasets, dataset_names, eval_datasets, dataset_skip_frames
 
     def get_num_frames(self):
         num_frames = 0
@@ -226,6 +228,6 @@ class VlaDataset(Dataset):
             dataset_length = math.ceil(len(dataset) / self.dataset_skip_frames[idx])
             if index < dataset_length:
                 data_dict = dataset[index * self.dataset_skip_frames[idx]]
-                return data_dict
+                return {**data_dict, "dataset_name": self.dataset_names[idx]}
             index -= dataset_length
         raise IndexError("Index out of range")

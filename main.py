@@ -45,10 +45,13 @@ def main(args):
     cfgs.setdefault("output_dir", str(repo_root / "outputs"))
     cfgs.setdefault("assets_base_dir", str(repo_root / "assets"))
     cfgs.setdefault("run_name", task_name)
+    cfgs.setdefault("processor_kwargs", {})
+    cfgs["processor_kwargs"].setdefault("normalization_base_path", str(repo_root / "assets"))
     cfgs["output_dir"] = f"{cfgs['output_dir']}/{task_name}"
     cfgs["logging_dir"] = cfgs["output_dir"]
     cfgs["assets_base_dir"] = f"{cfgs['assets_base_dir']}/{task_name}"
-    
+    cfgs["processor_kwargs"]["normalization_base_path"] = f"{cfgs['processor_kwargs']['normalization_base_path']}/{task_name}"
+
     # resume from checkpoint
     cfgs["resume_from_checkpoint"] = args.resume_from_checkpoint
     if args.resume_from_checkpoint == "latest":
