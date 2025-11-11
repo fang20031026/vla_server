@@ -14,7 +14,7 @@ from transformers.models.qwen2.tokenization_qwen2_fast import Qwen2TokenizerFast
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 
-from vla.trainer.processor_factory import register_processor
+from vla.trainer.vla_trainer import register_processor
 
 IGNORE_INDEX = -100
 NUM_TOKENS = 64

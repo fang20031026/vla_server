@@ -5,7 +5,6 @@ import importlib
 import numpy as np
 import dataclasses
 from typing import Any, List, Dict
-from transformers import PretrainedConfig
 from torch.utils.data import Dataset, ConcatDataset
 
 LEROBOT_DATASET_MODULES = {

@@ -7,17 +7,6 @@
 - WebSocket/HTTP 推理服务与客户端工具
 
 ## 🛠️ 环境与安装
-
-### 依赖
-详见 `pyproject.toml`，关键依赖包括：
-- torch>=2.4.1
-- transformers==4.53.2
-- accelerate==1.10.1
-- deepspeed==0.18.0
-- timm==1.0.20
-- fastapi==0.116.1, websockets>=15.0.1
-- decord, ffmpeg-python, scipy, sentencepiece, pyyaml 等
-
 ### 安装步骤
 ```bash
 # Conda env Python 3.11+
@@ -25,15 +14,20 @@ conda create -y -n vla_framework python==3.11
 conda activate vla_framework
 
 # install vla-framework
+git clone https://gitlab.astribot.com/xavier/vla-perception.git
+git checkout v0.2.0
+
 cd vla-framework
 pip install -e .
 
 # flash_attention_2
 pip install flash-attn --no-build-isolation
-
 # 从whl安装可以节省编译时间，选择合适的whl下载
 https://github.com/Dao-AILab/flash-attention/releases
 pip install xxx.whl
+
+# replace transformer
+cp -r third_parts/transformers_replace your_conda_path/envs/vla-framework/lib/python3.11/site-packages/transformers/
 ```
 
 ## 📂 目录结构

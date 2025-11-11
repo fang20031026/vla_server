@@ -9,7 +9,7 @@ from vla.utils.BaseProcessor import (
     _DEFAULT_KEY_MAPPING,
     _DEFAULT_VALID_ACTION,
 )
-from vla.trainer.processor_factory import register_processor
+from vla.trainer.vla_trainer import register_processor
 
 _STATE_DIGITIZE_BINS = np.linspace(-1.0, 1.0, 257, dtype=np.float32)[:-1]
 

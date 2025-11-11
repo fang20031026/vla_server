@@ -1,3 +1,4 @@
+import inspect
 import time
 import torch
 import numpy as np
@@ -17,6 +18,56 @@ from transformers.trainer_utils import (
 from transformers.utils import (
     is_torch_xla_available,
 )
+
+registry: dict[str, type] = {}
+
+def register_processor(name: str):
+    def decorator(cls):
+        if name in registry:
+            raise ValueError(f"Processor {name} already registered")
+        registry[name] = cls
+        return cls
+    return decorator
+
+def create_processor(model_type: str, **kwargs):
+    try:
+        processor_cls = registry[model_type]
+    except KeyError:
+        raise ValueError(
+            f"Processor {model_type} not registered, available options: {list(registry)}"
+        ) from None
+
+    signature = inspect.signature(processor_cls.__init__)
+    bound = signature.bind_partial(None, **kwargs)
+    bound.apply_defaults()
+    init_arguments = {
+        name: value
+        for name, value in bound.arguments.items()
+        if name not in {"self", "args", "kwargs"}
+    }
+
+    processor = processor_cls(**kwargs)
+
+    def _sanitize(value):
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            return value
+        if isinstance(value, dict):
+            return {k: _sanitize(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_sanitize(v) for v in value]
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        if isinstance(value, torch.Tensor):
+            return value.detach().cpu().tolist()
+        return str(value)
+
+    collected_args = {}
+    for name, default_value in init_arguments.items():
+        attr_value = getattr(processor, name, default_value)
+        collected_args[name] = _sanitize(attr_value)
+
+    processor._init_args = collected_args
+    return processor
 
 if is_torch_xla_available():
     import torch_xla.core.xla_model as xm

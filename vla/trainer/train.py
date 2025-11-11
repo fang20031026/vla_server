@@ -1,6 +1,6 @@
 import os
 import logging
-from vla import models
+
 from transformers import (
     HfArgumentParser,
     AutoConfig,
@@ -9,6 +9,7 @@ from transformers import (
 )
 from transformers.utils import logging as hf_logging
 from transformers.trainer_callback import ProgressCallback
+
 from . import (
     DataArguments,
     ModelArguments,
@@ -16,10 +17,11 @@ from . import (
     ExtraInfoSaveCallback,
     LoggingProgressCallback,
     BEMACallback,
-    get_processor,
+    create_processor,
     VlaTrainer,
 )
 
+from vla import models
 from vla.datasets import VlaDataset
 from vla.utils.utils import format_big_number
 
@@ -53,7 +55,8 @@ def train(cfgs, is_main):
     # temp use factory to create processor
     if is_main:
         logging.info(f"Creating processor")
-    processor = get_processor(model.config.model_type, **model_args.processor_kwargs)
+    processor = create_processor(model.config.model_type, **model_args.processor_kwargs)
+    processor_init_args = getattr(processor, "_init_args", None)
     # try:
     #     processor = AutoProcessor.from_pretrained(model_args.processor_name_or_path, **model_args.processor_kwargs)
     # except Exception as e:
@@ -87,7 +90,7 @@ def train(cfgs, is_main):
     trainer.add_callback(LoggingProgressCallback())
     trainer.add_callback(ExtraInfoSaveCallback(
         data_args=data_args,
-        processor_args={**model_args.processor_kwargs},
+        processor_args=processor_init_args if processor_init_args is not None else {**model_args.processor_kwargs},
     ))
 
     if training_args.bema_enabled:

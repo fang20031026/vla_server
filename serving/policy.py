@@ -64,15 +64,7 @@ class Policy(BasePolicy):
         set_seed(seed)
         self._warm_up_model()
 
-    @override
-    def infer(self, obs: dict) -> dict:  # type: ignore[misc]
-        return self._infer(obs, apply_input_transform=True)
-
-    @override
-    def infer_wo_transform(self, obs: dict) -> dict:  # type: ignore[misc]
-        return self._infer(obs, apply_input_transform=False)
-
-    def _infer(self, obs: dict) -> dict:
+    def infer(self, obs: dict) -> dict:
         state = obs.get("state", None)
         if not isinstance(obs, (list, tuple)):
             obs = (obs,)
@@ -122,7 +114,7 @@ class Policy(BasePolicy):
         with torch.no_grad():
             obs = self._generate_mock_observation()
             for _ in range(3):
-                outputs = self._infer(obs)
+                outputs = self.infer(obs)
         print(f"finish warm up model")
 
     @property

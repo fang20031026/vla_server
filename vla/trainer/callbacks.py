@@ -1,10 +1,10 @@
 import os
 import json
-import time
 import shutil
 import torch
 import logging
 from pathlib import Path
+import numpy as np
 from transformers import (
     TrainerCallback, 
     ProgressCallback,
@@ -131,15 +131,21 @@ class ExtraInfoSaveCallback(TrainerCallback):
         """serialize extra_args object"""
         if extra_args is None:
             return None
-        try:
-            # try to convert extra_args to dictionary
-            if hasattr(extra_args, '__dict__'):
-                return extra_args.__dict__
-            elif hasattr(extra_args, 'to_dict'):
-                return extra_args.to_dict()
-        except Exception as e:
-            logging.error(f"error serializing data_args: {e}")
-            return {"error": f"Failed to serialize data_args: {str(e)}"}
+        if isinstance(extra_args, (str, int, float, bool)):
+            return extra_args
+        if isinstance(extra_args, dict):
+            return {k: self._serialize_args(v) for k, v in extra_args.items()}
+        if isinstance(extra_args, (list, tuple)):
+            return [self._serialize_args(v) for v in extra_args]
+        if isinstance(extra_args, np.ndarray):
+            return extra_args.tolist()
+        if isinstance(extra_args, torch.Tensor):
+            return extra_args.detach().cpu().tolist()
+        if hasattr(extra_args, "to_dict"):
+            return self._serialize_args(extra_args.to_dict())
+        if hasattr(extra_args, "__dict__"):
+            return self._serialize_args(vars(extra_args))
+        return str(extra_args)
 
 class BEMACallback(TrainerCallback):
     # docstyle-ignore

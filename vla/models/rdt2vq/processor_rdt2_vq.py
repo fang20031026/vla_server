@@ -4,6 +4,9 @@ from PIL import Image
 from typing import Dict, Sequence
 from transformers import AutoProcessor, ProcessorMixin, BatchFeature
 
+from vla.trainer.vla_trainer import register_processor
+
+@register_processor("rdt2vq")
 class RDT2VQProcessor(ProcessorMixin):
     attributes = ["vlprocessor"]
     vlprocessor_class = "Qwen2_5_VLProcessor"

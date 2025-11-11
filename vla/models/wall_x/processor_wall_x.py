@@ -2,7 +2,7 @@ import torch
 from typing import Sequence, Dict, ClassVar, List, Optional, Union, Tuple, Any
 from transformers import ProcessorMixin, AutoProcessor, BatchFeature
 
-from vla.trainer.processor_factory import register_processor
+from vla.trainer.vla_trainer import register_processor
 
 CAMERA_NAME_MAPPING = {
     "head": "front view",

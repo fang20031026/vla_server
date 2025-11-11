@@ -4,7 +4,9 @@ from PIL import Image
 from typing import Dict, Sequence
 from transformers import AutoProcessor, PretrainedConfig, ProcessorMixin, BatchFeature
 from third_parts.rdt2 import LinearNormalizer
+from vla.trainer.vla_trainer import register_processor
 
+@register_processor("rdt2fm")
 class RDT2FMProcessorConfig(PretrainedConfig):
     model_type = "rdt2fm_processor"
     def __init__(
