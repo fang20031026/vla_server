@@ -18,8 +18,7 @@ import torch
 from tqdm import tqdm
 import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
 from serving import websocket_policy as _websocket_client_policy
-import vla.datasets.lerobot_dataset.transforms as _transforms
-from vla.datasets.dataset import TransformedDataset
+
 
 PERCEPTION_ROBOT = False
 PERCEPTION_ROBOT_NEW = False
@@ -145,18 +144,14 @@ def create_openloop_datasets(dataset_root: str, chunk_size: int):
     
     print(f"Total frames: {dataset.num_frames}")
     
-    dataset = TransformedDataset(dataset, [_transforms.PromptFromMutiLeRobotTask([dataset_meta.tasks])])
-    
     return dataset
 
 def process_batch(data):
     batch = {}
     # rgb
-    batch['images'] = {
-        'cam_high': data["images_dict.head.rgb"].numpy(),         
-        'cam_left_wrist': data["images_dict.left.rgb"].numpy(),   
-        'cam_right_wrist': data["images_dict.right.rgb"].numpy(),
-    }
+    batch['cam_high'] = data["images_dict.head.rgb"].numpy()
+    batch['cam_left_wrist'] = data["images_dict.left.rgb"].numpy()
+    batch['cam_right_wrist'] = data["images_dict.right.rgb"].numpy()
 
     batch['state'] = data["cartesian_so3_dict.cartesian_pose_state"].numpy()
     # batch['state'] = data["joints_dict.joints_position_state"].numpy()
@@ -199,7 +194,6 @@ if __name__ == '__main__':
 
     for i in tqdm(range(num_samples)):
         batch = dataset[i]
-        print('batch keys', batch.keys())
         obs, gt = process_batch(batch)
         gt = gt[:, 0:31]
         # print('gt', gt)

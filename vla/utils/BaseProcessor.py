@@ -593,6 +593,27 @@ class BaseProcessor:
 
         return unnormalized
 
+    def _group_indices_by_dataset(
+        self,
+        instances: Sequence[Dict[str, Any]],
+    ) -> Dict[str, List[int]]:
+        groups: Dict[str, List[int]] = {}
+        for idx, instance in enumerate(instances):
+            dataset_name = instance.get("dataset_name", "__all__")
+            groups.setdefault(dataset_name, []).append(idx)
+        return groups
+
+    @staticmethod
+    def _get_stats_bundle(
+        stats_map: Dict[str, Dict[str, NormStats]] | None,
+        dataset_name: str,
+    ) -> Dict[str, NormStats] | None:
+        if stats_map is None:
+            return None
+        if dataset_name in stats_map:
+            return stats_map[dataset_name]
+        return stats_map.get("__all__")
+
     def _build_action_transform(
         self,
         action_mode: Literal["delta_so3", "delta_joints", "absolute"],

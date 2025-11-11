@@ -7,12 +7,13 @@ import torch
 import time
 import cv2
 import abc
+from vla import models
 from pathlib import Path
 from typing import Any, Dict
 from typing_extensions import override
 from transformers import AutoModel, AutoProcessor
-
-from vla.trainer.processor_factory import get_processor
+from torch.utils._pytree import tree_map
+from vla.trainer.vla_trainer import create_processor
 
 class BasePolicy(abc.ABC):
     @abc.abstractmethod
@@ -66,47 +67,58 @@ class Policy(BasePolicy):
 
     def infer(self, obs: dict) -> dict:
         state = obs.get("state", None)
+        if obs.get("dataset_name", None) is None:
+            obs["dataset_name"] = "astribot"
         if not isinstance(obs, (list, tuple)):
             obs = (obs,)
         
         batched_inputs = self._processor(obs)
+        def move_to_device(value):
+            if isinstance(value, torch.Tensor):
+                return value.to(self._device, non_blocking=True)
+            if isinstance(value, dict):
+                return {k: move_to_device(v) for k, v in value.items()}
+            if isinstance(value, (list, tuple)):
+                return type(value)(move_to_device(v) for v in value)
+            return value
 
+        batched_inputs = move_to_device(batched_inputs.data)
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)
             actions = self._processor.post_process(actions)
 
-        outputs = {"state": state, "actions": actions}
+        outputs = {"state": state, "actions": actions[0]}
 
         return outputs
 
     def _generate_mock_observation(self) -> Dict[str, Any]:
         obs = {}
-        head = np.zeros((3, 720, 1280)) / 255
-        left = np.zeros((3, 360, 640)) / 255
-        right = np.zeros((3, 360, 640)) / 255
-
-        head = cv2.resize(np.transpose(head, (1, 2, 0)), (320, 180))
-        head = np.transpose(head, (2, 0, 1)).astype(np.float32)
-
-        left = cv2.resize(np.transpose(left, (1, 2, 0)), (320, 180))
-        left = np.transpose(left, (2, 0, 1)).astype(np.float32)
-
-        right = cv2.resize(np.transpose(right, (1, 2, 0)), (320, 180))
-        right = np.transpose(right, (2, 0, 1)).astype(np.float32)
+        head = torch.zeros((3, 180, 320), dtype=torch.float32).numpy()
+        left = torch.zeros((3, 180, 320), dtype=torch.float32).numpy()
+        right = torch.zeros((3, 180, 320), dtype=torch.float32).numpy()
 
 
-        obs['state'] = np.zeros(24).astype(np.float32)
-        obs['images'] = {
-            'cam_high': head,         
-            'cam_left_wrist': left,   
-            'cam_right_wrist': right,
-        } 
-        
+        state_dim = 32
+        valid_action_ranges = getattr(self._processor, "valid_action", None)
+        if isinstance(valid_action_ranges, dict) and valid_action_ranges:
+            try:
+                state_dim = max(end for _, end in valid_action_ranges.values())
+            except Exception:
+                state_dim = getattr(self._processor, "max_action_dim", state_dim)
+        else:
+            state_dim = getattr(self._processor, "max_action_dim", state_dim)
+
+        obs['state'] = np.zeros(state_dim, dtype=np.float32)
+        obs['cam_high'] =  head         
+        obs['cam_left_wrist'] = left   
+        obs['cam_right_wrist'] = right 
+
         # 生成模拟prompt
         prompt = f"Move to position 1"
         obs['prompt'] = prompt
         obs['timestamp'] = time.time()
+        obs['dataset_name'] = "astribot"
         return obs
 
     def _warm_up_model(self):
@@ -140,7 +152,8 @@ def create_trained_policy(
         processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
 
     processor_args["phase"] = "eval"
-    processor = get_processor(model_type=model.config.model_type, **processor_args)
+    processor_args["normalization_base_path"] = Path(checkpoint_dir) / "extra_args" / "assets"
+    processor = create_processor(model_type=model.config.model_type, **processor_args)
     
     return Policy(
         model,

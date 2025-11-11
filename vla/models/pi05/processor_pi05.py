@@ -155,7 +155,11 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             ### process images ###
             if key in reverse_images_key:
                 canonical_key = reverse_images_key[key]
-                image_batch = torch.stack([instance[key] for instance in instances], axis=0)
+                image_batch = torch.stack([
+                        torch.from_numpy(np.array(img, copy=True)) if isinstance(img, np.ndarray) else img
+                        for img in (instance[key] for instance in instances)],
+                    dim=0,
+                )
                 target_size = self.image_resolution.get(
                     canonical_key,
                     self.image_resolution.get(

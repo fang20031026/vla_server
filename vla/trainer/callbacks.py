@@ -96,20 +96,22 @@ class ExtraInfoSaveCallback(TrainerCallback):
         logging.info(f"extra data saved in {save_path}")
 
         # copy assets to checkpoint
-        data_args_dict = self._serialize_args(self.data_args)
-        if not data_args_dict or 'assets_base_dir' not in data_args_dict:
-            logging.warning("assets_base_dir not found, skipping assets copy")
-            return
-        assets_base_dir = data_args_dict['assets_base_dir']
-        if not os.path.exists(assets_base_dir):
-            logging.warning(f"assets_base_dir not found: {assets_base_dir}")
+        processor_args_dict = self._serialize_args(self.processor_args)
+        if not processor_args_dict or 'normalization_base_path' not in processor_args_dict:
+            logging.warning("normalization_base_path not found in processor args, skipping normalization stats copy")
             return
 
-        asserts_dir = os.path.join(output_dir, 'assets')
-        os.makedirs(asserts_dir, exist_ok=True)
+        normalization_base_path = processor_args_dict['normalization_base_path']
 
-        self._copy_directory_contents(assets_base_dir, asserts_dir)
-        logging.info(f"assets copied in {asserts_dir}")
+        if not os.path.exists(normalization_base_path):
+            logging.warning(f"normalization_base_path not found: {normalization_base_path}")
+            return
+
+        normalization_dir = os.path.join(output_dir, 'assets')
+        os.makedirs(normalization_dir, exist_ok=True)
+
+        self._copy_directory_contents(normalization_base_path, normalization_dir)
+        logging.info(f"normalization stats copied in {normalization_dir}")
 
     def _copy_directory_contents(self, src_dir, dst_dir):
         """recursively copy directory contents"""

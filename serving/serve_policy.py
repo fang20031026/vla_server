@@ -4,7 +4,7 @@ import socket
 import tyro
 from serving import websocket_policy
 from serving.websocket_policy_server_asynchronous import WebsocketPolicyServerAsynchronous
-from serving import create_trained_policy
+from serving.policy import create_trained_policy
 import torch
 
 

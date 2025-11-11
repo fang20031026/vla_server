@@ -7,7 +7,7 @@ from torch import Tensor
 from torch import nn
 import torch.nn.functional as F  # noqa: N812
 
-from typing import Literal, Optional, Callable
+from typing import Literal, List, Optional, Callable
 
 from transformers import PreTrainedModel, GemmaForCausalLM, PaliGemmaForConditionalGeneration
 from transformers.models.auto import CONFIG_MAPPING
@@ -544,8 +544,8 @@ class Pi0Model(PreTrainedModel):
 
     def forward(
         self,
-        images: torch.Tensor,
-        image_masks: torch.BoolTensor,
+        images: List[torch.Tensor],
+        image_masks: List[torch.BoolTensor],
         state: torch.Tensor,
         actions: torch.Tensor,
         input_ids: torch.Tensor,
@@ -619,8 +619,8 @@ class Pi0Model(PreTrainedModel):
     @torch.no_grad()
     def predict_actions(
         self,
-        images: torch.Tensor,
-        image_masks: torch.BoolTensor,
+        images: List[torch.Tensor],
+        image_masks: List[torch.BoolTensor],
         state: torch.Tensor,
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,

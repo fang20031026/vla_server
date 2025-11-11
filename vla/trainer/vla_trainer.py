@@ -48,8 +48,11 @@ def create_processor(model_type: str, **kwargs):
 
     processor = processor_cls(**kwargs)
 
+    def _is_simple(value):
+        return isinstance(value, (str, int, float, bool, type(None)))
+
     def _sanitize(value):
-        if isinstance(value, (str, int, float, bool)) or value is None:
+        if _is_simple(value):
             return value
         if isinstance(value, dict):
             return {k: _sanitize(v) for k, v in value.items()}
@@ -63,8 +66,19 @@ def create_processor(model_type: str, **kwargs):
 
     collected_args = {}
     for name, default_value in init_arguments.items():
+        provided = name in kwargs
         attr_value = getattr(processor, name, default_value)
-        collected_args[name] = _sanitize(attr_value)
+        serialized = _sanitize(attr_value)
+
+        if (
+            not provided
+            and not _is_simple(attr_value)
+            and isinstance(serialized, str)
+            and not isinstance(attr_value, str)
+        ):
+            serialized = _sanitize(default_value)
+
+        collected_args[name] = serialized
 
     processor._init_args = collected_args
     return processor
