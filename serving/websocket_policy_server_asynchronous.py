@@ -206,11 +206,9 @@ class WebsocketPolicyServerAsynchronous:
     def run_infer(self):
         last_obs_timestamp = None
         obs_dict = {
-            "images": {
-                "cam_high": None,
-                "cam_left_wrist": None,
-                "cam_right_wrist": None
-            },
+            "cam_high": None,
+            "cam_left_wrist": None,
+            "cam_right_wrist": None,
             "obs_timestamp": None
         }
         while True:
@@ -234,9 +232,9 @@ class WebsocketPolicyServerAsynchronous:
                 last_obs_timestamp = obs_timestamp[0]
                 # obs_dict["obs_timestamp"] = obs_timestamp[0]
                 obs_dict["state"] = obs_state.reshape(-1)  # 假设状态是一个一维数组
-                obs_dict["images"]["cam_high"] = obs_head.reshape(HEAD_IMG_SIZE)
-                obs_dict["images"]["cam_left_wrist"] = obs_left.reshape(LEFT_IMG_SIZE)
-                obs_dict["images"]["cam_right_wrist"] = obs_right.reshape(RIGHT_IMG_SIZE)
+                obs_dict["cam_high"] = obs_head.reshape(HEAD_IMG_SIZE)
+                obs_dict["cam_left_wrist"] = obs_left.reshape(LEFT_IMG_SIZE)
+                obs_dict["cam_right_wrist"] = obs_right.reshape(RIGHT_IMG_SIZE)
 
                 if USE_PROMPT:
                     prompt_str = bytes(obs_prompt).decode('utf-8').split('\0')[0]
