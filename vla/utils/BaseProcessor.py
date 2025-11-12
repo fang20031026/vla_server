@@ -466,7 +466,7 @@ class BaseProcessor:
             if not norm_stats_path.exists():
                 raise FileNotFoundError(f"Normalization stats not found at: {norm_stats_path}, please run `tools/compute_norm_stats.py --config-path=<your-config-path>` to compute the normalization stats.")
             raw_stats = _normalize.deserialize_json(norm_stats_path.read_text())
-            logging.info(f"Loaded normalization stats for dataset {name}:\n {json.dumps(raw_stats, indent=4, ensure_ascii=False)}")
+            logging.info(f"Loaded normalization stats for dataset {name}:\n {_normalize.serialize_json(raw_stats)}")
             normalization_stats[name] = self._sanitize_norm_stats(raw_stats)
 
         return normalization_stats
