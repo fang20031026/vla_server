@@ -21,7 +21,7 @@ from . import (
     VlaTrainer,
 )
 
-from vla import models
+from vla.models import ensure_model_registered
 from vla.datasets import VlaDataset
 from vla.utils.utils import format_big_number
 
@@ -29,6 +29,8 @@ def train(cfgs, is_main):
     # 1. prepare args for model, data and training
     parser = HfArgumentParser((ModelArguments, DataArguments, CustomTrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
+
+    ensure_model_registered(model_args.model_name_or_path)
 
     # 2. create model
     if os.path.exists(model_args.model_name_or_path):
@@ -55,8 +57,7 @@ def train(cfgs, is_main):
         )
         model = AutoModel.from_config(
             config,
-            attn_implementation=model_args.attn_implementation,
-            torch_dtype="auto"
+            attn_implementation=model_args.attn_implementation or "flash_attention_2",
         )
         if is_main:
             logging.info(f"Created model from config and train from scratch")

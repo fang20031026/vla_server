@@ -604,7 +604,6 @@ class Pi05Model(PreTrainedModel):
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
-        num_steps: int = 10
         ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
         device = state.device
@@ -629,7 +628,7 @@ class Pi05Model(PreTrainedModel):
             use_cache=True,
         )
 
-        dt = -1.0 / num_steps
+        dt = -1.0 / self.config.denoise_num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise

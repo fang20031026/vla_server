@@ -4,6 +4,7 @@ import torch
 import numpy as np
 from transformers.trainer import logger, Trainer
 from torch.utils.data import DataLoader
+from collections import defaultdict
 from typing import Optional, List
 from transformers.integrations.deepspeed import deepspeed_init
 from transformers.trainer_pt_utils import (
@@ -14,6 +15,7 @@ from transformers.trainer_utils import (
     EvalLoopOutput,
     denumpify_detensorize,
     has_length,
+    SaveStrategy,
 )
 from transformers.utils import (
     is_torch_xla_available,
@@ -89,12 +91,50 @@ if is_torch_xla_available():
 class VlaTrainer(Trainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.loss_dict = defaultdict(float)
 
     def train(self, *args, **kwargs):
         super().train(*args, **kwargs)
 
     def evaluate(self, *args, **kwargs):
         super().evaluate(*args, **kwargs)
+
+    def _maybe_log_save_evaluate(
+            self, tr_loss, grad_norm, model, trial, epoch, ignore_keys_for_eval, start_time, learning_rate=None
+        ):
+            if self.control.should_log and self.state.global_step > self._globalstep_last_logged:
+                import ipdb; ipdb.set_trace()
+                if is_torch_xla_available():
+                    xm.mark_step()
+                logs: dict[str, float] = {}
+                # all_gather + mean() to get average loss over all processes
+                tr_loss_scalar = self._nested_gather(tr_loss).mean().item()
+                # reset tr_loss to zero
+                tr_loss -= tr_loss
+                logs["loss"] = round(tr_loss_scalar / (self.state.global_step - self._globalstep_last_logged), 4)
+                # 加入对新的loss的输出
+                for l_name, l_value in self.loss_dict.items():
+                    logs[l_name] = round(l_value / (self.state.global_step - self._globalstep_last_logged), 4)
+                    self.loss_dict[l_name] -= self.loss_dict[l_name]
+                if grad_norm is not None:
+                    logs["grad_norm"] = grad_norm.item() if isinstance(grad_norm, torch.Tensor) else grad_norm
+                if learning_rate is not None:
+                    logs["learning_rate"] = learning_rate
+                else:
+                    logs["learning_rate"] = self._get_learning_rate()
+                self._total_loss_scalar += tr_loss_scalar
+                self._globalstep_last_logged = self.state.global_step
+                self.store_flos()
+                self.log(logs, start_time)
+            metrics = None
+            if self.control.should_evaluate:
+                metrics = self._evaluate(trial, ignore_keys_for_eval)
+                is_new_best_metric = self._determine_best_metric(metrics=metrics, trial=trial)
+                if self.args.save_strategy == SaveStrategy.BEST:
+                    self.control.should_save = is_new_best_metric
+            if self.control.should_save:
+                self._save_checkpoint(model, trial)
+                self.control = self.callback_handler.on_save(self.args, self.state, self.control)
 
     def evaluation_loop(
         self,

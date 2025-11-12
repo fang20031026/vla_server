@@ -347,10 +347,14 @@ class WallXProcessor(ProcessorMixin):
 
         return text
 
-    def __call__(
-        self,
-        examples: Sequence[Dict]
-    ):
+
+    def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
+        processed = {}
+        first_instance = instances[0]
+
+
+
+    def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
         train = "actions" in examples[0]
         processed = {}
         cam_mapping = []

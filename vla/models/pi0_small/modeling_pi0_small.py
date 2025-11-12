@@ -864,13 +864,11 @@ class Pi0SmallModel(PreTrainedModel):
         self,
         images: Dict[str, torch.Tensor],
         image_masks: Dict[str, torch.BoolTensor],
-        states: torch.Tensor,
+        state: torch.Tensor,
         actions: torch.Tensor,
         noise: Optional[torch.Tensor] = None,
         time: Optional[torch.Tensor] = None,
     ):
-        images = list(images.values())
-        image_masks = list(image_masks.values())
         if noise is None:
             noise = self.sample_noise(actions.shape, actions.device)
 
@@ -881,7 +879,7 @@ class Pi0SmallModel(PreTrainedModel):
         x_t = time_expanded * noise + (1 - time_expanded) * actions
         u_t = noise - actions
 
-        cond_tokens = self.encoder(images, image_masks, states)
+        cond_tokens = self.encoder(images, image_masks, state)
 
         v_t, mid_feature = self.decoder(x_t, time, cond_tokens=cond_tokens)
 
@@ -896,20 +894,18 @@ class Pi0SmallModel(PreTrainedModel):
         self,
         images: Dict[str, torch.Tensor],
         image_masks: Dict[str, torch.BoolTensor],
-        states: torch.Tensor,
+        state: torch.Tensor,
         noise: Optional[torch.Tensor] = None,
         time: Optional[torch.Tensor] = None,
     ):
-        device = states.device
-        bsize = states.shape[0]
-        images = list(images.values())
-        image_masks = list(image_masks.values())
+        device = state.device
+        bsize = state.shape[0]
 
         if noise is None:
             actions_shape = (bsize, self.config.chunk_size, self.config.max_action_dim)
             noise = self.sample_noise(actions_shape, device)
 
-        cond_tokens = self.encoder(images, image_masks, states)
+        cond_tokens = self.encoder(images, image_masks, state)
 
         dt = -1.0 / self.config.num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
@@ -918,7 +914,7 @@ class Pi0SmallModel(PreTrainedModel):
         time = torch.tensor(1.0, dtype=torch.float32, device=device)
         while time >= -dt / 2:
             expanded_time = time.expand(bsize)
-            v_t = self.decoder(x_t, expanded_time, cond_tokens)
+            v_t, mid_feature = self.decoder(x_t, expanded_time, cond_tokens)
 
             # Euler step
             x_t += dt * v_t

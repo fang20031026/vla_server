@@ -49,6 +49,7 @@ class Pi0Config(PretrainedConfig):
         },
         chunk_size: int = 32,
         max_action_dim: int = 32,
+        denoise_num_steps: int = 10,
         dtype: str = "bfloat16",
         **kwargs):
 
@@ -56,5 +57,6 @@ class Pi0Config(PretrainedConfig):
         self.action_expert_config = self.sub_configs["action_expert_config"](**action_expert_config)
         self.chunk_size = chunk_size
         self.max_action_dim = max_action_dim
+        self.denoise_num_steps = denoise_num_steps
         self.dtype = dtype
         super().__init__(**kwargs)

@@ -5,14 +5,12 @@ import random
 import numpy as np
 import torch
 import time
-import cv2
 import abc
-from vla import models
+from vla.models import ensure_model_registered
 from pathlib import Path
 from typing import Any, Dict
-from typing_extensions import override
-from transformers import AutoModel, AutoProcessor
-from torch.utils._pytree import tree_map
+
+from transformers import AutoModel, AutoProcessor, AutoConfig
 from vla.trainer.vla_trainer import create_processor
 
 class BasePolicy(abc.ABC):
@@ -136,21 +134,38 @@ class Policy(BasePolicy):
 def create_trained_policy(
     checkpoint_dir: Path | str,
     *,
-    attn_implementation: str = "flash_attention_2",
+    attn_implementation: str = "eager",
     torch_dtype: torch.dtype = torch.bfloat16,
 ):
     logging.info("Loading model...")
+    ensure_model_registered(checkpoint_dir)
+    # try:
     model = AutoModel.from_pretrained(
         checkpoint_dir,
+        trust_remote_code=True,
         attn_implementation=attn_implementation,
         torch_dtype=torch_dtype,
         device_map="auto",
+        local_files_only=True, # only load the model from the local files
     )
+    # except Exception:
+    #     config = AutoConfig.from_pretrained(
+    #         checkpoint_dir,
+    #         trust_remote_code=True,
+    #     )
+    #     model = AutoModel.from_config(
+    #         config,
+    #         attn_implementation=attn_implementation,
+    #         torch_dtype=torch_dtype,
+    #         safetensors_file=os.path.join(checkpoint_dir, "model.safetensors"),
+    #         device_map="auto",
+    #     )
 
     with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
         extra_args = json.load(f)
         processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
 
+    logging.info(f"Creating processor...")
     processor_args["phase"] = "eval"
     processor_args["normalization_base_path"] = Path(checkpoint_dir) / "extra_args" / "assets"
     processor = create_processor(model_type=model.config.model_type, **processor_args)

@@ -1,9 +1,10 @@
-# model args:
-model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi05_base_bfloat16"
-attn_implementation: "flash_attention_2"
+### Model Arguments:
+model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi05_base_bfloat16" # make sure already downloaded the pretrained weights
+attn_implementation: "eager" # only support "eager" for pi05 model
 model_kwargs:
   max_action_dim: 32
   chunk_size: 32
+  denoise_num_steps: 10
   dtype: "bfloat16"
 processor_kwargs:
   key_mapping:
@@ -41,13 +42,24 @@ processor_kwargs:
         contrast: [0.6, 1.4]
         saturation: [0.5, 1.5]
   max_action_dim: 32
+  valid_action:
+    torso: [0, 9]
+    left_arm: [9, 18]
+    left_gripper: [18, 19]
+    right_arm: [19, 28]
+    right_gripper: [28, 29]
+    head: [29, 31]
   action_mode: "delta_so3"
   delta_action_mask: [9, 9, -1, 9, -1, -2]
-  normalization_mode: "quantile"
-  share_normalization_stats: true
+  state_axis: "base" # "base" or "torso" or "head"
+  action_axis: "self"
+  normalization_mode: "quantile" # "mean_std", "quantile", "none"
+  normalization_dataset_names: ["astribot", "astribot_2"] # list of dataset names to use for normalization
+  share_normalization_stats: true # true if using the same normalization stats for all datasets
   normalization_base_path: "/kpfs-regular/xavier/norm"
+  max_len: 200 # max length of the prompt tokens
 
-# dataset args:
+### Dataset Arguments:
 robot_datasets:
   - dataset_name: "astribot"
     lerobot_version: "v16" # v16 or v20
@@ -70,9 +82,9 @@ robot_datasets:
     local_files_only: true
     skip_frames: 0
 
-# training args:
-# deepspeed: "/kpfs-regular/xavier/code/debug/vla/configs/runtime/zero1.json"
-# ddp_find_unused_parameters: true
+### Training Arguments:
+# deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
+ddp_find_unused_parameters: true # true if using DDP with unused parameters
 max_steps: 70_000
 dataloader_num_workers: 32
 per_device_train_batch_size: 40
@@ -109,3 +121,13 @@ overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false
 seed: 42
+bema_enabled: false # true if using BEMA to update the model weights
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"
