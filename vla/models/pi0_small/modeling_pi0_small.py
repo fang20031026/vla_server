@@ -907,7 +907,7 @@ class Pi0SmallModel(PreTrainedModel):
 
         cond_tokens = self.encoder(images, image_masks, state)
 
-        dt = -1.0 / self.config.num_steps
+        dt = -1.0 / self.config.denoising_num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise

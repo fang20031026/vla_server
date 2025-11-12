@@ -19,5 +19,6 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 python serving/serve_policy.py \
     --checkpoint=${CHECKPOINT_DIR} \
-    --attn_implementation="flash_attention_2" \
-    --port=8000
+    --attn_implementation="eager" \
+    --port=8000 \
+    --torch_dtype="bfloat16"

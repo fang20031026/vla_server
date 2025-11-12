@@ -421,59 +421,89 @@ class WallXProcessor(ProcessorMixin):
             processed["action_chunk"] = normalized_actions_batch
             processed["dof_mask"] = dof_mask
         
+        processed["images"] = []
+        for key in first_instance.keys():
+            ### process images ###
+            if key in reverse_images_key:    
+                canonical_key = reverse_images_key[key]
+                image_batch = torch.stack([
+                        torch.from_numpy(np.array(img, copy=True)) if isinstance(img, np.ndarray) else img
+                        for img in (instance[key] for instance in instances)],
+                    dim=0,
+                )
+                target_size = self.image_resolution.get(
+                    canonical_key,
+                    self.image_resolution.get(
+                        "default", (image_batch.shape[-2], image_batch.shape[-1])
+                    )
+                )
+                resized_image = self.resize_with_pad(image_batch, target_size)
+                if self.phase == "train" and canonical_key in self.image_transform:
+                    resized_image = self.image_transform[canonical_key](resized_image)
+                processed["images"].append(resized_image)
 
-    def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
-        train = "actions" in examples[0]
-        processed = {}
-        cam_mapping = []
-
-        for key in examples[0].keys():
-            if key == "images":
-                for img_key in examples[0]["images"]:
-                    cam_mapping.append(img_key)
-                image_input = [list(item["images"].values()) for item in examples]
-
-            if key == "state":
-                agent_pos = torch.stack([torch.from_numpy(item["state"]) for item in examples])
-                if agent_pos.dim() == 2:
-                    agent_pos = agent_pos.unsqueeze(1)
-                agent_pos_mask = (~torch.isnan(agent_pos)).float()
-                agent_pos.nan_to_num_(nan=0.0)
-                processed["proprioception"] = agent_pos
-                processed["agent_pos_mask"] = agent_pos_mask
-            elif key == "actions":
-                action = torch.stack([torch.from_numpy(item["actions"]) for item in examples])
-                if action.dim() == 2:
-                    action = action.unsqueeze(1)
-                dof_mask = (~torch.isnan(action)).float()
-                action.nan_to_num_(nan=0.0)
-                processed["action_chunk"] = action
-                processed["dof_mask"] = dof_mask
-            elif key == "prompt":
-                processed["text"] = [self.get_wallx_normal_text(item["prompt"], 32, cam_mapping) for item in examples]
-        
-        processed["text"] = self.replace_action_token(
-            processed["text"],
-            processed["action_chunk"]
-        )
-
-        # import ipdb;ipdb.set_trace()
-        inputs = preprocesser_call(
-            processor=self.vl_processor,
-            images=image_input,
-            text=processed.pop("text"),
-            videos=None,
-            padding=True,
-            truncation=True,
-            return_tensors="pt",
-            max_length=768,
-        )
-        action_token_id = self.vl_processor.tokenizer.convert_tokens_to_ids("<|action|>")
-
-        # Gating token types
-        processed["moe_token_types"] = inputs.input_ids == action_token_id    
-
-        processed.update(inputs)
+            ### process prompt ###
+            elif key == prompt_key:
+                processed["text"] = [self.get_wallx_normal_text(instance[prompt_key], 32, images_key) for instance in instances]
+                processed["text"] = self.replace_action_token(
+                    processed["text"],
+                    processed["action_chunk"]
+                )
 
         return BatchFeature(data={**processed})
+
+    # def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
+    #     train = "actions" in examples[0]
+    #     processed = {}
+    #     cam_mapping = []
+
+    #     for key in examples[0].keys():
+    #         if key == "images":
+    #             for img_key in examples[0]["images"]:
+    #                 cam_mapping.append(img_key)
+    #             image_input = [list(item["images"].values()) for item in examples]
+
+    #         if key == "state":
+    #             agent_pos = torch.stack([torch.from_numpy(item["state"]) for item in examples])
+    #             if agent_pos.dim() == 2:
+    #                 agent_pos = agent_pos.unsqueeze(1)
+    #             agent_pos_mask = (~torch.isnan(agent_pos)).float()
+    #             agent_pos.nan_to_num_(nan=0.0)
+    #             processed["proprioception"] = agent_pos
+    #             processed["agent_pos_mask"] = agent_pos_mask
+    #         elif key == "actions":
+    #             action = torch.stack([torch.from_numpy(item["actions"]) for item in examples])
+    #             if action.dim() == 2:
+    #                 action = action.unsqueeze(1)
+    #             dof_mask = (~torch.isnan(action)).float()
+    #             action.nan_to_num_(nan=0.0)
+    #             processed["action_chunk"] = action
+    #             processed["dof_mask"] = dof_mask
+    #         elif key == "prompt":
+    #             processed["text"] = [self.get_wallx_normal_text(item["prompt"], 32, cam_mapping) for item in examples]
+        
+    #     processed["text"] = self.replace_action_token(
+    #         processed["text"],
+    #         processed["action_chunk"]
+    #     )
+
+    #     # import ipdb;ipdb.set_trace()
+    #     inputs = preprocesser_call(
+    #         processor=self.vl_processor,
+    #         images=image_input,
+    #         text=processed.pop("text"),
+    #         videos=None,
+    #         padding=True,
+    #         truncation=True,
+    #         return_tensors="pt",
+    #         max_length=768,
+    #     )
+    #     action_token_id = self.vl_processor.tokenizer.convert_tokens_to_ids("<|action|>")
+
+    #     # Gating token types
+    #     processed["moe_token_types"] = inputs.input_ids == action_token_id    
+
+    #     processed.update(inputs)
+
+    #     return BatchFeature(data={**processed})
             

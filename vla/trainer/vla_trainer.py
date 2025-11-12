@@ -103,7 +103,6 @@ class VlaTrainer(Trainer):
             self, tr_loss, grad_norm, model, trial, epoch, ignore_keys_for_eval, start_time, learning_rate=None
         ):
             if self.control.should_log and self.state.global_step > self._globalstep_last_logged:
-                import ipdb; ipdb.set_trace()
                 if is_torch_xla_available():
                     xm.mark_step()
                 logs: dict[str, float] = {}

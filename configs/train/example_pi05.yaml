@@ -1,4 +1,5 @@
 ### Model Arguments:
+# === Load the pretrained weights === #
 model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi05_base_bfloat16" # make sure already downloaded the pretrained weights
 attn_implementation: "eager" # only support "eager" for pi05 model
 model_kwargs:

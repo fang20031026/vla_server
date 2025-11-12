@@ -6,6 +6,7 @@ import numpy as np
 import torch
 import time
 import abc
+import safetensors.torch
 from vla.models import ensure_model_registered
 from pathlib import Path
 from typing import Any, Dict
@@ -135,31 +136,30 @@ def create_trained_policy(
     checkpoint_dir: Path | str,
     *,
     attn_implementation: str = "eager",
-    torch_dtype: torch.dtype = torch.bfloat16,
+    torch_dtype: str = "bfloat16", # "bfloat16" or "float32"
 ):
     logging.info("Loading model...")
     ensure_model_registered(checkpoint_dir)
-    # try:
-    model = AutoModel.from_pretrained(
-        checkpoint_dir,
-        trust_remote_code=True,
-        attn_implementation=attn_implementation,
-        torch_dtype=torch_dtype,
-        device_map="auto",
-        local_files_only=True, # only load the model from the local files
-    )
-    # except Exception:
-    #     config = AutoConfig.from_pretrained(
-    #         checkpoint_dir,
-    #         trust_remote_code=True,
-    #     )
-    #     model = AutoModel.from_config(
-    #         config,
-    #         attn_implementation=attn_implementation,
-    #         torch_dtype=torch_dtype,
-    #         safetensors_file=os.path.join(checkpoint_dir, "model.safetensors"),
-    #         device_map="auto",
-    #     )
+    try:
+        model = AutoModel.from_pretrained(
+            checkpoint_dir,
+            trust_remote_code=True,
+            attn_implementation=attn_implementation,
+            torch_dtype=torch_dtype,
+            local_files_only=True, # only load the model from the local files
+            device_map="auto",
+        )
+    except Exception:
+        config = AutoConfig.from_pretrained(
+            checkpoint_dir,
+            trust_remote_code=True,
+        )
+        model = AutoModel.from_config(
+            config,
+            attn_implementation=attn_implementation,
+        ).cuda()
+        safetensors.torch.load_model(model, os.path.join(checkpoint_dir, "model.safetensors"), strict=True,device ='cuda')
+        model.to(getattr(torch, torch_dtype))
 
     with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
         extra_args = json.load(f)

@@ -5,8 +5,6 @@ import tyro
 from serving import websocket_policy
 from serving.websocket_policy_server_asynchronous import WebsocketPolicyServerAsynchronous
 from serving.policy import create_trained_policy
-import torch
-
 
 @dataclasses.dataclass
 class Args:
@@ -27,13 +25,14 @@ class Args:
     # Attention implementation.
     attn_implementation: str = "flash_attention_2"
 
+    # Torch dtype.
+    torch_dtype: str = "bfloat16" # "bfloat16" or "float32"
 
 def create_policy(args: Args):
     """Create a policy from the given arguments."""
     return create_trained_policy(
-        args.checkpoint, attn_implementation=args.attn_implementation, torch_dtype=torch.bfloat16
+        args.checkpoint, attn_implementation=args.attn_implementation, torch_dtype=args.torch_dtype
     )
-
 
 def main(args: Args) -> None:
     policy = create_policy(args)
@@ -54,7 +53,6 @@ def main(args: Args) -> None:
     #     port=args.port,
     # )
     server.serve_forever()
-
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, force=True)
