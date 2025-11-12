@@ -11,7 +11,6 @@ from vla.utils.BaseProcessor import (
 )
 from vla.trainer.vla_trainer import register_processor
 
-
 @register_processor("pi0")
 class Pi0Processor(ProcessorMixin, BaseProcessor):
     attributes: ClassVar[List[str]] = ["tokenizer"]
@@ -27,7 +26,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         delta_action_mask: Sequence[int] | None = None,
         state_axis: Literal["base", "torso"] = "base",
         action_axis: Literal["self", "state"] = "self",
-        normalization_mode: Literal["mean_std", "quantile", "none"] = "mean_std",
+        normalization_mode: Literal["mean_std", "quantile", "none"] = "quantile",
         normalization_base_path: str = None,
         normalization_dataset_names: List[str] = ["astribot"],
         share_normalization_stats: bool = False,
@@ -154,7 +153,11 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             ### process images ###
             if key in reverse_images_key:
                 canonical_key = reverse_images_key[key]
-                image_batch = torch.stack([instance[key] for instance in instances], axis=0)
+                image_batch = torch.stack([
+                        torch.from_numpy(np.array(img, copy=True)) if isinstance(img, np.ndarray) else img
+                        for img in (instance[key] for instance in instances)],
+                    dim=0,
+                )
                 target_size = self.image_resolution.get(
                     canonical_key,
                     self.image_resolution.get(
@@ -178,7 +181,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
                     add_special_tokens=True,
                     truncation=True,
                     max_length=self.max_len,
-                    padding=True,
+                    padding=True if self.phase == "train" else "max_length",
                     return_tensors="pt",
                 )
                 processed["input_ids"], processed["attention_mask"] = inputs["input_ids"], inputs["attention_mask"].bool()
