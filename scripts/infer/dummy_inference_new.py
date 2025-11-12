@@ -16,30 +16,38 @@ from scipy.spatial.transform import Rotation as R
 import os
 import torch
 from tqdm import tqdm
+from torch.utils.data import DataLoader
 import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
-from serving import websocket_policy as _websocket_client_policy
+from serving.policy import create_trained_policy
 
 
 PERCEPTION_ROBOT = False
 PERCEPTION_ROBOT_NEW = False
 
 
-def load_policy(host="localhost", port=8001):
-    print('try load policy')
-    policy = _websocket_client_policy.WebsocketClientPolicy(
-        host = host,
-        port = port,
+def load_policy(
+    checkpoint_dir: str,
+    *,
+    attn_implementation: str = "flash_attention_2",
+    torch_dtype: str = "bfloat16",
+):
+    print("try load policy")
+    dtype = getattr(torch, torch_dtype)
+    policy = create_trained_policy(
+        checkpoint_dir=checkpoint_dir,
+        attn_implementation=attn_implementation,
+        torch_dtype=dtype,
     )
-    print('loaded')
+    print("loaded")
     return policy
 
 
 @dataclasses.dataclass
 class Args:
-    # policy address
-    host: str = 'localhost'
-    port: int = 8004
-    
+    checkpoint_dir: str = "/kpfs-regular/xavier/code/checkpoints/pi05_iros_popcorn_cosine/checkpoint-30000"
+    attn_implementation: str = "flash_attention_2"
+    torch_dtype: str = "bfloat16"
+
     # inference step
     num_steps: int = 24
     down_rate: int = 2    # down sample step
@@ -163,6 +171,12 @@ def process_batch(data):
     return batch, actions
 
 
+def _single_item_collate(batch):
+    if not batch:
+        raise ValueError("Empty batch encountered in DataLoader.")
+    return batch[0]
+
+
 def _to_numpy(array_like):
     """Convert torch.Tensor or array-like to numpy.ndarray."""
     if isinstance(array_like, torch.Tensor):
@@ -174,7 +188,11 @@ if __name__ == '__main__':
     np.set_printoptions(precision=3)
 
     args = Args()
-    model = load_policy(args.host, args.port)
+    model = load_policy(
+        checkpoint_dir=args.checkpoint_dir,
+        attn_implementation=args.attn_implementation,
+        torch_dtype=args.torch_dtype,
+    )
     
     # Open-loop Inference
     print("Starting open-loop inference")
@@ -182,27 +200,42 @@ if __name__ == '__main__':
     
     # 创建开环推理数据集
     dataset = create_openloop_datasets(data_path, chunk_size=32)
+
+    dataloader = DataLoader(
+        dataset,
+        batch_size=1,
+        shuffle=False,
+        num_workers=0,
+        collate_fn=_single_item_collate,
+    )
     
     # 执行开环推理
     total_time = 0
-    # num_samples = dataset.num_frames
-    num_samples = 100
+    requested_samples = 100
+    num_samples = min(requested_samples, len(dataloader))
+    total_iters = num_samples
 
     # metrics accumulators
     sum_abs_error = np.zeros(31, dtype=np.float64)
     total_steps = 0
 
-    for i in tqdm(range(num_samples)):
-        batch = dataset[i]
-        obs, gt = process_batch(batch)
+    for step, sample in enumerate(tqdm(dataloader, total=total_iters if total_iters > 0 else None)):
+        if step >= num_samples:
+            break
+        obs, gt = process_batch(sample)
         gt = gt[:, 0:31]
         # print('gt', gt)
-        pred = infer = model.infer(obs)['actions'][:, 0:31]
+        pred = model.infer(obs)['actions']
+        pred = pred[..., :31]
         print('pred action', pred)
         
         # accumulate MAE across timesteps for 31 dims
         gt_np = _to_numpy(gt)
         pred_np = _to_numpy(pred)
+        if pred_np.ndim > 2:
+            pred_np = np.reshape(pred_np, (-1, pred_np.shape[-1]))
+        if gt_np.ndim > 2:
+            gt_np = np.reshape(gt_np, (-1, gt_np.shape[-1]))
         min_len = min(gt_np.shape[0], pred_np.shape[0])
         if min_len == 0:
             continue

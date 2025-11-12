@@ -146,7 +146,7 @@ def create_trained_policy(
         torch_dtype=torch_dtype,
         device_map="auto",
     )
-    
+
     with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
         extra_args = json.load(f)
         processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}

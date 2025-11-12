@@ -183,14 +183,13 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
                     " ".join(map(str, discretized_state)) if discretized_state.size > 0 else ""
                     for discretized_state in discretized_states
                 ]
-
                 full_prompt = [f"Task: {cleaned_text}, State: {state_string};\nAction: " for cleaned_text, state_string in zip(cleaned_text, state_strings, strict=True)]
                 inputs = self.tokenizer(
                     full_prompt,
                     add_special_tokens=True,
                     truncation=True,
                     max_length=self.max_len,
-                    padding=True,
+                    padding=True if self.phase == "train" else "max_length",
                     return_tensors="pt",
                 )
                 processed["input_ids"], processed["attention_mask"] = inputs["input_ids"], inputs["attention_mask"].bool()
