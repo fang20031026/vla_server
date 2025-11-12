@@ -72,8 +72,6 @@ class Pi0SmallProcessor(ProcessorMixin, BaseProcessor):
             )
             self._shared_stats = next(iter(self.normalization_stats.values())) if share_normalization_stats else None
 
-        super().__init__(**kwargs)
-
     @classmethod
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")

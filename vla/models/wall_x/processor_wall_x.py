@@ -1,8 +1,15 @@
 import torch
+import numpy as np
 from typing import Sequence, Dict, ClassVar, List, Optional, Union, Tuple, Any
 from transformers import ProcessorMixin, AutoProcessor, BatchFeature
 
 from vla.trainer.vla_trainer import register_processor
+from vla.utils.BaseProcessor import (
+    BaseProcessor,
+    _DEFAULT_IMAGE_AUGMENTATION,
+    _DEFAULT_KEY_MAPPING,
+    _DEFAULT_VALID_ACTION,
+)
 
 CAMERA_NAME_MAPPING = {
     "head": "front view",
@@ -190,6 +197,7 @@ class WallXProcessor(ProcessorMixin):
 
     def __init__(
         self,
+        key_mapping: Optional[dict] = None,
         vl_processor: Optional[ProcessorMixin] = None,
         action_tokenizer: Optional[ProcessorMixin] = None,
         **kwargs
@@ -351,8 +359,68 @@ class WallXProcessor(ProcessorMixin):
     def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
         processed = {}
         first_instance = instances[0]
+        ## repack the data according to the key mapping ###
+        state_key = self.key_mapping["state"]
+        actions_key = self.key_mapping["actions"]
+        images_key = dict(self.key_mapping["images"])
+        reverse_images_key = {v: k for k, v in images_key.items()}
+        prompt_key = self.key_mapping["prompt"]
 
+        ### transform state and actions into the desired coordinate frame ###
+        # select and pad valid dimensions for state and actions
+        state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+        state_batch = self._select_and_pad_valid_dims(
+            state_batch,
+            self.valid_action,
+            max_dim=self.max_action_dim,
+        )
 
+        if self.phase == "train":
+            actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+            actions_batch = self._select_and_pad_valid_dims(
+                actions_batch,
+                self.valid_action,
+                max_dim=self.max_action_dim,
+            )
+
+            state_batch, actions_batch = self._apply_action_mode(
+                state_batch,
+                actions_batch,
+                action_transform=self._action_transform,
+            )
+
+        ### normalize state and actions ###
+        normalized_state_batch = self._normalize_field_batch(
+            state_batch,
+            "state",
+            instances,
+            stats_map=self.normalization_stats,
+            shared_stats=self._shared_stats,
+            mode=self.normalization_mode,
+        )
+        if normalized_state_batch.dim() == 2:
+            normalized_state_batch = normalized_state_batch.unsqueeze(1)
+        agent_pos_mask = (~torch.isnan(normalized_state_batch)).float()
+        normalized_state_batch.nan_to_num_(nan=0.0)
+        processed["proprioception"] = normalized_state_batch
+        processed["agent_pos_mask"] = agent_pos_mask
+
+        if self.phase == "train":
+            normalized_actions_batch = self._normalize_field_batch(
+                actions_batch,
+                "actions",
+                instances,
+                stats_map=self.normalization_stats,
+                shared_stats=self._shared_stats,
+                mode=self.normalization_mode,
+            )
+            if normalized_actions_batch.dim() == 2:
+                normalized_actions_batch = normalized_actions_batch.unsqueeze(1)
+            dof_mask = (~torch.isnan(normalized_actions_batch)).float()
+            normalized_actions_batch.nan_to_num_(nan=0.0)
+            processed["action_chunk"] = normalized_actions_batch
+            processed["dof_mask"] = dof_mask
+        
 
     def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
         train = "actions" in examples[0]
