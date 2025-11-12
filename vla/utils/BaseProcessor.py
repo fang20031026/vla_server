@@ -133,7 +133,7 @@ class StateActionTransform:
         state_batch = np.asarray(state_batch, dtype=np.float32, copy=False)
         actions_batch = np.asarray(actions_batch, dtype=np.float32, copy=False)
 
-        state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch, inverse=False)
+        # state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch, inverse=False)
 
         self._apply_delta_batch(
             state_batch,
@@ -142,6 +142,10 @@ class StateActionTransform:
             mode=self.mode,
             axis=self.action_axis,
         )
+        
+        # TODO: add coordinate frame conversion
+        #state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch, inverse=False)
+        # 
 
         return state_batch, actions_batch
 

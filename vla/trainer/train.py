@@ -32,9 +32,15 @@ def train(cfgs, is_main):
 
     # 2. create model
     if os.path.exists(model_args.model_name_or_path):
+        # load config from pretrained path 
+        config = AutoConfig.from_pretrained(
+            model_args.model_name_or_path,
+            **model_args.to_config_kwargs(),
+        )
         # load model from pretrained path
         model = AutoModel.from_pretrained(
             model_args.model_name_or_path,
+            config=config,
             attn_implementation=model_args.attn_implementation or "flash_attention_2",
             torch_dtype="auto"
         )
@@ -47,7 +53,11 @@ def train(cfgs, is_main):
             model_type=model_args.model_name_or_path,
             **model_args.to_config_kwargs()
         )
-        model = AutoModel.from_config(config, attn_implementation=model_args.attn_implementation)
+        model = AutoModel.from_config(
+            config,
+            attn_implementation=model_args.attn_implementation,
+            torch_dtype="auto"
+        )
         if is_main:
             logging.info(f"Created model from config and train from scratch")
     
@@ -94,7 +104,7 @@ def train(cfgs, is_main):
     ))
 
     if training_args.bema_enabled:
-        logging.info(f"using BEMA to update the model weights")
+        logging.info(f"Using BEMA to update the model weights")
         trainer.add_callback(BEMACallback(**training_args.bema_kwargs))
 
     # 7. train
