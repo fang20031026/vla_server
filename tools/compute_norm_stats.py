@@ -10,7 +10,6 @@ from collections import defaultdict
 from torch.utils.data import DataLoader
 from transformers import AutoConfig, HfArgumentParser
 
-from vla import models
 import vla.utils.normalize as normalize
 from vla.datasets.dataset import VlaDataset
 from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
@@ -90,33 +89,40 @@ def main():
         lambda: defaultdict(normalize.RunningStats)
     )
 
-    stats_per_dataset: dict[str, dict[str, normalize.RunningStats]] = defaultdict(
-        lambda: defaultdict(normalize.RunningStats)
-    )
-
     shared_target_name = vla_dataset.dataset_names[0] if share_norm_stats and vla_dataset.dataset_names else None
 
+    skipped_targets: set[str] = set()
+
     for dataset_name, dataset in zip(vla_dataset.dataset_names, vla_dataset.action_dataset):
+        target_key = shared_target_name or dataset_name
+        stats_path = norm_base_path / task_name / target_key / "norm_stats.json"
+        if stats_path.exists():
+            if target_key not in skipped_targets:
+                print(
+                    f"[compute_norm_stats] Found existing statistics at {stats_path}. "
+                    f"Skipping computation for target '{target_key}'."
+                )
+                skipped_targets.add(target_key)
+            continue
+
         dataloader = DataLoader(
             dataset,
             batch_size=batch_size,
             shuffle=False,
             num_workers=num_workers,
-            collate_fn=processor,
+            collate_fn=processor.compute_state_actions_normalization,
         )
-        target_key = shared_target_name or dataset_name
 
         for batch in tqdm.tqdm(dataloader, desc=f"Computing stats [{dataset_name}]"):
-            state_tensor = batch.data.get("state")
-            actions_tensor = batch.data.get("actions")
+            state, actions = batch
 
-            if state_tensor is not None:
+            if state is not None:
                 stats_per_dataset[target_key]["state"].update(
-                    state_tensor.cpu().numpy().astype(np.float64)
+                    state.astype(np.float64)
                 )
-            if actions_tensor is not None:
+            if actions is not None:
                 stats_per_dataset[target_key]["actions"].update(
-                    actions_tensor.cpu().numpy().astype(np.float64)
+                    actions.astype(np.float64)
                 )
 
     for dataset_name, field_stats in stats_per_dataset.items():

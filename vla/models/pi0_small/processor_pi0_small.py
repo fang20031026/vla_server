@@ -76,6 +76,52 @@ class Pi0SmallProcessor(ProcessorMixin, BaseProcessor):
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")
 
+
+    def compute_state_actions_normalization(self, instances: Sequence[Dict]) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Compute the normalization statistics for the state and actions.
+        Args:
+            instances: A sequence of dictionaries, each containing the state and actions.
+        Returns:
+            A tuple of numpy arrays, the first is the normalized state, the second is the normalized actions.
+        """
+        state_key = self.key_mapping["state"]
+        actions_key = self.key_mapping["actions"]
+        state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+        actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+        state_batch = self._select_and_pad_valid_dims(
+            state_batch,
+            self.valid_action,
+            max_dim=self.max_action_dim,
+        )
+        actions_batch = self._select_and_pad_valid_dims(
+            actions_batch,
+            self.valid_action,
+            max_dim=self.max_action_dim,
+        )
+        state_batch, actions_batch = self._apply_action_mode(
+            state_batch,
+            actions_batch,
+            action_transform=self._action_transform,
+        )
+        normalized_state_batch = self._normalize_field_batch(
+            state_batch,
+            "state",
+            instances,
+            stats_map=self.normalization_stats,
+            shared_stats=self._shared_stats,
+            mode=self.normalization_mode,
+        )
+        normalized_actions_batch = self._normalize_field_batch(
+            actions_batch,
+            "actions",
+            instances,
+            stats_map=self.normalization_stats,
+            shared_stats=self._shared_stats,
+            mode=self.normalization_mode,
+        )
+        return normalized_state_batch, normalized_actions_batch
+        
     def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
         processed = {}
         first_instance = instances[0]
