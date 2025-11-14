@@ -853,7 +853,7 @@ def main(
     for raw_dataset in tqdm(raw_datasets, desc="Generating dataset from raw datasets"):
         # 为每个episode添加帧
         for frame, task_list in tqdm(zip(raw_dataset[0], raw_dataset[3]), desc=f"Generating dataset from episode {episode_idx}"):
-            # import ipdb; ipdb.set_trace()
+
             dataset.add_frame(frame, task_list, raw_dataset[2])
         
         # 保存episode，使用对应的视频片段

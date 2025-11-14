@@ -33,17 +33,17 @@ cp -r third_parts/transformers_replace your_conda_path/envs/vla-framework/lib/py
 ## 📂 目录结构
 ```text
 vla/
-  datasets/           # 数据集与变换（LeRobot/Astribot）
+  datasets/           # 数据集加载
   models/             # 模型族（pi0, pi05, rdt2fm, rdt2vq, dual_system, ...）
   trainer/            # 训练脚手架（VlaTrainer、train entry）
   utils/              # 工具库
 serving/              # 推理服务与客户端（WebSocket/HTTP、Policy 封装）
 scripts/
-  train/              # 训练脚本（train_torchrun.sh, train_accelerate.sh等）
+  train/              # 训练脚本（train.sh等）
   infer/              # 推理与服务脚本（infer.sh, dummy_inference.py）
 configs/
   train/              # 训练配置示例（example_*.yaml）
-  runtime/            # 运行时配置（deepspeed/accelerate 等）
+  deepspeed/          # 分片配置
 ```
 
 ## ⚡ 快速开始
@@ -52,36 +52,26 @@ configs/
 `main.py` 是训练入口，内部调用 `vla.trainer.train.train`。
 
 ```bash
-# 单机示例（请根据实际环境调整train_torchrun.sh or train_accelerate.sh CUDA/conda 等环境变量）
 # 使用torchrun启动
-train_torchrun.sh -> export NPROC_PER_NODE=8 表示单节点使用8卡
+train.sh -> export NPROC_PER_NODE=8 表示单节点使用8卡
 
 cd scripts/train
-bash train_torchrun.sh example_pi0
-
-# 使用accelerate启动
-configs/runtime/node_config.yaml -> num_processes: 8 表示单节点使用8卡
-cd scripts/train
-bash train_accelerate.sh example_pi0
+chmod +x train.sh
+./train.sh example_pi0
 ```
-
-配置文件中会通过以下逻辑自动设置输出与日志目录：
-- `output_dir`: 默认写入 `outputs/<task_name>`
-- `assets_base_dir`: 默认写入 `assets/<task_name>`
-- `run_name`: 默认为配置文件名（不带扩展名）
 
 可选：断点续训
 ```bash
-bash train_torchrun.sh example_pi0 --resume_from_checkpoint latest # or checkpoint_path
+./train.sh example_pi0 --resume_from_checkpoint latest # or checkpoint_path
 ```
 
 示例配置：
-- `configs/train/example_pi0.yaml`：使用 `pi0` 模型、SO3 动作、`flash_attention_2`
-- `configs/train/example_pi05.yaml`：使用 `pi05` 模型、SO3 动作、`flash_attention_2`
+- `configs/train/example_pi0.yaml`：使用 `pi0` 模型、SO3 动作
+- `configs/train/example_pi05.yaml`：使用 `pi05` 模型、SO3 动作
 - `configs/train/example_pi0small.yaml`：使用 `pi0small` 模型、SO3 动作
 - `configs/train/example_rqtvq.yaml`：RDT2-VQ 模型，提供 `normalizer_path`
 - `configs/train/example_rqtfm.yaml`：RDT2-FM 模型
-- `configs/train/example_ds.yaml`：dual_system 双分支模型
+- `configs/train/example_ds.yaml`：dual_system 快慢系统
 
 关键训练超参位置：
 - `model_name_or_path`：模型标识或已训练权重路径

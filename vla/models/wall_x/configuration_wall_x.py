@@ -167,7 +167,7 @@ class Qwen2_5_VLConfig(PretrainedConfig):
 
     def __init__(
         self,
-        vocab_size=151936,
+        vocab_size=153715,
         hidden_size=2048,
         intermediate_size=11008,
         num_hidden_layers=36,
@@ -254,17 +254,20 @@ class WallXConfig(PretrainedConfig):
         max_action_dim: int = 32,
         vl_config: dict = None,
         noise_scheduler: dict = None,
+        use_fast_tokenizer: bool = False,
+        flow_loss_weight: float = 1.0,
         **kwargs,
     ):
         self.chunk_size = chunk_size
         self.max_state_dim = max_state_dim
         self.max_action_dim = max_action_dim
-        print(vl_config)
         if isinstance(vl_config, dict):
             self.vl_config = self.sub_configs["vl_config"](**vl_config)
         elif vl_config is None:
             self.vl_config = self.sub_configs["vl_config"]
         self.noise_scheduler = noise_scheduler
+        self.use_fast_tokenizer = use_fast_tokenizer
+        self.flow_loss_weight = flow_loss_weight
 
         super().__init__(**kwargs)
 

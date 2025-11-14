@@ -99,7 +99,6 @@ class Qwen2_5_VisionPatchEmbed(nn.Module):
             self.patch_size,
             self.patch_size,
         )
-        import ipdb;ipdb.set_trace()
         hidden_states = self.proj(hidden_states.to(dtype=target_dtype)).view(
             -1, self.embed_dim
         )
@@ -608,11 +607,13 @@ class Qwen2_5_VisionTransformerPretrainedModel(Qwen2_5_VLPreTrainedModel):
             else:
                 cu_seqlens_now = cu_window_seqlens
                 max_seqlen_now = max_seqlen_window
+            # import ipdb; ipdb.set_trace()
             if self.gradient_checkpointing and self.training:
                 hidden_states = self._gradient_checkpointing_func(
                     blk.__call__,
                     hidden_states,
                     cu_seqlens_now,
+                    max_seqlen_now,
                     None,
                     position_embeddings,
                 )

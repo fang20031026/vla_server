@@ -1,4 +1,5 @@
 import os
+import torch
 import logging
 
 from transformers import (
@@ -26,13 +27,17 @@ from vla.datasets import VlaDataset
 from vla.utils.utils import format_big_number
 
 def train(cfgs, is_main):
-    # 1. prepare args for model, data and training
+    # prepare args for model, data and training
     parser = HfArgumentParser((ModelArguments, DataArguments, CustomTrainingArguments))
     model_args, data_args, training_args = parser.parse_dict(cfgs)
 
+    # register model type
     ensure_model_registered(model_args.model_name_or_path)
 
-    # 2. create model
+    # === create model === #
+    # choose dtype when flash attention requested
+    use_flash2 = (model_args.attn_implementation == "flash_attention_2")
+    dtype = torch.bfloat16 if use_flash2 else None
     if os.path.exists(model_args.model_name_or_path):
         # load config from pretrained path 
         config = AutoConfig.from_pretrained(
@@ -43,8 +48,8 @@ def train(cfgs, is_main):
         model = AutoModel.from_pretrained(
             model_args.model_name_or_path,
             config=config,
-            attn_implementation=model_args.attn_implementation or "flash_attention_2",
-            torch_dtype="auto"
+            attn_implementation=model_args.attn_implementation,
+            torch_dtype=dtype
         )
 
         if is_main:
@@ -57,12 +62,14 @@ def train(cfgs, is_main):
         )
         model = AutoModel.from_config(
             config,
-            attn_implementation=model_args.attn_implementation or "flash_attention_2",
+            attn_implementation=model_args.attn_implementation,
+            torch_dtype=dtype
         )
         if is_main:
             logging.info(f"Created model from config and train from scratch")
+    # === create model === #
     
-    # 3. create processor
+    # === create processor === #
     # temp use factory to create processor
     if is_main:
         logging.info(f"Creating processor")
@@ -73,7 +80,7 @@ def train(cfgs, is_main):
     # except Exception as e:
     #     processor = None
 
-    # 4. create dataset
+    # === create dataset === #
     dataset = VlaDataset(
         robot_datasets=data_args.robot_datasets,
     )
@@ -87,7 +94,7 @@ def train(cfgs, is_main):
         logging.info(f"dataset.num_frames={dataset.num_frames} ({format_big_number(dataset.num_frames)})")
         logging.info(f"dataset.num_episodes={dataset.num_episodes} ({format_big_number(dataset.num_episodes)})")
 
-    # 5. create trainer
+    # === create trainer === #
     trainer = VlaTrainer(
         model=model,
         train_dataset=dataset,
@@ -96,7 +103,7 @@ def train(cfgs, is_main):
         data_collator=processor,
     )
     
-    # 6. remove default progress callback and add our own
+    # remove default progress callback and add our own
     trainer.remove_callback(ProgressCallback)
     trainer.add_callback(LoggingProgressCallback())
     trainer.add_callback(ExtraInfoSaveCallback(
@@ -108,7 +115,7 @@ def train(cfgs, is_main):
         logging.info(f"Using BEMA to update the model weights")
         trainer.add_callback(BEMACallback(**training_args.bema_kwargs))
 
-    # 7. train
+    # === train === #
     if is_main:
         trainer_logger = logging.getLogger("transformers.trainer")
         trainer_logger.setLevel(logging.INFO)

@@ -1,15 +1,19 @@
 import torch
 import numpy as np
 from typing import Sequence, Dict, List, ClassVar, Any, Literal, Optional
-from transformers import ProcessorMixin, GemmaTokenizer, BatchFeature
+from transformers import (
+    ProcessorMixin,
+    GemmaTokenizer,
+    BatchFeature,
+)
 
+from vla.trainer.vla_trainer import register_processor
 from vla.utils.BaseProcessor import (
     BaseProcessor,
     _DEFAULT_IMAGE_AUGMENTATION,
     _DEFAULT_KEY_MAPPING,
     _DEFAULT_VALID_ACTION,
 )
-from vla.trainer.vla_trainer import register_processor
 
 _STATE_DIGITIZE_BINS = np.linspace(-1.0, 1.0, 257, dtype=np.float32)[:-1]
 
@@ -33,7 +37,7 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         normalization_dataset_names: List[str] = ["astribot"],
         share_normalization_stats: bool = False,
         max_len = 200,
-        tokenizer=None,
+        tokenizer: Optional[GemmaTokenizer] = None,
         phase: Literal["train", "eval"] = "train",
         **kwargs):
         self.phase = phase
@@ -89,7 +93,7 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
     @classmethod
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")
-        
+    
     def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
         processed = {}
         first_instance = instances[0]

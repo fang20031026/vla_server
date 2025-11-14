@@ -578,6 +578,71 @@ class VlaAdapterProcessor(ProcessorMixin):
             padding_side,  # type: ignore[arg-type]
         )
 
+    def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
+        processed = {}
+        first_instance = instances[0]
+        ## repack the data according to the key mapping ###
+        state_key = self.key_mapping["state"]
+        actions_key = self.key_mapping["actions"]
+        images_key = dict(self.key_mapping["images"])
+        reverse_images_key = {v: k for k, v in images_key.items()}
+        prompt_key = self.key_mapping["prompt"]
+
+        ### transform state and actions into the desired coordinate frame ###
+        # select and pad valid dimensions for state and actions
+        state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+        state_batch = self._select_and_pad_valid_dims(
+            state_batch,
+            self.valid_action,
+            max_dim=self.max_action_dim,
+        )
+        
+        if self.phase == "train":
+            actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+            actions_batch = self._select_and_pad_valid_dims(
+                actions_batch,
+                self.valid_action,
+                max_dim=self.max_action_dim,
+            )
+
+            state_batch, actions_batch = self._apply_action_mode(
+                state_batch,
+                actions_batch,
+                action_transform=self._action_transform,
+            )
+
+        elif self.phase == "eval":
+            if not self.share_normalization_stats:
+                self._last_instances = instances
+            self._last_state_batch = state_batch
+
+        ### normalize state and actions ###
+        normalized_state_batch = self._normalize_field_batch(
+            state_batch,
+            "state",
+            instances,
+            stats_map=self.normalization_stats,
+            shared_stats=self._shared_stats,
+            mode=self.normalization_mode,
+        )
+        processed["state"] = torch.from_numpy(normalized_state_batch.astype(np.float32, copy=False))
+
+        if self.phase == "train":
+            normalized_actions_batch = self._normalize_field_batch(
+                actions_batch,
+                "actions",
+                instances,
+                stats_map=self.normalization_stats,
+                shared_stats=self._shared_stats,
+                mode=self.normalization_mode,
+            )
+            processed["actions"] = torch.from_numpy(normalized_actions_batch.astype(np.float32, copy=False))
+      
+        # for key in first_instance.keys():
+
+        return BatchFeature(data=processed)
+
+
     def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
         train = "actions" in examples[0]
         processed = {}

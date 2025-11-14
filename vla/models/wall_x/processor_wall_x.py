@@ -1,7 +1,12 @@
 import torch
+import logging
 import numpy as np
-from typing import Sequence, Dict, ClassVar, List, Optional, Union, Tuple, Any
-from transformers import ProcessorMixin, AutoProcessor, BatchFeature
+from typing import Sequence, Dict, ClassVar, List, Optional, Union, Tuple, Any, Literal
+from transformers import (
+    ProcessorMixin,
+    AutoProcessor,
+    BatchFeature,
+)
 
 from vla.trainer.vla_trainer import register_processor
 from vla.utils.BaseProcessor import (
@@ -187,31 +192,95 @@ def preprocesser_call(
     return BatchFeature(data={**text_inputs, **image_inputs, **videos_inputs})
 
 @register_processor("wall_x")
-class WallXProcessor(ProcessorMixin):
+class WallXProcessor(ProcessorMixin, BaseProcessor):
     """
     A processor for Wall-X model.
     """
-    attributes: ClassVar[List[str]] = ["vl_processor", "action_tokenizer"]
+    attributes: ClassVar[List[str]] = ["vl_processor"]
     vl_processor_class: str = "ProcessorMixin"
-    action_tokenizer_class: str = "ProcessorMixin"
 
     def __init__(
         self,
         key_mapping: Optional[dict] = None,
+        image_resolution: dict[str, (int, int)] = {"head": (224, 224), "left wrist": (224, 224), "right wrist": (224, 224)},
+        image_augmentation: dict[str, dict[str, Any]] = _DEFAULT_IMAGE_AUGMENTATION,
+        max_action_dim: int = 32,
+        valid_action: dict[str, (int, int)] = _DEFAULT_VALID_ACTION,
+        action_mode: Literal["delta_so3", "delta_joints", "absolute"] = "delta_so3",
+        delta_action_mask: Sequence[int] | None = None,
+        state_axis: Literal["base", "torso"] = "base",
+        action_axis: Literal["self", "state"] = "self",
+        normalization_mode: Literal["mean_std", "quantile", "none"] = "quantile",
+        normalization_base_path: str = None,
+        normalization_dataset_names: List[str] = ["astribot"],
+        share_normalization_stats: bool = False,
+        max_len: int = 768,
         vl_processor: Optional[ProcessorMixin] = None,
-        action_tokenizer: Optional[ProcessorMixin] = None,
+        aciont_tokenizer_path: Optional[str] = None,
+        phase: Literal["train", "eval"] = "train",
         **kwargs
     ):
+        self.phase = phase
+        if self.phase == "eval":
+            self.key_mapping = _DEFAULT_KEY_MAPPING
+        else:
+            self.key_mapping = key_mapping if key_mapping is not None else _DEFAULT_KEY_MAPPING
+        # image processing
+        self.image_resolution = image_resolution
+        self.image_transform = self._build_image_transformers(image_augmentation)
+
+        # action mode processing
+        self.max_action_dim = max_action_dim
+        self.valid_action = valid_action
+        self.valid_action_dim = sum(max(0, end - start) for start, end in self.valid_action.values())
+        self.action_mode = action_mode
+        self.delta_action_mask = tuple(delta_action_mask) if delta_action_mask is not None else None
+        self._action_transform = self._build_action_transform(
+            self.action_mode,
+            self.delta_action_mask,
+            state_axis=state_axis,
+            action_axis=action_axis,
+        )
+        self._last_instances: Sequence[Dict] | None = None
+        self._last_state_batch: np.ndarray | None = None
+
+        # normalization processing
+        if normalization_mode not in {"mean_std", "quantile", "none"}:
+            raise ValueError(f"Unsupported normalization_mode: {normalization_mode}. Expected one of {'mean_std', 'quantile', 'none'}.")
+        self.normalization_mode = normalization_mode
+        self.normalization_dataset_names = normalization_dataset_names
+        self.share_normalization_stats = share_normalization_stats
+        if normalization_mode == "none":
+            self.normalization_stats = None
+            self._shared_stats = None
+        else:
+            self.normalization_stats = self._load_normalization_stats(
+                normalization_base_path,
+                normalization_dataset_names,
+                share_normalization_stats,
+            )
+            self._shared_stats = next(iter(self.normalization_stats.values())) if share_normalization_stats else None
+
+        
+        # vision language processor
+        self.max_len = max_len
         if vl_processor is None:
             vl_processor = AutoProcessor.from_pretrained(
-                "x-square-robot/wall-oss-fast", use_fast=True,
-                # local_files_only=True,
+                "x-square-robot/wall-oss-fast",
+                use_fast=True,
+                local_files_only=True,
             )
-        if action_tokenizer is None:
-            action_tokenizer = AutoProcessor.from_pretrained(
-                    "/kpfs-regular/xavier/code_new/fast", trust_remote_code=True
+
+        # action tokenizer
+        if aciont_tokenizer_path:
+            self.action_tokenizer = AutoProcessor.from_pretrained(
+                    aciont_tokenizer_path,
+                    trust_remote_code=True
                 )
-        super().__init__(vl_processor, action_tokenizer, **kwargs)
+            logging.info(f"Loading fast action tokenizer from {aciont_tokenizer_path}")
+        else:
+            self.action_tokenizer = None
+        super().__init__(vl_processor, **kwargs)
 
     def get_wallx_normal_text(
         self,
@@ -398,6 +467,7 @@ class WallXProcessor(ProcessorMixin):
             shared_stats=self._shared_stats,
             mode=self.normalization_mode,
         )
+        normalized_state_batch = torch.from_numpy(normalized_state_batch.astype(np.float32, copy=False))
         if normalized_state_batch.dim() == 2:
             normalized_state_batch = normalized_state_batch.unsqueeze(1)
         agent_pos_mask = (~torch.isnan(normalized_state_batch)).float()
@@ -414,6 +484,7 @@ class WallXProcessor(ProcessorMixin):
                 shared_stats=self._shared_stats,
                 mode=self.normalization_mode,
             )
+            normalized_actions_batch = torch.from_numpy(normalized_actions_batch.astype(np.float32, copy=False))
             if normalized_actions_batch.dim() == 2:
                 normalized_actions_batch = normalized_actions_batch.unsqueeze(1)
             dof_mask = (~torch.isnan(normalized_actions_batch)).float()
@@ -421,7 +492,7 @@ class WallXProcessor(ProcessorMixin):
             processed["action_chunk"] = normalized_actions_batch
             processed["dof_mask"] = dof_mask
         
-        processed["images"] = []
+        images_input = []
         for key in first_instance.keys():
             ### process images ###
             if key in reverse_images_key:    
@@ -440,7 +511,7 @@ class WallXProcessor(ProcessorMixin):
                 resized_image = self.resize_with_pad(image_batch, target_size)
                 if self.phase == "train" and canonical_key in self.image_transform:
                     resized_image = self.image_transform[canonical_key](resized_image)
-                processed["images"].append(resized_image)
+                images_input.append(resized_image)
 
             ### process prompt ###
             elif key == prompt_key:
@@ -450,60 +521,27 @@ class WallXProcessor(ProcessorMixin):
                     processed["action_chunk"]
                 )
 
+        # transform images into List[List[cam_1, cam_2, ...]]
+        batch_size = images_input[0].shape[0]
+        images_nested: List[List[torch.Tensor]] = [[] for _ in range(batch_size)]
+        for cam_images in images_input:
+            for batch_idx in range(batch_size):
+                images_nested[batch_idx].append(cam_images[batch_idx])
+
+        inputs = preprocesser_call(
+            processor=self.vl_processor,
+            images=images_nested,
+            text=processed.pop("text"),
+            videos=None,
+            padding=True,
+            truncation=True,
+            return_tensors="pt",
+            max_length=self.max_len,
+        )
+
+        action_token_id = self.vl_processor.tokenizer.convert_tokens_to_ids("<|action|>")
+        processed["moe_token_types"] = inputs.input_ids == action_token_id  # Gating token types
+
+        processed.update(inputs)
+
         return BatchFeature(data={**processed})
-
-    # def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
-    #     train = "actions" in examples[0]
-    #     processed = {}
-    #     cam_mapping = []
-
-    #     for key in examples[0].keys():
-    #         if key == "images":
-    #             for img_key in examples[0]["images"]:
-    #                 cam_mapping.append(img_key)
-    #             image_input = [list(item["images"].values()) for item in examples]
-
-    #         if key == "state":
-    #             agent_pos = torch.stack([torch.from_numpy(item["state"]) for item in examples])
-    #             if agent_pos.dim() == 2:
-    #                 agent_pos = agent_pos.unsqueeze(1)
-    #             agent_pos_mask = (~torch.isnan(agent_pos)).float()
-    #             agent_pos.nan_to_num_(nan=0.0)
-    #             processed["proprioception"] = agent_pos
-    #             processed["agent_pos_mask"] = agent_pos_mask
-    #         elif key == "actions":
-    #             action = torch.stack([torch.from_numpy(item["actions"]) for item in examples])
-    #             if action.dim() == 2:
-    #                 action = action.unsqueeze(1)
-    #             dof_mask = (~torch.isnan(action)).float()
-    #             action.nan_to_num_(nan=0.0)
-    #             processed["action_chunk"] = action
-    #             processed["dof_mask"] = dof_mask
-    #         elif key == "prompt":
-    #             processed["text"] = [self.get_wallx_normal_text(item["prompt"], 32, cam_mapping) for item in examples]
-        
-    #     processed["text"] = self.replace_action_token(
-    #         processed["text"],
-    #         processed["action_chunk"]
-    #     )
-
-    #     # import ipdb;ipdb.set_trace()
-    #     inputs = preprocesser_call(
-    #         processor=self.vl_processor,
-    #         images=image_input,
-    #         text=processed.pop("text"),
-    #         videos=None,
-    #         padding=True,
-    #         truncation=True,
-    #         return_tensors="pt",
-    #         max_length=768,
-    #     )
-    #     action_token_id = self.vl_processor.tokenizer.convert_tokens_to_ids("<|action|>")
-
-    #     # Gating token types
-    #     processed["moe_token_types"] = inputs.input_ids == action_token_id    
-
-    #     processed.update(inputs)
-
-    #     return BatchFeature(data={**processed})
-            

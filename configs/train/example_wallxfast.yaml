@@ -4,26 +4,67 @@
 # attn_implementation: "flash_attention_2"
 
 # === Initialize the model and train from scratch === #
-model_name_or_path: "wall_x"
+# model_name_or_path: "wall_x"
+model_name_or_path: "/perception/xavier/checkpoints/wallx_fast_base_bfloat16"
 attn_implementation: "flash_attention_2"
 model_kwargs:
   max_state_dim: 32
   max_action_dim: 32
   vl_config:
+    attention_dropout: 0.0
+    attention_moe: false
+    bos_token_id: 151643
+    eos_token_id: 151645
+    dim_inputs: [2048, 2048]
+    experts: 
+    - hidden_act: "silu"
+      hidden_size: 2048
+      intermediate_size: 11008
+    - hidden_act: "silu"
+      hidden_size: 2048
+      intermediate_size: 2048
+    hidden_act: "silu"
     hidden_size: 2048
-    rope_theta: 1000000.0
     image_token_id: 151655
+    initializer_range: 0.02
+    intermediate_size: 11008
+    max_position_embeddings: 128000
+    max_window_layers: 70
+    mlp_moe: true
+    num_attention_heads: 16
+    num_experts: 2
+    num_hidden_layers: 36
+    num_key_value_heads: 2
+    rms_norm_eps: !!float "1e-06"
+    rope_scaling:
+      mrope_section: [16, 24, 24]
+      rope_type: "default"
+      type: "default"
+    rope_theta: 1000000.0
+    sliding_window: 32768
+    tie_word_embeddings: true
+    torch_dtype: "bfloat16"
+    use_cache: false
+    use_sliding_window: false
     video_token_id: 151656
-    vision_start_token_id: 151652
-    vision_end_token_id: 151653
-    vision_config:
+    vision_config: 
+      hidden_size: 1280
+      in_chans: 3
+      out_hidden_size: 2048
+      spatial_patch_size: 14
+      tokens_per_second: 2
       initializer_range: 0.02
+    vision_end_token_id: 151653
+    vision_start_token_id: 151652
+    vision_token_id: 151654
+    vocab_size: 153715
   noise_scheduler: 
     beta_alpha: 1.5
     beta_beta: 1.0
-    s: 0.999
     num_inference_timesteps: 5
-  dtype: "bfloat16"
+    s: 0.999
+  use_fast_tokenizer: true
+  flow_loss_weight: 1.0
 
 processor_kwargs:
   key_mapping:
@@ -34,8 +75,9 @@ processor_kwargs:
     state: "cartesian_so3_dict.cartesian_pose_state"
     actions: "cartesian_so3_dict.cartesian_pose_command"
     prompt: "prompt"
+  aciont_tokenizer_path: "/home/hlzeng/workspace/fast"
   image_resolution:
-    head: [224, 224]
+    head: [256, 256]
     left_wrist: [224, 224]
     right_wrist: [224, 224]
   image_augmentation:
@@ -72,10 +114,10 @@ processor_kwargs:
   delta_action_mask: [9, 9, -1, 9, -1, -2]
   state_axis: "base" # "base" or "torso" or "head"
   action_axis: "self"
-  normalization_mode: "quantile" # "mean_std", "quantile", "none"
+  normalization_mode: "none" # "mean_std", "quantile", "none"
   normalization_dataset_names: ["astribot", "astribot_2"] # list of dataset names to use for normalization
   share_normalization_stats: true # true if using the same normalization stats for all datasets
-  normalization_base_path: "/kpfs-regular/xavier/norm"
+  normalization_base_path: "/home/hlzeng/workspace/norm"
 
 ### Dataset Arguments:
 robot_datasets:
@@ -83,7 +125,7 @@ robot_datasets:
     lerobot_version: "v16" # v16 or v20
     repo_id_list:
       - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
-    dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
+    dataset_root: "/share_space/data/lerobot_data_iros"
     delta_timestamps: 
       cartesian_so3_dict.cartesian_pose_command: [1, 32]
     train_ratios: [1.0]
@@ -93,7 +135,7 @@ robot_datasets:
     lerobot_version: "v16" # v16 or v20
     repo_id_list:
       - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
-    dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
+    dataset_root: "/share_space/data/lerobot_data_iros"
     delta_timestamps: 
       cartesian_so3_dict.cartesian_pose_command: [1, 32]
     train_ratios: [1.0]
@@ -104,8 +146,8 @@ robot_datasets:
 ### Training Arguments:
 # deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
 max_steps: 100_000
-dataloader_num_workers: 0
-per_device_train_batch_size: 1
+dataloader_num_workers: 16
+per_device_train_batch_size: 40
 # per_device_eval_batch_size: 16
 # eval_strategy: "steps"
 # eval_steps: 1000
@@ -122,14 +164,13 @@ lr_scheduler_kwargs:
   min_lr: !!float "3e-6"
 warmup_steps: 1_000
 save_strategy: "steps"
-# save_steps: 10_000
-save_steps: 100
+save_steps: 10_000
 save_total_limit: 2
-gradient_checkpointing: false
+gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 fp16: false
-bf16: false
+bf16: true
 remove_unused_columns: false
 output_dir: "/perception/xavier/checkpoints"
 log_level: "info"

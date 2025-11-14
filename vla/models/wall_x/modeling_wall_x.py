@@ -14,7 +14,7 @@ from safetensors.torch import load_file
 from peft import LoraConfig, get_peft_model
 from typing import Optional, List, Tuple, Any, Dict, Union
 
-from transformers import PreTrainedModel, AutoConfig
+from transformers import PreTrainedModel, AutoConfig, AutoProcessor
 from transformers.generation import GenerationMixin
 from transformers.activations import ACT2FN
 from transformers.cache_utils import (
@@ -31,7 +31,6 @@ from transformers.models.qwen2_5_vl.modeling_qwen2_5_vl import (
     Qwen2_5_VLMLP,
     Qwen2_5_VLRotaryEmbedding,
     Qwen2_5_VLPreTrainedModel,
-    Qwen2_5_VLForConditionalGeneration,
 )
 from transformers.modeling_outputs import (
     ModelOutput,
@@ -41,10 +40,12 @@ from .configuration_wall_x import WallXConfig
 from .model_utils import ops
 from .configuration_wall_x import Qwen2_5_VLConfig
 from .model_utils.modeling_qwen2_5_vl import (
+    Qwen2_5_VLForConditionalGeneration,
     Qwen2_5_VisionTransformerPretrainedModel,
     Qwen2_5_VLAttention,
     Qwen2_5_VLFlashAttention2,
     Qwen2_5_VLSdpaAttention,
+
 )
 
 torch.backends.cudnn.benchmark = False
@@ -59,9 +60,7 @@ class Qwen2_5_VLACausalLMOutputWithPast(ModelOutput):
     hidden_states: Optional[Tuple[torch.FloatTensor]] = None
     attentions: Optional[Tuple[torch.FloatTensor]] = None
     rope_deltas: Optional[torch.LongTensor] = None
-
-    channel_loss_dict: Optional[dict[torch.FloatTensor]] = None
-    channel_loss_count_dict: Optional[dict[torch.FloatTensor]] = None
+    action_accuracy: Optional[float] = None
 
 class SinusoidalPosEmb(nn.Module):
     """
@@ -135,7 +134,6 @@ class ActionProcessor(nn.Module):
         print("ActionProcessor Configuration:", flush=True)
         print(f"  Action dimension: {self.action_dim}", flush=True)
         print(f"  Proprioception dimension: {self.propri_dim}", flush=True)
-        print("  DOF configuration:", flush=True)
 
         self.hidden_size = config.vl_config.hidden_size
 
@@ -737,6 +735,8 @@ class Qwen2_5_VLMoEModel(Qwen2_5_VLPreTrainedModel):
         all_self_attns = () if output_attentions else None
         next_decoder_cache = None
 
+        # import ipdb; ipdb.set_trace()
+
         # Process through decoder layers
         for decoder_layer in self.layers:
             if output_hidden_states:
@@ -751,6 +751,8 @@ class Qwen2_5_VLMoEModel(Qwen2_5_VLPreTrainedModel):
                     position_ids,
                     past_key_values,
                     moe_token_types,
+                    start_indices,
+                    end_indices,
                     output_attentions,
                     use_cache,
                     cache_position,
@@ -1012,7 +1014,7 @@ class Qwen2_5_VLMoEModel(Qwen2_5_VLPreTrainedModel):
         return causal_mask
 
 
-class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
+class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
     """
     Qwen2.5 Vision-Language Mixture of Experts model for action processing.
 
@@ -1026,7 +1028,10 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
 
     def __init__(
         self,
-        config: Qwen2_5_VLConfig
+        config: Qwen2_5_VLConfig,
+        use_fast_tokenizer: bool = False,
+        flow_loss_weight: float = 1.0,
+        processor = None,
     ):
         super().__init__(config)
 
@@ -1038,12 +1043,46 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         self.vocab_size = config.vocab_size
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
+        # Initialize loss function without reduction for channel-wise loss computation
+        self.loss_fct = CrossEntropyLoss(reduction="none")
+        self.flow_loss_weight = flow_loss_weight
+        self.use_fast_tokenizer = use_fast_tokenizer
+        self.processor = processor
+
         # Cache for rope deltas
         self.rope_deltas = None
+        
+        # Define action token IDs
+        self.define_action_token_id()
+
 
         # Initialize weights and apply final processing
         self.post_init()
 
+    def define_action_token_id(self):
+        """
+        Define action token IDs based on tokenizer configuration.
+
+        Creates mappings for fast action tokens, proprioception tokens, and general action tokens.
+        """
+        # Create list of fast action token IDs
+        fast_action_token_list = []
+        for i in range(self.processor.tokenizer.init_kwargs["action_token_vocab_size"]):
+            action_token_id = self.processor.tokenizer.convert_tokens_to_ids(
+                f"<|action_token_{i}|>"
+            )
+            fast_action_token_list.append(action_token_id)
+
+        # Get special action token IDs
+        action_token_id = self.processor.tokenizer.convert_tokens_to_ids("<|action|>")
+        propri_token_id = self.processor.tokenizer.convert_tokens_to_ids("<|propri|>")
+
+        # Store action token ID mappings
+        self.action_token_id_set = {
+            "fast_action_token_list": fast_action_token_list,
+            "propri_token_id": propri_token_id,
+            "action_token_id": action_token_id,
+        }
 
     def get_input_embeddings(self):
         """Get input embeddings layer."""
@@ -1323,7 +1362,6 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         **kwargs,
     ) -> Union[Tuple, Qwen2_5_VLACausalLMOutputWithPast]:
 
-        import ipdb;ipdb.set_trace()
         batch_size, seq_length = input_ids.shape
 
         # Set output configuration from model config if not specified
@@ -1438,7 +1476,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                     agent_pos_mask,
                     use_history=proprioception.shape[1] > 1,
                 )
-                mask = input_ids == self.config.action_token_id_set["propri_token_id"]
+                mask = input_ids == self.action_token_id_set["propri_token_id"]
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 proprioception_mask = mask_expanded.to(inputs_embeds.device)
@@ -1474,7 +1512,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
                 noisy_action_emb, flow = action_preprocessor(
                     action_chunk, dof_mask
                 )
-                mask = input_ids == self.config.action_token_id_set["action_token_id"]
+                mask = input_ids == self.action_token_id_set["action_token_id"]
                 mask_unsqueezed = mask.unsqueeze(-1)
                 mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
                 action_mask = mask_expanded.to(inputs_embeds.device)
@@ -1512,8 +1550,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
         # Initialize loss computation variables
         loss = None
         cross_entropy_loss, flow_loss = None, None
-        channel_loss_dict = None
-        channel_loss_count_dict = None
+        action_accuracy = None
 
         # Compute losses if labels are provided
         if labels is not None:
@@ -1553,16 +1590,15 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
             shift_labels = labels[..., 1:].contiguous()
             if self.use_fast_tokenizer:
                 action_mask = (
-                    shift_labels > self.config.action_token_id_set["fast_action_token_list"][0]
+                    shift_labels > self.action_token_id_set["fast_action_token_list"][0]
                 )
                 correct_preds = (action_preds == shift_labels) & action_mask
                 action_accuracy = (
                     correct_preds.sum().float() / action_mask.sum().float()
                 )
-                channel_loss_dict["action_accuracy"] = action_accuracy
 
         if action_chunk is not None:
-            action_mask = input_ids == self.config.action_token_id_set["action_token_id"]
+            action_mask = input_ids == self.action_token_id_set["action_token_id"]
             if action_mask.any():
                 action_hidden_states = hidden_states[action_mask]
                 flow = flow.reshape(-1, flow.shape[-1])
@@ -1595,8 +1631,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLPreTrainedModel, GenerationMixin):
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
             rope_deltas=self.rope_deltas,
-            channel_loss_dict=channel_loss_dict,
-            channel_loss_count_dict=channel_loss_count_dict,
+            action_accuracy=action_accuracy,
         )
 
 class WallXModel(PreTrainedModel):
@@ -1617,7 +1652,17 @@ class WallXModel(PreTrainedModel):
     ):
         super().__init__(config)
 
-        self.model = Qwen2_5_VLMoEForAction(config.vl_config)
+        processor = AutoProcessor.from_pretrained(
+            "x-square-robot/wall-oss-fast",
+            use_fast=True,
+            local_files_only=True,
+        )
+        self.model = Qwen2_5_VLMoEForAction(
+            config.vl_config,
+            use_fast_tokenizer=config.use_fast_tokenizer,
+            flow_loss_weight=config.flow_loss_weight,
+            processor = processor,
+            )
         # Initialize action preprocessor
         self.action_preprocessor = ActionProcessor(config)
 

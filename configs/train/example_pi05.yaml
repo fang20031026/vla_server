@@ -2,11 +2,13 @@
 # === Load the pretrained weights === #
 model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi05_base_bfloat16" # make sure already downloaded the pretrained weights
 attn_implementation: "eager" # only support "eager" for pi05 model
+
 model_kwargs:
   max_action_dim: 32
   chunk_size: 32
   denoise_num_steps: 10
   dtype: "bfloat16"
+
 processor_kwargs:
   key_mapping:
     images:
@@ -61,6 +63,7 @@ processor_kwargs:
   max_len: 200 # max length of the prompt tokens
 
 ### Dataset Arguments:
+# you can set multiple datasets here
 robot_datasets:
   - dataset_name: "astribot"
     lerobot_version: "v16" # v16 or v20

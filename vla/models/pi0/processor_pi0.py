@@ -1,15 +1,19 @@
 import torch
 import numpy as np
 from typing import Sequence, Dict, List, ClassVar, Any, Literal, Optional
-from transformers import ProcessorMixin, GemmaTokenizer, BatchFeature
+from transformers import (
+    ProcessorMixin,
+    GemmaTokenizer,
+    BatchFeature,
+)
 
+from vla.trainer.vla_trainer import register_processor
 from vla.utils.BaseProcessor import (
     BaseProcessor,
     _DEFAULT_IMAGE_AUGMENTATION,
     _DEFAULT_KEY_MAPPING,
     _DEFAULT_VALID_ACTION,
 )
-from vla.trainer.vla_trainer import register_processor
 
 @register_processor("pi0")
 class Pi0Processor(ProcessorMixin, BaseProcessor):
@@ -31,7 +35,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         normalization_dataset_names: List[str] = ["astribot"],
         share_normalization_stats: bool = False,
         max_len = 200,
-        tokenizer=None,
+        tokenizer: Optional[GemmaTokenizer] = None,
         phase: Literal["train", "eval"] = "train",
         **kwargs):
         self.phase = phase
