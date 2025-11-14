@@ -4,8 +4,8 @@
 # attn_implementation: "flash_attention_2"
 
 # === Initialize the model and train from scratch === #
-model_name_or_path: "wall_x"
-# model_name_or_path: "/perception/xavier/checkpoints/wallx_fast_base_bfloat16"
+# model_name_or_path: "wall_x"
+model_name_or_path: "/perception/xavier/checkpoints/wallx_flow_base_bfloat16"
 attn_implementation: "flash_attention_2"
 model_kwargs:
   max_state_dim: 32
@@ -113,7 +113,7 @@ processor_kwargs:
   delta_action_mask: [9, 9, -1, 9, -1, -2]
   state_axis: "base" # "base" or "torso" or "head"
   action_axis: "self"
-  normalization_mode: "none" # "mean_std", "quantile", "none"
+  normalization_mode: "mean_std" # "mean_std", "quantile", "none"
   normalization_dataset_names: ["astribot", "astribot_2"] # list of dataset names to use for normalization
   share_normalization_stats: true # true if using the same normalization stats for all datasets
   normalization_base_path: "/home/hlzeng/workspace/norm"
@@ -146,7 +146,7 @@ robot_datasets:
 # deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
 max_steps: 100_000
 dataloader_num_workers: 16
-per_device_train_batch_size: 1
+per_device_train_batch_size: 40
 # per_device_eval_batch_size: 16
 # eval_strategy: "steps"
 # eval_steps: 1000
@@ -163,7 +163,7 @@ lr_scheduler_kwargs:
   min_lr: !!float "3e-6"
 warmup_steps: 1_000
 save_strategy: "steps"
-save_steps: 10
+save_steps: 10_000
 save_total_limit: 2
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:

@@ -14,8 +14,8 @@ from vla import models
 import vla.utils.normalize as normalize
 from vla.datasets.dataset import VlaDataset
 from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
-from vla.trainer.processor_factory import get_processor
-
+from vla.trainer.vla_trainer import create_processor
+from vla.models import ensure_model_registered
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Compute normalization statistics for VLA processors.")
@@ -49,7 +49,7 @@ def _prepare_processor(model_args: ModelArguments, model_config):
             "normalization_base_path": None,
         }
     )
-    processor = get_processor(model_config.model_type, **processor_kwargs)
+    processor = create_processor(model_config.model_type, **processor_kwargs)
     return processor, Path(normalization_base), bool(share_norm)
 
 
@@ -65,6 +65,7 @@ def main():
     data_args, model_args, training_args = parser.parse_dict(cfgs)
     task_name = config_path.stem
 
+    ensure_model_registered(model_args.model_name_or_path)
     if os.path.exists(model_args.model_name_or_path):
         model_config = AutoConfig.from_pretrained(model_args.model_name_or_path)
     else:
