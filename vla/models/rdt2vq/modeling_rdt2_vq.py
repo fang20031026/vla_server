@@ -59,8 +59,16 @@ class RDT2VQModel(PreTrainedModel):
             param.requires_grad = False
 
         self.gradient_checkpointing = False
-
         self.post_init()
+
+    def _set_gradient_checkpointing(self, enable: bool = True, gradient_checkpointing_func=None):
+        """Enable or disable gradient checkpointing for the VLM."""
+        self.gradient_checkpointing = enable
+        if hasattr(self.vlm, "gradient_checkpointing_enable"):
+            if enable:
+                self.vlm.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            elif hasattr(self.vlm, "gradient_checkpointing_disable"):
+                self.vlm.gradient_checkpointing_disable()
 
     # def apply_lora(self, model, lora_config):
     #     if lora_config.target_modules is None:

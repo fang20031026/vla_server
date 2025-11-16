@@ -60,7 +60,7 @@ processor_kwargs:
   normalization_dataset_names: ["astribot", "astribot_2"] # list of dataset names to use for normalization
   share_normalization_stats: true # true if using the same normalization stats for all datasets
   normalization_base_path: "/kpfs-regular/xavier/norm"
-  max_len: 200 # max length of the prompt tokens
+  max_token_length: 200 # max length of the prompt tokens
 
 ### Dataset Arguments:
 # you can set multiple datasets here

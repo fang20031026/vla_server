@@ -4,8 +4,11 @@ import logging
 import importlib
 import numpy as np
 import dataclasses
-from typing import Any, List, Dict
+import torch
+from typing import Any, List, Dict, Literal, Callable, Optional
 from torch.utils.data import Dataset, ConcatDataset
+from torchvision.transforms import v2
+from PIL import Image
 
 LEROBOT_DATASET_MODULES = {
     "v16": "lerobot.common.datasets.lerobot_dataset_v16",
@@ -46,8 +49,12 @@ class VlaDataset(Dataset):
         self,
         robot_datasets: List[Dict[str, Any]] = None,
         load_images: bool = True,
+        seed: int = None,
+        image_transforms: Callable | None = None,
     ):
         self.load_images = load_images
+        self.seed = seed
+        self.image_transforms = image_transforms
         if robot_datasets is not None:
             self.data_config = []
             for robot_dataset in robot_datasets:
@@ -61,6 +68,15 @@ class VlaDataset(Dataset):
         dataset_names = []
         eval_datasets = []
         dataset_skip_frames = []
+
+        # Set random seed for reproducible train/eval splits
+        if self.seed is not None:
+            rng = np.random.RandomState(self.seed)
+            logging.info(f"Using seed {self.seed} for dataset train/eval split")
+        else:
+            rng = np.random
+            logging.warning("No seed provided for dataset split - results will not be reproducible")
+
         for data_config in self.data_config:
             assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
             train_episodes_dict = {}
@@ -92,7 +108,7 @@ class VlaDataset(Dataset):
                 # train val split
                 total_result = np.arange(epi_num)
                 train_ratio = train_ratios[idx]
-                train_choice_idx = np.random.choice(epi_num, int(epi_num * train_ratio), replace=False)
+                train_choice_idx = rng.choice(epi_num, int(epi_num * train_ratio), replace=False)
                 eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
                 train_choice = np.sort(total_result[train_choice_idx]).tolist()
                 eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
@@ -100,6 +116,7 @@ class VlaDataset(Dataset):
                 if len(eval_choice) > 0:
                     eval_repo_id_list.append("/".join(folder.split("/")[-2:]))
                     eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
+                    logging.info(f"[data set {idx}]: train episodes: {len(train_choice)}, eval episodes: {len(eval_choice)}")
 
             # 3. create multi lerobot dataset
             delta_timestamps = {}
@@ -158,6 +175,12 @@ class VlaDataset(Dataset):
             dataset_length = math.ceil(len(dataset) / self.dataset_skip_frames[idx])
             if index < dataset_length:
                 data_dict = dataset[index * self.dataset_skip_frames[idx]]
+
+                # Apply image_transforms if provided
+                if self.image_transforms is not None:
+                    data_dict = self.image_transforms(data_dict)
+
                 return {**data_dict, "dataset_name": self.dataset_names[idx]}
             index -= dataset_length
         raise IndexError("Index out of range")
+

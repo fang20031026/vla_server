@@ -1,7 +1,8 @@
 import math
 import re
 import time
-from typing import List, Optional, Literal
+from typing import List, Optional, Literal, Dict
+from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F  # noqa: N812
@@ -12,6 +13,7 @@ from transformers import (
     Qwen2ForCausalLM,
 )
 from transformers.cache_utils import Cache
+from transformers.modeling_outputs import ModelOutput
 from peft import LoraConfig, TaskType, get_peft_model
 
 from .configuration_rynnec_with_expert import RynnecWithExpertConfig
@@ -22,6 +24,23 @@ from third_parts.qwen2.modeling_qwen2 import Qwen2FlexForCausalLM
 from third_parts.rynnec.model.videollama3_encoder import (
     Videollama3VisionEncoderModel,
 )
+
+
+@dataclass
+class RynnecVLA_VLAOutput(ModelOutput):
+    """
+    Output class for Rynnec Vision-Language-Action model.
+
+    Args:
+        loss (`torch.FloatTensor` of shape `(1,)`, *optional*):
+            The main training loss.
+        extra_metrics (`Dict[str, torch.FloatTensor]`, *optional*):
+            Dictionary containing additional loss terms and metrics for logging.
+            Common keys include:
+            - "l2_loss": L2 loss value for logging
+    """
+    loss: Optional[torch.FloatTensor] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
 class MlpGeluProjector(nn.Module):
     def __init__(self, mm_hidden_size, hidden_size, projector_type):
@@ -575,12 +594,12 @@ class RynnecWithExpertModel(PreTrainedModel):
         # For backward pass
         loss = losses.mean()
         # For logging
-        loss_dict["l2_loss"] = loss.item()
-        output = {
-            "loss": loss,
-            "loss_dict": loss_dict,
-        }
-        return output
+        loss_dict = {"l2_loss": loss.item()}
+
+        return RynnecVLA_VLAOutput(
+            loss=loss,
+            extra_metrics=loss_dict
+        )
 
 
     def prepare_vl_inputs(self, batch):

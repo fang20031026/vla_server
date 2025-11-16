@@ -692,6 +692,21 @@ class PrismaticCausalLMOutputWithPast(ModelOutput):
     # Additions for VLMs
     projector_features: Optional[torch.FloatTensor] = None
 
+
+@dataclass
+class VLAAdapter_VLAOutput(ModelOutput):
+    """
+    Output class for VLAAdapter Vision-Language-Action model (L1 regression mode).
+
+    Args:
+        loss (`torch.FloatTensor` of shape `(1,)`, *optional*):
+            The main training loss (L1 regression loss).
+        extra_metrics (`Dict[str, torch.FloatTensor]`, *optional*):
+            Dictionary containing additional loss terms and metrics for logging.
+    """
+    loss: Optional[torch.FloatTensor] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
+
 class VlaAdapterModel(PreTrainedModel):
     """Model for VLA Adapter."""
 
@@ -1156,11 +1171,10 @@ class VlaAdapterModel(PreTrainedModel):
 
             loss = torch.nn.L1Loss()(predicted_actions, actions)
 
-            output = {
-                "loss": loss,
-            }
-
-            return output
+            return VLAAdapter_VLAOutput(
+                loss=loss,
+                extra_metrics={}
+            )
 
     def _prepare_input_for_action_prediction(self, input_ids, attention_mask):
         """Prepares input for action prediction by adding necessary tokens"""

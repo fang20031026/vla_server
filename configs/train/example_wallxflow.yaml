@@ -1,11 +1,6 @@
 ### Model Arguments:
 # === Load the pretrained weights === #
-# model_name_or_path: "/perception/xavier/checkpoints/pi05_base_bfloat16"
-# attn_implementation: "flash_attention_2"
-
-# === Initialize the model and train from scratch === #
-# model_name_or_path: "wall_x"
-model_name_or_path: "/perception/xavier/checkpoints/wallx_flow_base_bfloat16"
+model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/wallx_flow_base_bfloat16"
 attn_implementation: "flash_attention_2"
 model_kwargs:
   max_state_dim: 32
@@ -76,9 +71,9 @@ processor_kwargs:
     actions: "cartesian_so3_dict.cartesian_pose_command"
     prompt: "prompt"
   image_resolution:
-    head: [256, 256]
-    left_wrist: [256, 256]
-    right_wrist: [256, 256]
+    head: [144, 256]
+    left_wrist: [144, 256]
+    right_wrist: [144, 256]
   image_augmentation:
     head:
       random_resized_crop:
@@ -113,10 +108,10 @@ processor_kwargs:
   delta_action_mask: [9, 9, -1, 9, -1, -2]
   state_axis: "base" # "base" or "torso" or "head"
   action_axis: "self"
-  normalization_mode: "mean_std" # "mean_std", "quantile", "none"
-  normalization_dataset_names: ["astribot", "astribot_2"] # list of dataset names to use for normalization
+  normalization_mode: "quantile" # "mean_std", "quantile", "none"
+  normalization_dataset_names: ["astribot"] # list of dataset names to use for normalization
   share_normalization_stats: true # true if using the same normalization stats for all datasets
-  normalization_base_path: "/home/hlzeng/workspace/norm"
+  normalization_base_path: "/kpfs-regular/xavier/norm"
 
 ### Dataset Arguments:
 robot_datasets:
@@ -124,17 +119,7 @@ robot_datasets:
     lerobot_version: "v16" # v16 or v20
     repo_id_list:
       - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
-    dataset_root: "/share_space/data/lerobot_data_iros"
-    delta_timestamps: 
-      cartesian_so3_dict.cartesian_pose_command: [1, 32]
-    train_ratios: [1.0]
-    local_files_only: true
-    skip_frames: 0
-  - dataset_name: "astribot_2"
-    lerobot_version: "v16" # v16 or v20
-    repo_id_list:
-      - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
-    dataset_root: "/share_space/data/lerobot_data_iros"
+    dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
     delta_timestamps: 
       cartesian_so3_dict.cartesian_pose_command: [1, 32]
     train_ratios: [1.0]
@@ -171,7 +156,7 @@ gradient_checkpointing_kwargs:
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/perception/xavier/checkpoints"
+output_dir: "/kpfs-regular/xavier/code/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100

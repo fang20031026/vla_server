@@ -1,40 +1,52 @@
-# model args:
+# Model Arguments:
 model_name_or_path: "rdt2vq"
 # model_name_or_path: "/home/hlzeng/workspace/checkpoints/RDT_VQ"
+attn_implementation: "flash_attention_2"
 model_kwargs:
-  chunk_size: 24
-  normalizer_path: "/perception/xavier/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
+  normalizer_path: "/kpfs-regular/xavier/code/checkpoints/RDT2-Norm/umi_normalizer_wo_downsample_indentity_rot.pt"
 
-# dataset args:
+# Processor Arguments:
+processor_kwargs:
+  action_token_len: 27
+  max_action_dim: 20
+  image_resolution:
+    left wrist: [384, 384]
+    right wrist: [384, 384]
+  image_augmentation: {}  # No augmentation, just resize
+  phase: "train"
+  key_mapping:
+    images:
+      left wrist: "images_dict.left.rgb"
+      right wrist: "images_dict.right.rgb"
+    state: "cartesian_so3_dict.cartesian_pose_state"
+    actions: "cartesian_so3_dict.cartesian_pose_command"
+    prompt: "prompt"
+  valid_action:
+    left_arm: [9, 18]
+    left_gripper: [18, 19]
+    right_arm: [19, 28]
+    right_gripper: [28, 29]
+
+### Dataset Arguments:
+# you can set multiple datasets here
 robot_datasets:
-  - type: "astribot"
+  - dataset_name: "astribot"
+    lerobot_version: "v16" # v16 or v20
     repo_id_list:
-      - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
-    repack_transforms:
-      images:
-        cam_high: "images_dict.head.rgb"
-        cam_left_wrist: "images_dict.left.rgb"
-        cam_right_wrist: "images_dict.right.rgb"
-      state: "cartesian_so3_dict.cartesian_pose_state"
-      actions: "cartesian_so3_dict.cartesian_pose_command"
-      prompt: "prompt"
-    dataset_root: "/home/hlzeng/workspace/data"
+      - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
+    dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
+    delta_timestamps: 
+      cartesian_so3_dict.cartesian_pose_command: [1, 24]
     train_ratios: [1.0]
     local_files_only: true
-    action_range: [9, 29]
-    action_type: "delta_so3"
-    delta_action_mask: [9, 1, 9, 1]
     skip_frames: 0
-assets_base_dir: "/home/hlzeng/workspace/norm"
-skip_norm: true
 
-# training args:
-deepspeed: "/home/hlzeng/workspace/vla/configs/runtime/zero1.json"
-max_steps: 100000
-dataloader_num_workers: 64
-per_device_train_batch_size: 10
+### Training Arguments:
+# deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
+max_steps: 100_000
+dataloader_num_workers: 16
+per_device_train_batch_size: 1
 gradient_accumulation_steps: 1
-warmup_steps: 1000
 optim: "adamw_torch"
 adam_beta1: 0.9
 adam_beta2: 0.999
@@ -43,8 +55,9 @@ weight_decay: 0.05
 max_grad_norm: 1.0
 learning_rate: !!float "1e-4"
 lr_scheduler_type: "cosine"
+warmup_steps: 1_000
 save_strategy: "steps"
-save_steps: 1000
+save_steps: 1_000
 save_total_limit: 2
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
@@ -52,11 +65,22 @@ gradient_checkpointing_kwargs:
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/perception/xavier/checkpoints"
+output_dir: "/kpfs-regular/xavier/code/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
 report_to: "none"
 overwrite_output_dir: true
-save_safetensors: false
+save_safetensors: true
+disable_tqdm: false
 seed: 42
+bema_enabled: false # true if using BEMA to update the model weights
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"

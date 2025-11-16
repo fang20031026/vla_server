@@ -6,8 +6,9 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 import torch.nn.functional as F
-from typing import Tuple, Any, List, TypeAlias, Sequence, Dict, Literal, Optional
+from typing import Tuple, Any, List, TypeAlias, Sequence, Dict, Literal, Optional, Callable
 from torchvision.transforms import v2 as T
+from PIL import Image
 
 from vla.utils import normalize as _normalize
 
@@ -360,93 +361,138 @@ class BaseProcessor:
         self.kwargs = kwargs
         super().__init__()
 
-    def resize_with_pad(self, image: torch.Tensor, target_size: Tuple[int, int]) -> torch.Tensor:
+    @classmethod
+    def create_image_transforms_for_dataset(
+        cls,
+        image_resolution: Dict[str, Tuple[int, int]],
+        image_augmentation: Dict[str, Dict[str, Any]],
+        phase: Literal["train", "eval"],
+        key_mapping: Dict[str, Any],
+    ) -> Callable:
         """
-        Resize a batch of images to ``target_size`` while keeping aspect ratio and padding
-        with zeros. Supports both channel-first ``[B, C, H, W]`` and channel-last
-        ``[B, H, W, C]`` batches.
+        Create image_transforms wrapper function for LeRobotDataset.
+
+        This function returns a callable used to process images in parallel in DataLoader workers.
+        Supports per-camera configuration (different resolutions and augmentations).
+
+        Args:
+            image_resolution: Target resolution for each camera, e.g. {"head": (224, 224), "left_wrist": (224, 224)}
+            image_augmentation: Augmentation config for each camera
+            phase: "train" or "eval", controls whether to apply augmentation
+            key_mapping: processor's key_mapping, containing images field
+
+        Returns:
+            A function transform_fn(item: dict) -> dict that applies transforms to all images in item
+            Returned images are in format torch.Tensor (C, H, W) in [0, 1]
         """
-        if image.ndim != 4:
-            raise ValueError(f"Expected a 4D tensor, got shape {tuple(image.shape)}")
+        # Get images key mapping
+        images_mapping = dict(key_mapping.get("images", _DEFAULT_KEY_MAPPING["images"]))
 
-        target_h, target_w = target_size
-        if target_h <= 0 or target_w <= 0:
-            raise ValueError(f"Invalid target size: {target_size}")
+        # Create transform pipeline for each camera
+        transforms_dict = {}
 
-        channels_first = image.shape[1] <= 4 and image.shape[1] != 0
-        if not channels_first:
-            if image.shape[-1] <= 4 and image.shape[-1] != 0:
-                image = image.permute(0, 3, 1, 2)
-            else:
-                raise ValueError(
-                    "Unable to infer channel order for image batch with shape "
-                    f"{tuple(image.shape)}"
-                )
-        _, _, height, width = image.shape
+        for canonical_key, dataset_key in images_mapping.items():
+            target_size = image_resolution.get(canonical_key, (224, 224))
+            target_h, target_w = target_size
 
-        if height == target_h and width == target_w:
-            output = image
-        else:
-            scale = min(target_h / height, target_w / width)
-            resized_h = max(1, int(math.floor(height * scale)))
-            resized_w = max(1, int(math.floor(width * scale)))
+            transform_list = []
 
-            interp_input = image if torch.is_floating_point(image) else image.float()
-            resized = F.interpolate(
-                interp_input,
-                size=(resized_h, resized_w),
-                mode="bilinear",
-                align_corners=False,
-            )
-            if resized.dtype != image.dtype:
-                resized = resized.to(image.dtype)
+            # 1. Convert to tensor and normalize to [0, 1]
+            transform_list.append(T.Compose([
+                T.ToImage(),
+                T.ToDtype(torch.float32, scale=True),
+            ]))
 
-            pad_h = target_h - resized_h
-            pad_w = target_w - resized_w
-            pad_top = pad_h // 2
-            pad_bottom = pad_h - pad_top
-            pad_left = pad_w // 2
-            pad_right = pad_w - pad_left
-            output = F.pad(resized, (pad_left, pad_right, pad_top, pad_bottom))
+            # 2. Resize with padding (maintain aspect ratio)
+            def create_resize_with_pad(th, tw):
+                def resize_with_pad(img):
+                    """Resize image with padding to maintain aspect ratio"""
+                    C, H, W = img.shape
+                    max_dim = max(H, W)
 
-        if not channels_first:
-            output = output.permute(0, 2, 3, 1)
-        return output
+                    # Calculate padding
+                    pad_h = (max_dim - H) // 2
+                    pad_w = (max_dim - W) // 2
 
-    def _build_transform_from_config(
-        self, cam_cfg: dict[str, Any]
-    ) -> T.Compose | None:
-        transforms_chain: List[Any] = []
+                    # Pad to square
+                    img = T.functional.pad(
+                        img,
+                        [pad_w, pad_h, max_dim - W - pad_w, max_dim - H - pad_h],
+                        fill=0.0
+                    )
 
-        for key, value in cam_cfg.items():
-            if key == "random_resized_crop":
-                scale = tuple(value.get("scale", (1.0, 1.0)))
-                ratio = tuple(value.get("ratio", (1.0, 1.0)))
-                antialias = value.get("antialias", True)
-                transforms_chain.append(
-                    T.Lambda(lambda img, scale=scale, ratio=ratio, antialias=antialias: T.RandomResizedCrop(size=tuple(img.shape[-2:]), scale=scale, ratio=ratio, antialias=antialias)(img))
-                )
-            elif key == "rotation":
-                degrees = value.get("degrees", (-5.0, 5.0))
-                fill = value.get("fill", 0.0)
-                transforms_chain.append(T.RandomRotation(degrees=degrees, fill=fill))
-            elif key == "color_jitter":
-                brightness = value.get("brightness", (0.7, 1.3))
-                contrast = value.get("contrast", (0.6, 1.4))
-                saturation = value.get("saturation", (0.5, 1.5))
-                hue = value.get("hue", 0.0)
-                transforms_chain.append(T.ColorJitter(brightness=brightness, contrast=contrast, saturation=saturation, hue=hue))
-            else:
-                raise ValueError(f"Invalid key: {key}")
-        return T.Compose(transforms_chain) if transforms_chain else None
+                    # Resize to target size
+                    img = T.functional.resize(img, [th, tw], antialias=True)
 
-    def _build_image_transformers(
-        self, image_augmentation: dict[str, dict[str, Any]] | None
-    ) -> dict[str, T.Compose | None]:
-        transforms: dict[str, T.Compose | None] = {}
-        for cam_key, cam_cfg in image_augmentation.items():
-            transforms[cam_key] = self._build_transform_from_config(cam_cfg)
-        return transforms
+                    return img
+                return resize_with_pad
+
+            transform_list.append(T.Lambda(create_resize_with_pad(target_h, target_w)))
+
+            # 3. Augmentation (only apply during training)
+            if phase == "train" and canonical_key in image_augmentation:
+                aug_config = image_augmentation[canonical_key]
+
+                # Random resized crop
+                if "random_resized_crop" in aug_config:
+                    crop_cfg = aug_config["random_resized_crop"]
+                    transform_list.append(T.RandomResizedCrop(
+                        size=(target_h, target_w),
+                        scale=tuple(crop_cfg.get("scale", [0.95, 0.95])),
+                        ratio=tuple(crop_cfg.get("ratio", [1.0, 1.0])),
+                    ))
+
+                # Rotation
+                if "rotation" in aug_config:
+                    rot_cfg = aug_config["rotation"]
+                    transform_list.append(T.RandomRotation(
+                        degrees=tuple(rot_cfg.get("degrees", [-5.0, 5.0])),
+                        fill=rot_cfg.get("fill", 0.0),
+                    ))
+
+                # Color jitter
+                if "color_jitter" in aug_config:
+                    jitter_cfg = aug_config["color_jitter"]
+                    transform_list.append(T.ColorJitter(
+                        brightness=tuple(jitter_cfg.get("brightness", [0.7, 1.3])),
+                        contrast=tuple(jitter_cfg.get("contrast", [0.6, 1.4])),
+                        saturation=tuple(jitter_cfg.get("saturation", [0.5, 1.5])),
+                        hue=jitter_cfg.get("hue", 0.0) if "hue" in jitter_cfg else 0.0,
+                    ))
+
+            # Compose all transforms
+            transforms_dict[dataset_key] = T.Compose(transform_list)
+
+        def wrapped_transform(item: dict) -> dict:
+            """
+            Apply corresponding transform to all images in item dict.
+
+            Args:
+                item: Dict returned by LeRobotDataset, containing images from various cameras
+
+            Returns:
+                Modified item dict, images converted to torch.Tensor (C, H, W) in [0, 1]
+            """
+            for dataset_key, transform in transforms_dict.items():
+                if dataset_key in item:
+                    img = item[dataset_key]
+
+                    # If PIL Image, transform directly
+                    # If numpy array, convert to PIL Image
+                    if isinstance(img, np.ndarray):
+                        # LeRobot may return uint8 numpy array
+                        if img.dtype == np.uint8:
+                            img = Image.fromarray(img)
+                        else:
+                            # If already float, assume in [0, 1] range
+                            img = Image.fromarray((img * 255).astype(np.uint8))
+
+                    # Apply transform
+                    item[dataset_key] = transform(img)
+
+            return item
+
+        return wrapped_transform
 
     def _load_normalization_stats(
         self,
@@ -684,3 +730,61 @@ class BaseProcessor:
             selected = np.pad(selected, pad_width, mode="constant", constant_values=0.0)
 
         return selected.astype(np.float32, copy=False)
+
+    def compute_state_actions_normalization(self, instances: Sequence[Dict]) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Compute the normalization statistics for the state and actions.
+
+        This method is used as a collate_fn in DataLoader when computing normalization
+        statistics. It applies the full data processing pipeline (selection, padding,
+        delta transforms, and normalization) to state and action data.
+
+        Args:
+            instances: A sequence of dictionaries, each containing the state and actions.
+
+        Returns:
+            A tuple of numpy arrays: (normalized_state_batch, normalized_actions_batch)
+        """
+        state_key = self.key_mapping["state"]
+        actions_key = self.key_mapping["actions"]
+        state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+        actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+
+        # Select and pad valid dimensions
+        state_batch = self._select_and_pad_valid_dims(
+            state_batch,
+            self.valid_action,
+            max_dim=self.max_action_dim,
+        )
+        actions_batch = self._select_and_pad_valid_dims(
+            actions_batch,
+            self.valid_action,
+            max_dim=self.max_action_dim,
+        )
+
+        # Apply delta transformation (if configured)
+        state_batch, actions_batch = self._apply_action_mode(
+            state_batch,
+            actions_batch,
+            action_transform=self._action_transform,
+        )
+
+        # Normalize state and actions
+        normalized_state_batch = self._normalize_field_batch(
+            state_batch,
+            "state",
+            instances,
+            stats_map=self.normalization_stats,
+            shared_stats=self._shared_stats,
+            mode=self.normalization_mode,
+        )
+        normalized_actions_batch = self._normalize_field_batch(
+            actions_batch,
+            "actions",
+            instances,
+            stats_map=self.normalization_stats,
+            shared_stats=self._shared_stats,
+            mode=self.normalization_mode,
+        )
+
+        return normalized_state_batch, normalized_actions_batch

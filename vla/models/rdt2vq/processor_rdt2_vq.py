@@ -1,24 +1,69 @@
 import numpy as np
 import torch
 from PIL import Image
-from typing import Dict, Sequence
+from typing import Dict, Sequence, Optional, Any, Literal, Tuple
 from transformers import AutoProcessor, ProcessorMixin, BatchFeature
 
 from vla.trainer.vla_trainer import register_processor
+from vla.utils.BaseProcessor import BaseProcessor, _DEFAULT_IMAGE_AUGMENTATION
+
+# Default key mapping for RDT2VQ
+_DEFAULT_KEY_MAPPING = {
+    "images": {
+        "left wrist": "images_dict.left.rgb",
+        "right wrist": "images_dict.right.rgb",
+    },
+    "state": "cartesian_so3_dict.cartesian_pose_state",
+    "actions": "cartesian_so3_dict.cartesian_pose_command",
+    "prompt": "prompt",
+}
 
 @register_processor("rdt2vq")
-class RDT2VQProcessor(ProcessorMixin):
+class RDT2VQProcessor(ProcessorMixin, BaseProcessor):
     attributes = ["vlprocessor"]
     vlprocessor_class = "Qwen2_5_VLProcessor"
 
     def __init__(
         self,
+        key_mapping: Optional[Dict[str, Any]] = None,
+        image_resolution: Dict[str, Tuple[int, int]] = None,
+        image_augmentation: Dict[str, Dict[str, Any]] = _DEFAULT_IMAGE_AUGMENTATION,
         vlprocessor=None,
-        action_token_len=27,
+        action_token_len: int = 27,
+        max_action_dim: int = 20,
+        valid_action: Optional[Dict[str, tuple]] = None,
+        phase: Literal["train", "eval"] = "train",
         **kwargs):
-    
+
+        self.phase = phase
+
+        # Store key_mapping
+        self.key_mapping = key_mapping if key_mapping is not None else _DEFAULT_KEY_MAPPING
+
+        # Store action parameters
+        self.max_action_dim = max_action_dim
+        self.valid_action = valid_action
+
+        # Image processing
+        self.image_resolution = image_resolution if image_resolution is not None else {
+            "left wrist": (384, 384),
+            "right wrist": (384, 384),
+        }
+
+        # Create image_transforms for dataset (parallel processing in DataLoader workers)
+        self.image_transforms = self.create_image_transforms_for_dataset(
+            image_resolution=self.image_resolution,
+            image_augmentation=image_augmentation,
+            phase=phase,
+            key_mapping=self.key_mapping,
+        )
+
         if vlprocessor is None:
-            self.vlprocessor = AutoProcessor.from_pretrained("Qwen/Qwen2.5-VL-7B-Instruct", use_fast=True, local_files_only=True)
+            self.vlprocessor = AutoProcessor.from_pretrained(
+                "Qwen/Qwen2.5-VL-7B-Instruct",
+                use_fast=True,
+                local_files_only=True
+            )
         else:
             self.vlprocessor = vlprocessor
         self.action_token_len = action_token_len
@@ -28,34 +73,75 @@ class RDT2VQProcessor(ProcessorMixin):
                 {"additional_special_tokens": [self.action_token]},
                 replace_additional_special_tokens=False,
             )
-        super().__init__(vlprocessor=self.vlprocessor, **kwargs)
+
+        super().__init__(vlprocessor=self.vlprocessor)
 
     @classmethod
     def register_auto(cls):
         cls.register_for_auto_class("AutoProcessor")
 
-    def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
-        train = "actions" in examples[0]
-        texts = []
-        images = []
-        actions = []
+    def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
+        first_instance = instances[0]
 
-        for example in examples:
-            image = [example["images"][cam] for cam in ["left wrist", "right wrist"]]
-            image = np.array(np.concatenate(image, axis=1))  # (H, W * 2, C)
-            image = Image.fromarray(image).convert("RGB")
+        # Get key mappings
+        images_key = dict(self.key_mapping["images"])
+        prompt_key = self.key_mapping["prompt"]
+        actions_key = self.key_mapping.get("actions")
 
+        # Process actions if training
+        actions_batch = None
+        if actions_key and actions_key in first_instance:
+            # Stack all actions
+            actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+
+            # Select and pad valid dimensions
+            actions_batch = self._select_and_pad_valid_dims(
+                actions_batch,
+                self.valid_action,
+                max_dim=self.max_action_dim,
+            )
+
+        # Process images - concatenate left and right wrist horizontally
+        image_list = []
+        for instance in instances:
+            # Collect wrist images
+            wrist_images = []
+            for cam in ["left wrist", "right wrist"]:
+                dataset_key = images_key[cam]
+                img = instance[dataset_key]
+
+                # Convert to numpy array
+                if isinstance(img, torch.Tensor):
+                    # Convert from (C, H, W) to (H, W, C) and denormalize from [-1, 1] to [0, 255]
+                    img_array = img.permute(1, 2, 0).cpu().numpy()
+                    img_array = ((img_array + 1) * 127.5).astype(np.uint8)
+                elif isinstance(img, np.ndarray):
+                    img_array = img
+                else:
+                    img_array = np.array(img)
+
+                wrist_images.append(img_array)
+
+            # Concatenate horizontally and convert to PIL
+            concatenated_image = np.concatenate(wrist_images, axis=1)  # (H, W * 2, C)
+            pil_image = Image.fromarray(concatenated_image).convert("RGB")
+            image_list.append([pil_image])
+
+        # Process prompts and create messages
+        text_list = []
+        for instance in instances:
             messages = [
                 {
                     "role": "user",
                     "content": [
                         {"type": "image"},
-                        {"type": "text", "text": example["prompt"]},
+                        {"type": "text", "text": instance[prompt_key]},
                     ],
                 }
             ]
 
-            if train:
+            # Training mode: add assistant response with action tokens
+            if actions_batch is not None:
                 messages.append(
                     {
                         "role": "assistant",
@@ -64,39 +150,40 @@ class RDT2VQProcessor(ProcessorMixin):
                         ],
                     },
                 )
-                action = example["actions"]
-                actions.append(action)
 
             text = self.vlprocessor.apply_chat_template(messages, add_generation_prompt=False)
 
-            if not train:
+            # Evaluation mode: prepare for generation
+            if actions_batch is None:
                 text += "<|im_start|>assistant\n<|quad_start|>"
-            texts.append(text.strip())
-            images.append([image])
 
-        processed = self.vlprocessor(text=texts, images=images, return_tensors="pt", padding=True)
+            text_list.append(text.strip())
 
-        if train:
+        # Process all texts and images with the vision-language processor
+        processed = self.vlprocessor(text=text_list, images=image_list, return_tensors="pt", padding=True)
+
+        # Training mode: prepare labels and actions
+        if actions_batch is not None:
             labels = processed["input_ids"].clone()
             labels[labels == self.vlprocessor.tokenizer.pad_token_id] = -100
-            # labels[labels == image_token_id] = -100
+
             assistant_marker = "assistant"
-            assistant_marker_id = self.vlprocessor.tokenizer.convert_tokens_to_ids(
-                assistant_marker
-            )
+            assistant_marker_id = self.vlprocessor.tokenizer.convert_tokens_to_ids(assistant_marker)
 
             for i in range(labels.shape[0]):
                 input_ids = processed["input_ids"][i].tolist()
                 try:
                     start_index = input_ids.index(assistant_marker_id)
                 except ValueError:
-                    # TODO(bangguo): inspect the occurrence of this error
+                    # If assistant marker not found, use end of sequence
                     start_index = len(input_ids)
+                # Mask out everything before assistant response
                 labels[i, : start_index - 1] = -100
+
             processed["labels"] = labels
-            processed["actions"] = torch.from_numpy(np.stack(actions, axis=0))
+            processed["actions"] = torch.from_numpy(actions_batch.astype(np.float32, copy=False))
 
         return BatchFeature(data={**processed})
-        
+
 
 

@@ -13,8 +13,15 @@ from transformers.utils import TensorType
 from transformers.models.qwen2.tokenization_qwen2_fast import Qwen2TokenizerFast
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
+from typing import Literal
 
 from vla.trainer.vla_trainer import register_processor
+from vla.utils.BaseProcessor import (
+    BaseProcessor,
+    _DEFAULT_IMAGE_AUGMENTATION,
+    _DEFAULT_KEY_MAPPING,
+    _DEFAULT_VALID_ACTION,
+)
 
 IGNORE_INDEX = -100
 NUM_TOKENS = 64
@@ -472,38 +479,121 @@ class PrismaticImageProcessor(ImageProcessingMixin):
         return self.preprocess(images, **kwargs)
 
 @register_processor("vla_adapter")
-class VlaAdapterProcessor(ProcessorMixin):
-    """Processor for VLA Adapter model."""
-    attributes: ClassVar[List[str]] = ["image_processor", "tokenizer"]
-    image_processor_class: str = "AutoImageProcessor"
+class VlaAdapterProcessor(ProcessorMixin, BaseProcessor):
+    """Processor for VLA Adapter model with ActionTokenizer support."""
+    attributes: ClassVar[List[str]] = ["tokenizer"]
     tokenizer_class: str = "AutoTokenizer"
 
     def __init__(
         self,
-        image_processor: Optional[ImageProcessingMixin] = None,
+        key_mapping: Optional[dict] = None,
+        image_resolution: dict[str, (int, int)] = {"head": (224, 224), "left wrist": (224, 224), "right wrist": (224, 224)},
+        image_augmentation: dict[str, dict[str, Any]] = _DEFAULT_IMAGE_AUGMENTATION,
+        max_action_dim: int = 32,
+        valid_action: dict[str, (int, int)] = _DEFAULT_VALID_ACTION,
+        action_mode: Literal["delta_so3", "delta_joints", "absolute"] = "delta_so3",
+        delta_action_mask: Sequence[int] | None = None,
+        state_axis: Literal["base", "torso"] = "base",
+        action_axis: Literal["self", "state"] = "self",
+        normalization_mode: Literal["mean_std", "quantile", "none"] = "quantile",
+        normalization_base_path: str = None,
+        normalization_dataset_names: List[str] = ["astribot"],
+        share_normalization_stats: bool = False,
         tokenizer: Optional[PreTrainedTokenizerBase] = None,
+        phase: Literal["train", "eval"] = "train",
+        # VLA Adapter specific parameters
         use_minivlm: bool = True,
         predict_stop_token: bool = True,
+        action_bins: int = 256,
+        min_action: int = -1,
+        max_action: int = 1,
+        use_extra_tokens: bool = False,
+        use_fused_vision_backbone: bool = True,
+        image_resize_strategy: str = "resize-naive",
+        vision_input_sizes: Optional[List[Tuple[int, int, int]]] = None,
+        vision_interpolations: Optional[List[str]] = None,
+        vision_means: Optional[List[Tuple[float, float, float]]] = None,
+        vision_stds: Optional[List[Tuple[float, float, float]]] = None,
         **kwargs
-    ) -> None:
-        if image_processor is None:
-            image_processor = PrismaticImageProcessor(
-                use_fused_vision_backbone=True,
-                image_resize_strategy="resize-naive",
-                input_sizes=[[3,224,224], [3,224,224]],
-                interpolations=["bicubic", "bicubic"],
-                means=[[0.485, 0.456, 0.406], [0.485, 0.456, 0.406]],
-                stds=[[0.229, 0.224, 0.225], [0.5, 0.5, 0.5]]
+    ):
+        self.phase = phase
+        if self.phase == "eval":
+            self.key_mapping = _DEFAULT_KEY_MAPPING
+        else:
+            self.key_mapping = key_mapping if key_mapping is not None else _DEFAULT_KEY_MAPPING
+
+        # Image processing
+        self.image_resolution = image_resolution
+        # Create image_transforms for dataset (parallel processing in DataLoader workers)
+        self.image_transforms = self.create_image_transforms_for_dataset(
+            image_resolution=image_resolution,
+            image_augmentation=image_augmentation,
+            phase=phase,
+            key_mapping=self.key_mapping,
+        )
+
+        # Action mode processing
+        self.max_action_dim = max_action_dim
+        self.valid_action = valid_action
+        self.valid_action_dim = sum(max(0, end - start) for start, end in self.valid_action.values())
+        self.action_mode = action_mode
+        self.delta_action_mask = tuple(delta_action_mask) if delta_action_mask is not None else None
+        self._action_transform = self._build_action_transform(
+            self.action_mode,
+            self.delta_action_mask,
+            state_axis=state_axis,
+            action_axis=action_axis,
+        )
+        self._last_instances: Sequence[Dict] | None = None
+        self._last_state_batch: np.ndarray | None = None
+
+        # Normalization processing
+        if normalization_mode not in {"mean_std", "quantile", "none"}:
+            raise ValueError(f"Unsupported normalization_mode: {normalization_mode}. Expected one of {'mean_std', 'quantile', 'none'}.")
+        self.normalization_mode = normalization_mode
+        self.normalization_dataset_names = normalization_dataset_names
+        self.share_normalization_stats = share_normalization_stats
+        if normalization_mode == "none":
+            self.normalization_stats = None
+            self._shared_stats = None
+        else:
+            self.normalization_stats = self._load_normalization_stats(
+                normalization_base_path,
+                normalization_dataset_names,
+                share_normalization_stats,
             )
+            self._shared_stats = next(iter(self.normalization_stats.values())) if share_normalization_stats else None
+
+        # Language tokenizer
         if tokenizer is None:
             tokenizer = Qwen2Tokenizer.from_pretrained(
                 "Qwen/Qwen2.5-0.5B",
-                local_files_only=True,
+                local_files_only=False,  # Allow downloading if not available locally
             )
-        self.action_tokenizer = ActionTokenizer(tokenizer)
+
+        # VLA Adapter specific: ActionTokenizer
+        self.action_tokenizer = ActionTokenizer(
+            tokenizer,
+            bins=action_bins,
+            min_action=min_action,
+            max_action=max_action,
+            use_extra=use_extra_tokens,
+        )
         self.use_minivlm = use_minivlm
         self.predict_stop_token = predict_stop_token
-        super().__init__(image_processor, tokenizer, **kwargs)
+
+        # Vision-specific image processor (for pixel_values)
+        self.vision_image_processor = PrismaticImageProcessor(
+            use_fused_vision_backbone=use_fused_vision_backbone,
+            image_resize_strategy=image_resize_strategy,
+            input_sizes=vision_input_sizes or [[3, 224, 224], [3, 224, 224]],
+            interpolations=vision_interpolations or ["bicubic", "bicubic"],
+            means=vision_means or [[0.485, 0.456, 0.406], [0.485, 0.456, 0.406]],
+            stds=vision_stds or [[0.229, 0.224, 0.225], [0.5, 0.5, 0.5]],
+        )
+
+        # Initialize parent ProcessorMixin
+        super().__init__(tokenizer, **kwargs)
 
     @classmethod
     def register_auto(cls):
@@ -579,25 +669,32 @@ class VlaAdapterProcessor(ProcessorMixin):
         )
 
     def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
+        """
+        Process instances with full data pipeline:
+        1. State/action selection, delta transform, and normalization
+        2. Image processing with vision_image_processor (for pixel_values)
+        3. Action tokenization
+        4. Text tokenization with ActionTokenizer
+        """
         processed = {}
-        first_instance = instances[0]
-        ## repack the data according to the key mapping ###
+
+        # ==== Step 1: Process state and actions using BaseProcessor logic ====
         state_key = self.key_mapping["state"]
         actions_key = self.key_mapping["actions"]
         images_key = dict(self.key_mapping["images"])
         reverse_images_key = {v: k for k, v in images_key.items()}
         prompt_key = self.key_mapping["prompt"]
 
-        ### transform state and actions into the desired coordinate frame ###
-        # select and pad valid dimensions for state and actions
+        # Select and pad valid dimensions for state
         state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
         state_batch = self._select_and_pad_valid_dims(
             state_batch,
             self.valid_action,
             max_dim=self.max_action_dim,
         )
-        
+
         if self.phase == "train":
+            # Select and pad valid dimensions for actions
             actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
             actions_batch = self._select_and_pad_valid_dims(
                 actions_batch,
@@ -605,18 +702,18 @@ class VlaAdapterProcessor(ProcessorMixin):
                 max_dim=self.max_action_dim,
             )
 
+            # Apply delta transformation
             state_batch, actions_batch = self._apply_action_mode(
                 state_batch,
                 actions_batch,
                 action_transform=self._action_transform,
             )
-
         elif self.phase == "eval":
             if not self.share_normalization_stats:
                 self._last_instances = instances
             self._last_state_batch = state_batch
 
-        ### normalize state and actions ###
+        # Normalize state and actions
         normalized_state_batch = self._normalize_field_batch(
             state_batch,
             "state",
@@ -625,7 +722,6 @@ class VlaAdapterProcessor(ProcessorMixin):
             shared_stats=self._shared_stats,
             mode=self.normalization_mode,
         )
-        processed["state"] = torch.from_numpy(normalized_state_batch.astype(np.float32, copy=False))
 
         if self.phase == "train":
             normalized_actions_batch = self._normalize_field_batch(
@@ -636,34 +732,59 @@ class VlaAdapterProcessor(ProcessorMixin):
                 shared_stats=self._shared_stats,
                 mode=self.normalization_mode,
             )
-            processed["actions"] = torch.from_numpy(normalized_actions_batch.astype(np.float32, copy=False))
-      
-        # for key in first_instance.keys():
 
-        return BatchFeature(data=processed)
+        # ==== Step 2: Process images with vision_image_processor for pixel_values ====
+        # Images from dataset are torch.Tensor (C, H, W) in [0, 1] (already resized, padded)
+        # Images from inference are np.ndarray, need to handle both
+        # Convert to PIL and apply PrismaticImageProcessor (augmentation + normalize)
+        all_pil_images = []
+        num_cameras = 0
 
+        for instance in instances:
+            instance_images = []
+            for key in instance.keys():
+                if key in reverse_images_key:
+                    img = instance[key]
 
-    def __call__(self, examples: Sequence[Dict]) -> BatchFeature:
-        train = "actions" in examples[0]
-        processed = {}
-        images = {}
-        proprio = []
-        actions = []
+                    # Convert to numpy if torch.Tensor
+                    if isinstance(img, torch.Tensor):
+                        img = img.cpu().numpy()
+
+                    # Now img is np.ndarray in (C, H, W) format with float dtype in [0, 1]
+                    # Transpose to (H, W, C) and convert to uint8
+                    img = np.transpose(img, (1, 2, 0))  # (C, H, W) -> (H, W, C)
+                    img = (img * 255).astype(np.uint8)
+                    pil_img = Image.fromarray(img)
+
+                    instance_images.append(pil_img)
+            all_pil_images.extend(instance_images)
+            if num_cameras == 0:
+                num_cameras = len(instance_images)
+
+        # Process all images with vision_image_processor (augmentation + normalize)
+        pixel_values_list = []
+        for pil_img in all_pil_images:
+            pixel_values_list.append(self.vision_image_processor.apply_transform(pil_img, train=(self.phase == "train")))
+
+        # Stack and reshape to (batch_size, num_cameras * channels, H, W)
+        pixel_values = torch.stack(pixel_values_list, dim=0)
+        batch_size = len(instances)
+        pixel_values = pixel_values.reshape(batch_size, num_cameras, -1, pixel_values.shape[-2], pixel_values.shape[-1])
+        pixel_values = pixel_values.reshape(batch_size, -1, pixel_values.shape[-2], pixel_values.shape[-1])
+
+        # ==== Step 3: Build prompts and tokenize actions ====
         input_ids_sequence = []
         labels_sequence = []
-        for example in examples:
-            for key, value in example["images"].items():
-                img = self.image_processor.apply_transform(Image.fromarray(value), train=train)
-                images.setdefault(key, []).append(img)
 
-            proprio.append(example["state"])
-            prompt = example["prompt"]
+        for idx, instance in enumerate(instances):
+            prompt = instance[prompt_key]
 
-            if train:
-                actions.append(example["actions"])
-                current_action = example["actions"][0]
-                future_actions = example["actions"][1:]
+            # Prepare normalized actions for this instance
+            if self.phase == "train":
+                current_action = normalized_actions_batch[idx, 0]  # First timestep
+                future_actions = normalized_actions_batch[idx, 1:]  # Remaining timesteps
 
+            # Build conversation prompt
             if self.use_minivlm:
                 prompt_builder = QwenPromptBuilder("openvla")
                 conversation = [
@@ -674,105 +795,118 @@ class VlaAdapterProcessor(ProcessorMixin):
                 for turn in conversation:
                     prompt_builder.add_turn(turn["from"], turn["value"])
 
-                prompt = prompt_builder.get_prompt()
                 input_ids = self.tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids
 
+                # Remove last 3 tokens as in original implementation
                 if len(input_ids) >= 3:
-                    del input_ids[-3] 
-                    del input_ids[-2] 
-                    del input_ids[-1] 
+                    input_ids = input_ids[:-3]
 
-                # Get action chunk string
-                if train:
-                    future_actions_string = self.action_tokenizer(future_actions,self.use_minivlm)
-                    current_action_string = self.action_tokenizer(current_action,self.use_minivlm)
+                # Tokenize actions if training
+                if self.phase == "train":
+                    future_actions_token_ids = self.action_tokenizer(future_actions, self.use_minivlm)
+                    current_action_token_ids = self.action_tokenizer(current_action, self.use_minivlm)
 
-                    action_chunk_string = [current_action_string] + future_actions_string
-                    flattened_action_chunk_string = [item for sublist in action_chunk_string for item in sublist]
-                    action_chunk_len = len(flattened_action_chunk_string) 
+                    action_chunk_token_ids = [current_action_token_ids] + future_actions_token_ids
+                    flattened_action_token_ids = [item for sublist in action_chunk_token_ids for item in sublist]
 
-                    if NUM_TOKENS<len(flattened_action_chunk_string):
-                        input_ids = input_ids + flattened_action_chunk_string[:NUM_TOKENS]
+                    # Pad or truncate to NUM_TOKENS
+                    if NUM_TOKENS < len(flattened_action_token_ids):
+                        input_ids = input_ids + flattened_action_token_ids[:NUM_TOKENS]
                     else:
-                        remaining_length = NUM_TOKENS - len(flattened_action_chunk_string)
-                        extended_array = random.choices(flattened_action_chunk_string, k=remaining_length)
-                        
-                        input_ids = input_ids + flattened_action_chunk_string + extended_array
+                        remaining_length = NUM_TOKENS - len(flattened_action_token_ids)
+                        extended_array = random.choices(flattened_action_token_ids, k=remaining_length)
+                        input_ids = input_ids + flattened_action_token_ids + extended_array
+
                     labels = list(input_ids)
                     action_chunk_len = NUM_TOKENS
 
             else:
                 prompt_builder = PurePromptBuilder("openvla")
-                if train:
+                if self.phase == "train":
                     future_actions_string = ''.join(self.action_tokenizer(future_actions, use_minivlm=False))
-
-                    # Get action chunk string
                     current_action_string = self.action_tokenizer(current_action, use_minivlm=False)
                     action_chunk_string = current_action_string + future_actions_string
-                    action_chunk_len = len(action_chunk_string)
-                    
+
                     conversation = [
                         {"from": "human", "value": f"What action should the robot take to {prompt}?"},
                         {"from": "gpt", "value": action_chunk_string[0]},
                     ]
                     action_chunk_len = 1
                 else:
-                # remove action token
                     conversation = [
                         {"from": "human", "value": f"What action should the robot take to {prompt}?"},
                         {"from": "gpt", "value": ""},
                     ]
 
-
                 for turn in conversation:
                     prompt_builder.add_turn(turn["from"], turn["value"])
-                prompt = prompt_builder.get_prompt() #e.g. 'In: What action should the robot take to put both the cream cheese box and the butter in the basket?\nOut: 希</s>'
-                # Tokenize (w/ `base_tokenizer`)
-                input_ids = self.tokenizer(prompt, add_special_tokens=True).input_ids
+
+                input_ids = self.tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids
                 labels = list(input_ids)
 
             # Convert to tensor and set ignore indices
             input_ids = torch.tensor(input_ids)
-            
-            if train:
-                # [CRITICAL] We do not want to take the loss for anything but the predicted action tokens!
+
+            if self.phase == "train":
                 labels = torch.tensor(labels)
                 labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
                 if not self.predict_stop_token:
                     labels[-1] = IGNORE_INDEX
                 labels_sequence.append(labels)
-            
-            # Add to sequence
+
             input_ids_sequence.append(input_ids)
 
-        for key in images:
-            images[key] = torch.stack(images[key], dim=0)  # (B, 3, 224, 224)
-        
-        image_list = [img for img in images.values()]
-        pixel_values = torch.cat(image_list, dim=1)  # (B, num_cameras, 3, 224, 224)
-        proprio = torch.from_numpy(np.array(proprio))
-
-        # Pad sequences to equal length
+        # ==== Step 4: Prepare final outputs ====
         input_ids = self.pad_sequence(input_ids_sequence, batch_first=True, padding_value=self.tokenizer.pad_token_id)
-
-        # Truncate (if necessary)
         input_ids = input_ids[:, : self.tokenizer.model_max_length]
-
-        # Get `attention_mask` by checking for `pad_token_id`
         attention_mask = input_ids.ne(self.tokenizer.pad_token_id)
 
         processed["input_ids"] = input_ids
         processed["attention_mask"] = attention_mask
         processed["pixel_values"] = pixel_values
-        processed["proprio"] = proprio
-        if train:
+        processed["proprio"] = torch.from_numpy(normalized_state_batch.astype(np.float32, copy=False))
+
+        if self.phase == "train":
             labels = self.pad_sequence(labels_sequence, batch_first=True, padding_value=IGNORE_INDEX)
             labels = labels[:, : self.tokenizer.model_max_length]
-            actions = torch.from_numpy(np.array(actions))
-            processed["actions"] = actions
+            processed["actions"] = torch.from_numpy(normalized_actions_batch.astype(np.float32, copy=False))
             processed["labels"] = labels
 
         return BatchFeature(data={**processed})
 
-    def post_process(self, actions: torch.Tensor) -> torch.Tensor:
-        return actions.unsqueeze(0)
+    def post_process(self, actions: torch.Tensor) -> np.ndarray:
+        """
+        Post-process predicted actions for inference:
+        1. Unnormalize actions
+        2. Restore from delta to absolute
+        3. Remove padding dimensions
+        """
+        actions_np = actions.detach().cpu().numpy()
+
+        # Unnormalize actions
+        if self.normalization_mode != "none" and self.normalization_stats is not None:
+            actions_np = self._unnormalize_actions_batch(
+                actions_np,
+                self._last_instances or [],
+                stats_map=self.normalization_stats,
+                shared_stats=self._shared_stats,
+                mode=self.normalization_mode,
+            )
+
+        # Restore from delta to absolute
+        if self._action_transform is not None:
+            if self._last_state_batch is None:
+                raise ValueError(
+                    "Cannot restore actions to base coordinate frame: missing state information. "
+                    "Please provide `state` field when calling the processor in inference mode."
+                )
+            actions_np = self._action_transform.restore(
+                self._last_state_batch,
+                actions_np,
+            )
+
+        # Remove padding dimensions
+        if self.valid_action_dim < actions_np.shape[-1]:
+            actions_np = actions_np[..., : self.valid_action_dim]
+
+        return actions_np

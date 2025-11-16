@@ -18,8 +18,8 @@ from vla.utils.BaseProcessor import (
 
 CAMERA_NAME_MAPPING = {
     "head": "front view",
-    "left wrist": "left wrist view",
-    "right wrist": "right wrist view",
+    "left_wrist": "left wrist view",
+    "right_wrist": "right wrist view",
 }
 
 def preprocesser_call(
@@ -214,7 +214,7 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
         normalization_base_path: str = None,
         normalization_dataset_names: List[str] = ["astribot"],
         share_normalization_stats: bool = False,
-        max_len: int = 768,
+        max_token_length: int = 768,
         vl_processor: Optional[ProcessorMixin] = None,
         aciont_tokenizer_path: Optional[str] = None,
         phase: Literal["train", "eval"] = "train",
@@ -227,7 +227,13 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
             self.key_mapping = key_mapping if key_mapping is not None else _DEFAULT_KEY_MAPPING
         # image processing
         self.image_resolution = image_resolution
-        self.image_transform = self._build_image_transformers(image_augmentation)
+        # Create image_transforms for dataset (parallel processing in DataLoader workers)
+        self.image_transforms = self.create_image_transforms_for_dataset(
+            image_resolution=image_resolution,
+            image_augmentation=image_augmentation,
+            phase=phase,
+            key_mapping=self.key_mapping,
+        )
 
         # action mode processing
         self.max_action_dim = max_action_dim
@@ -261,14 +267,14 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
             )
             self._shared_stats = next(iter(self.normalization_stats.values())) if share_normalization_stats else None
 
-        
+
         # vision language processor
-        self.max_len = max_len
+        self.max_token_length = max_token_length
         if vl_processor is None:
             vl_processor = AutoProcessor.from_pretrained(
                 "x-square-robot/wall-oss-fast",
                 use_fast=True,
-                local_files_only=True,
+                # local_files_only=True,
             )
 
         # action tokenizer
@@ -424,51 +430,6 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
 
         return text
 
-    def compute_state_actions_normalization(self, instances: Sequence[Dict]) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Compute the normalization statistics for the state and actions.
-        Args:
-            instances: A sequence of dictionaries, each containing the state and actions.
-        Returns:
-            A tuple of numpy arrays, the first is the normalized state, the second is the normalized actions.
-        """
-        state_key = self.key_mapping["state"]
-        actions_key = self.key_mapping["actions"]
-        state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
-        actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
-        state_batch = self._select_and_pad_valid_dims(
-            state_batch,
-            self.valid_action,
-            max_dim=self.max_action_dim,
-        )
-        actions_batch = self._select_and_pad_valid_dims(
-            actions_batch,
-            self.valid_action,
-            max_dim=self.max_action_dim,
-        )
-        state_batch, actions_batch = self._apply_action_mode(
-            state_batch,
-            actions_batch,
-            action_transform=self._action_transform,
-        )
-        normalized_state_batch = self._normalize_field_batch(
-            state_batch,
-            "state",
-            instances,
-            stats_map=self.normalization_stats,
-            shared_stats=self._shared_stats,
-            mode=self.normalization_mode,
-        )
-        normalized_actions_batch = self._normalize_field_batch(
-            actions_batch,
-            "actions",
-            instances,
-            stats_map=self.normalization_stats,
-            shared_stats=self._shared_stats,
-            mode=self.normalization_mode,
-        )
-        return normalized_state_batch, normalized_actions_batch
-
     def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
         processed = {}
         first_instance = instances[0]
@@ -539,23 +500,15 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
         images_input = []
         for key in first_instance.keys():
             ### process images ###
-            if key in reverse_images_key:    
-                canonical_key = reverse_images_key[key]
+            if key in reverse_images_key:
+                # Images from dataset are torch.Tensor (C, H, W) in [0, 1] (already resized, padded, augmented)
+                # Images from inference are np.ndarray, need to handle both
                 image_batch = torch.stack([
-                        torch.from_numpy(np.array(img, copy=True)) if isinstance(img, np.ndarray) else img
-                        for img in (instance[key] for instance in instances)],
-                    dim=0,
-                )
-                target_size = self.image_resolution.get(
-                    canonical_key,
-                    self.image_resolution.get(
-                        "default", (image_batch.shape[-2], image_batch.shape[-1])
-                    )
-                )
-                resized_image = self.resize_with_pad(image_batch, target_size)
-                if self.phase == "train" and canonical_key in self.image_transform:
-                    resized_image = self.image_transform[canonical_key](resized_image)
-                images_input.append(resized_image)
+                    torch.from_numpy(np.array(img, copy=True)) if isinstance(img, np.ndarray) else img
+                    for img in (instance[key] for instance in instances)
+                ], dim=0)
+
+                images_input.append(image_batch)
 
             ### process prompt ###
             elif key == prompt_key:
@@ -580,7 +533,7 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
             padding=True,
             truncation=True,
             return_tensors="pt",
-            max_length=self.max_len,
+            max_length=self.max_token_length,
         )
 
         action_token_id = self.vl_processor.tokenizer.convert_tokens_to_ids("<|action|>")

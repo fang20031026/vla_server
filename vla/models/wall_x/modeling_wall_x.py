@@ -53,14 +53,12 @@ torch.backends.cudnn.benchmark = False
 @dataclass
 class Qwen2_5_VLACausalLMOutputWithPast(ModelOutput):
     loss: Optional[torch.FloatTensor] = None
-    flow_loss: Optional[torch.FloatTensor] = None
-    cross_entropy_loss: Optional[torch.FloatTensor] = None
     logits: Optional[torch.FloatTensor] = None
     past_key_values: Optional[List[torch.FloatTensor]] = None
     hidden_states: Optional[Tuple[torch.FloatTensor]] = None
     attentions: Optional[Tuple[torch.FloatTensor]] = None
     rope_deltas: Optional[torch.LongTensor] = None
-    action_accuracy: Optional[float] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
 class SinusoidalPosEmb(nn.Module):
     """
@@ -1619,19 +1617,21 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
         if not return_dict:
             output = (logits,) + outputs[1:]
             return (loss,) + output if loss is not None else output
+        extra_metrics = {
+            "cross_entropy_loss": cross_entropy_loss.clone() if cross_entropy_loss is not None else 0.0,
+            "flow_loss": flow_loss,
+        }
+        if action_accuracy:
+            extra_metrics["action_accuracy"] =action_accuracy
 
         return Qwen2_5_VLACausalLMOutputWithPast(
             loss=loss,
-            cross_entropy_loss=(
-                cross_entropy_loss.clone() if cross_entropy_loss is not None else None
-            ),
-            flow_loss=flow_loss,
             logits=logits,
             past_key_values=outputs.past_key_values,
             hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
             rope_deltas=self.rope_deltas,
-            action_accuracy=action_accuracy,
+            extra_metrics=extra_metrics
         )
 
 class WallXModel(PreTrainedModel):

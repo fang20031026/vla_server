@@ -8,8 +8,24 @@ import torch.nn.functional as F
 from typing import Dict, Literal, Tuple, List, Optional
 from dataclasses import dataclass
 from transformers import PreTrainedModel
+from transformers.modeling_outputs import ModelOutput
 
 from .configuration_pi0_small import Pi0SmallConfig
+
+
+@dataclass
+class PI0Small_VAOutput(ModelOutput):
+    """
+    Output class for PI0Small Vision-Action model.
+
+    Args:
+        loss (`torch.FloatTensor` of shape `(1,)`, *optional*):
+            The main training loss.
+        extra_metrics (`Dict[str, torch.FloatTensor]`, *optional*):
+            Dictionary containing additional loss terms and metrics for logging.
+    """
+    loss: Optional[torch.FloatTensor] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
 Variant = Literal["dummy", "tiny", "small", "base", "large"]
 
@@ -885,10 +901,10 @@ class Pi0SmallModel(PreTrainedModel):
 
         loss = F.mse_loss(u_t, v_t, reduction="mean")
 
-        output = {
-            "loss": loss,
-        }
-        return output
+        return PI0Small_VAOutput(
+            loss=loss,
+            extra_metrics={}
+        )
 
     def predict_actions(
         self,

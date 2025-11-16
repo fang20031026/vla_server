@@ -7,14 +7,31 @@ from torch import nn
 import torch.nn.functional as F  # noqa: N812
 
 import pytest
-from typing import Literal, List, Optional, Callable
+from typing import Literal, List, Optional, Callable, Dict
+from dataclasses import dataclass
 from transformers import GemmaForCausalLM
 from transformers import PaliGemmaForConditionalGeneration
 from transformers.models.auto import CONFIG_MAPPING
 from transformers.models.gemma import modeling_gemma
+from transformers.modeling_outputs import ModelOutput
 
 from .configuration_pi05 import Pi05Config
 from transformers import PreTrainedModel
+
+
+@dataclass
+class PI05_VLAOutput(ModelOutput):
+    """
+    Output class for PI0.5 Vision-Language-Action model.
+
+    Args:
+        loss (`torch.FloatTensor` of shape `(1,)`, *optional*):
+            The main training loss.
+        extra_metrics (`Dict[str, torch.FloatTensor]`, *optional*):
+            Dictionary containing additional loss terms and metrics for logging.
+    """
+    loss: Optional[torch.FloatTensor] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
 class PaliGemmaWithExpertModel(nn.Module):
     def __init__(
@@ -590,10 +607,12 @@ class Pi05Model(PreTrainedModel):
 
         v_t = self._apply_checkpoint(action_out_proj_func, suffix_out)
 
-        output = {
-            "loss": F.mse_loss(u_t, v_t, reduction="mean")
-        }
-        return output
+        loss = F.mse_loss(u_t, v_t, reduction="mean")
+
+        return PI05_VLAOutput(
+            loss=loss,
+            extra_metrics={}
+        )
 
     @torch.no_grad()
     def predict_actions(

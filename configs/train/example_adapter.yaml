@@ -43,35 +43,57 @@ model_kwargs:
   use_proprio: true
   use_pro_version: true
 
+processor_kwargs:
+  key_mapping:
+    images:
+      head: "images_dict.head.rgb"
+      left_wrist: "images_dict.left.rgb"
+      right_wrist: "images_dict.right.rgb"
+    state: "cartesian_so3_dict.cartesian_pose_state"
+    actions: "cartesian_so3_dict.cartesian_pose_command"
+    prompt: "prompt"
+  max_action_dim: 32
+  valid_action:
+    torso: [0, 9]
+    left_arm: [9, 18]
+    left_gripper: [18, 19]
+    right_arm: [19, 28]
+    right_gripper: [28, 29]
+    head: [29, 31]
+  action_mode: "delta_so3"
+  delta_action_mask: [9, 9, -1, 9, -1, -2]
+  state_axis: "base"
+  action_axis: "self"
+  normalization_mode: "mean_std"
+  normalization_dataset_names: ["astribot"]
+  share_normalization_stats: true
+  normalization_base_path: "/kpfs-regular/xavier/norm"
+  # VLA Adapter specific parameters
+  use_minivlm: true
+  predict_stop_token: true
+  action_bins: 256
+  min_action: -1
+  max_action: 1
+  use_extra_tokens: false
+
 ### Dataset Arguments:
 robot_datasets:
-  - type: "astribot"
-    lerobot_version: "v20" # v16 or v20
+  - dataset_name: "astribot"
+    lerobot_version: "v16" # v16 or v20
     repo_id_list:
-      - "20250708_shelf_pick_one_obj_2floor_s1_2/lerobot_so3_data_30hz"
-    repack_transforms:
-      images:
-        cam_high: "images_dict.head.rgb"
-        cam_left_wrist: "images_dict.left.rgb"
-        cam_right_wrist: "images_dict.right.rgb"
-      state: "cartesian_so3_dict.cartesian_pose_state"
-      actions: "cartesian_so3_dict.cartesian_pose_command"
-      prompt: "prompt"
-    dataset_root: "/home/hlzeng/workspace/data"
-    train_ratios: [0.9]
+      - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
+    dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
+    delta_timestamps:
+      cartesian_so3_dict.cartesian_pose_command: [1, 32]
+    train_ratios: [1.0]
     local_files_only: true
-    action_range: [0, 31]
-    action_type: "delta_so3"
-    delta_action_mask: [9, 9, 1, 9, 1, 5]
     skip_frames: 0
-assets_base_dir: "/home/hlzeng/workspace/norm"
-skip_norm: false
 
 ### Training Arguments:
-deepspeed: "configs/runtime/zero1.json" # only used in multi-gpu training
-max_steps: 100_000
-dataloader_num_workers: 64
-per_device_train_batch_size: 10
+# deepspeed: "configs/runtime/zero1.json" # disabled for quick test
+max_steps: 5  # Quick test with only 5 steps
+dataloader_num_workers: 4
+per_device_train_batch_size: 2
 # per_device_eval_batch_size: 16
 # eval_strategy: "steps"
 # eval_steps: 1000
@@ -94,7 +116,7 @@ gradient_checkpointing_kwargs:
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/perception/xavier/checkpoints"
+output_dir: "/kpfs-regular/xavier/code/checkpoints"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100

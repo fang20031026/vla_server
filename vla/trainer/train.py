@@ -80,9 +80,20 @@ def train(cfgs, is_main):
     # except Exception as e:
     #     processor = None
 
+    # === create image transforms for dataset === #
+    # Get image_transforms from processor (created during processor initialization)
+    image_transforms = processor.image_transforms
+    if is_main:
+        if image_transforms is not None:
+            logging.info(f"Using image_transforms from processor for parallel dataset processing")
+        else:
+            logging.info(f"No image_transforms, images will be processed in collate_fn")
+
     # === create dataset === #
     dataset = VlaDataset(
         robot_datasets=data_args.robot_datasets,
+        seed=training_args.seed,
+        image_transforms=image_transforms,
     )
     
     if is_main:

@@ -31,6 +31,9 @@ class LoggingProgressCallback(ProgressCallback):
                     formatted[k] = format(v, f".{self.decimals}e")
                 else:
                     formatted[k] = format(v, f".{self.decimals}f")
+            elif isinstance(v, dict):
+                # Recursively format nested dictionaries (e.g., extra_metrics)
+                formatted[k] = self._format_logs(v)
             else:
                 formatted[k] = v
         return formatted

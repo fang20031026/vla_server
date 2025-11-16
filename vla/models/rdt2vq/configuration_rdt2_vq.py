@@ -20,9 +20,6 @@ class RDT2VQConfig(PretrainedConfig):
         **kwargs,
     ):
         self.n_obs_steps = n_obs_steps
-        self.chunk_size = chunk_size
-        self.max_state_dim = max_state_dim
-        self.max_action_dim = max_action_dim
         self.normalizer_path = normalizer_path
         self.action_token_id = action_token_id
         self.quad_end_token_id = quad_end_token_id

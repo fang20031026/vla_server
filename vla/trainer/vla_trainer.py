@@ -1,6 +1,7 @@
 import inspect
 import time
 import torch
+from torch import nn
 import numpy as np
 from transformers.trainer import logger, Trainer, _is_peft_model, MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from torch.utils.data import DataLoader
@@ -18,9 +19,16 @@ from transformers.trainer_utils import (
     SaveStrategy,
 )
 from transformers.utils import (
+    is_accelerate_available,
     is_torch_xla_available,
+    is_sagemaker_mp_enabled,
 )
+from transformers.training_args import OptimizerNames
 
+if is_accelerate_available():
+    from accelerate.utils import (
+        DistributedType,
+    )
 registry: dict[str, type] = {}
 
 def register_processor(name: str):
@@ -91,120 +99,180 @@ if is_torch_xla_available():
 class VlaTrainer(Trainer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.loss_dict = defaultdict(float)
+        # Initialize dict to accumulate extra_metrics during training
+        self.extra_metrics_accumulator = defaultdict(float)
 
-    def train(self, *args, **kwargs):
-        super().train(*args, **kwargs)
+    def training_step(
+        self,
+        model: nn.Module,
+        inputs: dict[str, Union[torch.Tensor, Any]],
+        num_items_in_batch: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """
+        Perform a training step on a batch of inputs.
 
-    def evaluate(self, *args, **kwargs):
-        super().evaluate(*args, **kwargs)
+        Subclass and override to inject custom behavior.
 
-    # def compute_loss(
-    #     self,
-    #     model: torch.nn.Module,
-    #     inputs: dict[str, Union[torch.Tensor, Any]],
-    #     return_outputs: bool = False,
-    #     num_items_in_batch: Optional[torch.Tensor] = None,
-    # ):
-    #     """
-    #     How the loss is computed by Trainer. By default, all models return the loss in the first element.
-    #     Args:
-    #         model (`nn.Module`):
-    #             The model to compute the loss for.
-    #         inputs (`dict[str, Union[torch.Tensor, Any]]`):
-    #             The input data for the model.
-    #         return_outputs (`bool`, *optional*, defaults to `False`):
-    #             Whether to return the model outputs along with the loss.
-    #         num_items_in_batch (Optional[torch.Tensor], *optional*):
-    #             The number of items in the batch. If num_items_in_batch is not passed,
-    #     Returns:
-    #         The loss of the model along with its output if return_outputs was set to True
-    #     Subclass and override for custom behavior. If you are not using `num_items_in_batch` when computing your loss,
-    #     make sure to overwrite `self.model_accepts_loss_kwargs` to `False`. Otherwise, the loss calculationg might be slightly inacurate when performing gradient accumulation.
-    #     """
-    #     if (self.label_smoother is not None or self.compute_loss_func is not None) and "labels" in inputs:
-    #         labels = inputs.pop("labels")
-    #     else:
-    #         labels = None
-    #     if self.model_accepts_loss_kwargs:
-    #         loss_kwargs = {}
-    #         if num_items_in_batch is not None:
-    #             loss_kwargs["num_items_in_batch"] = num_items_in_batch
-    #         inputs = {**inputs, **loss_kwargs}
-    #     outputs = model(**inputs)
-    #     # Save past state if it exists
-    #     # TODO: this needs to be fixed and made cleaner later.
-    #     if self.args.past_index >= 0:
-    #         self._past = outputs[self.args.past_index]
-    #     if labels is not None:
-    #         unwrapped_model = self.accelerator.unwrap_model(model)
-    #         if _is_peft_model(unwrapped_model):
-    #             model_name = unwrapped_model.base_model.model._get_name()
-    #         else:
-    #             model_name = unwrapped_model._get_name()
-    #         # User-defined compute_loss function
-    #         if self.compute_loss_func is not None:
-    #             loss = self.compute_loss_func(outputs, labels, num_items_in_batch=num_items_in_batch)
-    #         elif model_name in MODEL_FOR_CAUSAL_LM_MAPPING_NAMES.values():
-    #             loss = self.label_smoother(outputs, labels, shift_labels=True)
-    #         else:
-    #             loss = self.label_smoother(outputs, labels)
-    #     else:
-    #         if isinstance(outputs, dict) and "loss" not in outputs:
-    #             raise ValueError(
-    #                 "The model did not return a loss from the inputs, only the following keys: "
-    #                 f"{','.join(outputs.keys())}. For reference, the inputs it received are {','.join(inputs.keys())}."
-    #             )
-    #         # We don't use .loss here since the model may return tuples instead of ModelOutput.
-    #         loss = outputs["loss"] if isinstance(outputs, dict) else outputs[0]
-    #     if (
-    #         self.args.average_tokens_across_devices
-    #         and (self.model_accepts_loss_kwargs or self.compute_loss_func)
-    #         and num_items_in_batch is not None
-    #     ):
-    #         loss *= self.accelerator.num_processes
-    #     # 加入了loss的callback
-    #     if isinstance(outputs, dict):
-    #         for r_loss, value in outputs.items():
-    #             if r_loss != "loss":
-    #                 self.loss_dict[r_loss] += value.item() if isinstance(value, torch.Tensor) else value
-    #     return (loss, outputs) if return_outputs else loss
+        Args:
+            model (`nn.Module`):
+                The model to train.
+            inputs (`dict[str, Union[torch.Tensor, Any]]`):
+                The inputs and targets of the model.
 
-    # def _maybe_log_save_evaluate(
-    #         self, tr_loss, grad_norm, model, trial, epoch, ignore_keys_for_eval, start_time, learning_rate=None
-    #     ):
-    #         if self.control.should_log and self.state.global_step > self._globalstep_last_logged:
-    #             if is_torch_xla_available():
-    #                 xm.mark_step()
-    #             logs: dict[str, float] = {}
-    #             # all_gather + mean() to get average loss over all processes
-    #             tr_loss_scalar = self._nested_gather(tr_loss).mean().item()
-    #             # reset tr_loss to zero
-    #             tr_loss -= tr_loss
-    #             logs["loss"] = round(tr_loss_scalar / (self.state.global_step - self._globalstep_last_logged), 4)
-    #             # 加入对新的loss的输出
-    #             for l_name, l_value in self.loss_dict.items():
-    #                 logs[l_name] = round(l_value / (self.state.global_step - self._globalstep_last_logged), 4)
-    #                 self.loss_dict[l_name] -= self.loss_dict[l_name]
-    #             if grad_norm is not None:
-    #                 logs["grad_norm"] = grad_norm.item() if isinstance(grad_norm, torch.Tensor) else grad_norm
-    #             if learning_rate is not None:
-    #                 logs["learning_rate"] = learning_rate
-    #             else:
-    #                 logs["learning_rate"] = self._get_learning_rate()
-    #             self._total_loss_scalar += tr_loss_scalar
-    #             self._globalstep_last_logged = self.state.global_step
-    #             self.store_flos()
-    #             self.log(logs, start_time)
-    #         metrics = None
-    #         if self.control.should_evaluate:
-    #             metrics = self._evaluate(trial, ignore_keys_for_eval)
-    #             is_new_best_metric = self._determine_best_metric(metrics=metrics, trial=trial)
-    #             if self.args.save_strategy == SaveStrategy.BEST:
-    #                 self.control.should_save = is_new_best_metric
-    #         if self.control.should_save:
-    #             self._save_checkpoint(model, trial)
-    #             self.control = self.callback_handler.on_save(self.args, self.state, self.control)
+                The dictionary will be unpacked before being fed to the model. Most models expect the targets under the
+                argument `labels`. Check your model's documentation for all accepted arguments.
+
+        Return:
+            `torch.Tensor`: The tensor with training loss on this batch.
+        """
+        model.train()
+        if hasattr(self.optimizer, "train") and callable(self.optimizer.train):
+            self.optimizer.train()
+
+        inputs = self._prepare_inputs(inputs)
+        if is_sagemaker_mp_enabled():
+            loss_mb = smp_forward_backward(model, inputs, self.args.gradient_accumulation_steps)
+            return loss_mb.reduce_mean().detach().to(self.args.device)
+
+        with self.compute_loss_context_manager():
+            # compute_loss returns (loss, outputs) tuple since return_outputs defaults to True
+            loss_output = self.compute_loss(model, inputs, num_items_in_batch=num_items_in_batch)
+            # Unpack tuple if compute_loss returned (loss, outputs)
+            if isinstance(loss_output, tuple):
+                loss, _ = loss_output  # We only need loss here, outputs are used for extra_metrics
+            else:
+                loss = loss_output
+
+        del inputs
+        if (
+            self.args.torch_empty_cache_steps is not None
+            and self.state.global_step % self.args.torch_empty_cache_steps == 0
+        ):
+            if is_torch_xpu_available():
+                torch.xpu.empty_cache()
+            elif is_torch_mlu_available():
+                torch.mlu.empty_cache()
+            elif is_torch_musa_available():
+                torch.musa.empty_cache()
+            elif is_torch_npu_available():
+                torch.npu.empty_cache()
+            elif is_torch_mps_available():
+                torch.mps.empty_cache()
+            elif is_torch_hpu_available():
+                logger.warning(
+                    "`torch_empty_cache_steps` is set but HPU device/backend does not support empty_cache()."
+                )
+            else:
+                torch.cuda.empty_cache()
+
+        kwargs = {}
+
+        # For LOMO optimizers you need to explicitly use the learnign rate
+        if self.args.optim in [OptimizerNames.LOMO, OptimizerNames.ADALOMO]:
+            kwargs["learning_rate"] = self._get_learning_rate()
+
+        if self.args.n_gpu > 1:
+            loss = loss.mean()  # mean() to average on multi-gpu parallel training
+
+        if self.use_apex:
+            from apex import amp
+
+            with amp.scale_loss(loss, self.optimizer) as scaled_loss:
+                scaled_loss.backward()
+        else:
+            # Finally we need to normalize the loss for reporting if GA loss bug is not fixed during compute loss
+            if (not self.model_accepts_loss_kwargs or num_items_in_batch is None) and self.compute_loss_func is None:
+                loss = loss / self.args.gradient_accumulation_steps
+
+            # Turning off loss scaling w.r.t. gradient accumulation when DeepSpeed is enabled
+            # https://github.com/huggingface/transformers/pull/35808
+            if self.accelerator.distributed_type == DistributedType.DEEPSPEED:
+                kwargs["scale_wrt_gas"] = False
+
+            self.accelerator.backward(loss, **kwargs)
+
+            return loss.detach()
+
+    def compute_loss(self, model, inputs, return_outputs=True, num_items_in_batch=None):
+        """
+        Override compute_loss to handle extra_metrics from model outputs.
+        """
+        # Call parent's compute_loss to get loss and outputs
+        if return_outputs:
+            loss, outputs = super().compute_loss(model, inputs, return_outputs=True, num_items_in_batch=num_items_in_batch)
+        else:
+            loss = super().compute_loss(model, inputs, return_outputs=False, num_items_in_batch=num_items_in_batch)
+            outputs = None
+
+        # Extract and accumulate extra_metrics if present in outputs
+        if outputs is not None and hasattr(outputs, 'extra_metrics') and outputs.extra_metrics is not None:
+            for metric_name, metric_value in outputs.extra_metrics.items():
+                # Convert tensor to scalar if needed
+                if isinstance(metric_value, torch.Tensor):
+                    metric_value = metric_value.item()
+                self.extra_metrics_accumulator[metric_name] += metric_value
+
+        return (loss, outputs) if return_outputs else loss
+
+    def _maybe_log_save_evaluate(
+        self, tr_loss, grad_norm, model, trial, epoch, ignore_keys_for_eval, start_time, learning_rate=None
+    ):
+        """
+        Override to include extra_metrics in logging.
+        """
+        if self.control.should_log and self.state.global_step > self._globalstep_last_logged:
+            if is_torch_xla_available():
+                xm.mark_step()
+
+            logs: dict[str, float] = {}
+
+            # all_gather + mean() to get average loss over all processes
+            tr_loss_scalar = self._nested_gather(tr_loss).mean().item()
+
+            # reset tr_loss to zero
+            tr_loss -= tr_loss
+
+            steps_since_last_log = self.state.global_step - self._globalstep_last_logged
+            logs["loss"] = round(tr_loss_scalar / steps_since_last_log, 4)
+
+            # Add extra_metrics to logs as a nested dict (with averaging and gathering across devices)
+            if self.extra_metrics_accumulator:
+                extra_metrics_dict = {}
+                for metric_name, metric_value in self.extra_metrics_accumulator.items():
+                    # Create a tensor for gathering across devices
+                    metric_tensor = torch.tensor(metric_value, device=self.args.device)
+                    gathered_metric = self._nested_gather(metric_tensor).mean().item()
+                    extra_metrics_dict[metric_name] = round(gathered_metric / steps_since_last_log, 4)
+
+                logs["extra_metrics"] = extra_metrics_dict
+
+            # Reset extra_metrics accumulator
+            self.extra_metrics_accumulator.clear()
+
+            if grad_norm is not None:
+                logs["grad_norm"] = grad_norm.item() if isinstance(grad_norm, torch.Tensor) else grad_norm
+            if learning_rate is not None:
+                logs["learning_rate"] = learning_rate
+            else:
+                logs["learning_rate"] = self._get_learning_rate()
+
+            self._total_loss_scalar += tr_loss_scalar
+            self._globalstep_last_logged = self.state.global_step
+            self.store_flos()
+
+            self.log(logs, start_time)
+
+        metrics = None
+        if self.control.should_evaluate:
+            metrics = self._evaluate(trial, ignore_keys_for_eval)
+            is_new_best_metric = self._determine_best_metric(metrics=metrics, trial=trial)
+
+            if self.args.save_strategy == SaveStrategy.BEST:
+                self.control.should_save = is_new_best_metric
+
+        if self.control.should_save:
+            self._save_checkpoint(model, trial)
+            self.control = self.callback_handler.on_save(self.args, self.state, self.control)
 
     def evaluation_loop(
         self,

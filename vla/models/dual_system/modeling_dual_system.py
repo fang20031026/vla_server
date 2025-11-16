@@ -7,7 +7,8 @@ import pytest
 from torch import Tensor, nn
 import torch.nn.functional as F  # noqa: N812
 
-from typing import Optional, Literal
+from typing import Optional, Literal, Dict
+from dataclasses import dataclass
 
 from transformers import (
     GemmaForCausalLM,
@@ -15,8 +16,27 @@ from transformers import (
     PreTrainedModel,
 )
 from transformers.models.auto import CONFIG_MAPPING
+from transformers.modeling_outputs import ModelOutput
 
 from .configuration_dual_system import DualSystemConfig
+
+
+@dataclass
+class DualSystem_VLAOutput(ModelOutput):
+    """
+    Output class for DualSystem Vision-Language-Action model.
+
+    Args:
+        loss (`torch.FloatTensor` of shape `(1,)`, *optional*):
+            The main training loss (combined VLM and action expert loss).
+        extra_metrics (`Dict[str, torch.FloatTensor]`, *optional*):
+            Dictionary containing additional loss terms and metrics for logging.
+            Common keys include:
+            - "vlm_act_loss": VLM autoregressive loss
+            - "action_loss": Action expert MSE loss
+    """
+    loss: Optional[torch.FloatTensor] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
 
 FAST_TIME, SLOW_TIME, NUMS = 0, 0, 0
@@ -1173,13 +1193,14 @@ class DualSystemModel(PreTrainedModel):
         vlm_ar_loss = vlm_ar_loss.mean()
 
         total_loss = vlm_ar_loss + self.config.expert_loss_weight * expert_loss
-        output = {
-            "loss": total_loss,
-            "vlm_act_loss": vlm_ar_loss,
-            "action_loss": expert_loss,
-        }
 
-        return output
+        return DualSystem_VLAOutput(
+            loss=total_loss,
+            extra_metrics={
+                "vlm_act_loss": vlm_ar_loss,
+                "action_loss": expert_loss,
+            }
+        )
     
     def denoise_step(
         self,

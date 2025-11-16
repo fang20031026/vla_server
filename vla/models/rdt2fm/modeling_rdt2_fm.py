@@ -2,7 +2,8 @@ import re
 import math
 import numpy as np
 from collections import OrderedDict
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Dict
+from dataclasses import dataclass
 
 import torch
 from torch import Tensor, nn
@@ -17,8 +18,24 @@ from vla.utils.hub import CompatiblePyTorchModelHubMixin
 from transformers import (
     AutoProcessor, Qwen2_5_VLForConditionalGeneration, Qwen2_5_VLConfig, PreTrainedModel
 )
+from transformers.modeling_outputs import ModelOutput
 
 from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+
+
+@dataclass
+class RDT2FM_VLAOutput(ModelOutput):
+    """
+    Output class for RDT2-FM Vision-Language-Action model.
+
+    Args:
+        loss (`torch.FloatTensor` of shape `(1,)`, *optional*):
+            The main training loss.
+        extra_metrics (`Dict[str, torch.FloatTensor]`, *optional*):
+            Dictionary containing additional loss terms and metrics for logging.
+    """
+    loss: Optional[torch.FloatTensor] = None
+    extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
 # Norm
 class RMSNorm(nn.Module):
@@ -1233,7 +1250,7 @@ class RDT2FMModel(PreTrainedModel):
             action_gt=batch["actions"],
         )
 
-        outputs = {
-            "loss": loss,
-        }
-        return outputs
+        return RDT2FM_VLAOutput(
+            loss=loss,
+            extra_metrics={}
+        )
