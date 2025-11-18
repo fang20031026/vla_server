@@ -17,6 +17,7 @@ from typing import Optional, List, Tuple, Any, Dict, Union
 from transformers import PreTrainedModel, AutoConfig, AutoProcessor
 from transformers.generation import GenerationMixin
 from transformers.activations import ACT2FN
+from transformers.utils import logging, is_torchdynamo_compiling
 from transformers.cache_utils import (
     Cache,
     DynamicCache,
@@ -133,7 +134,7 @@ class ActionProcessor(nn.Module):
         print(f"  Action dimension: {self.action_dim}", flush=True)
         print(f"  Proprioception dimension: {self.propri_dim}", flush=True)
 
-        self.hidden_size = config.vl_config.hidden_size
+        self.hidden_size = config.hidden_size
 
         # Proprioception projection layer (includes history/current state)
         self.propri_proj = nn.Linear(self.propri_dim * 2, self.hidden_size, bias=False)
@@ -154,7 +155,7 @@ class ActionProcessor(nn.Module):
         self.beta_dist = Beta(alpha_tensor, beta_tensor)
 
         # Sinusoidal positional embedding for timesteps
-        self.time_embed = SinusoidalPosEmb(config.vl_config.hidden_size)
+        self.time_embed = SinusoidalPosEmb(config.hidden_size)
 
         # Action embedding network: project to hidden space
         self.w1 = nn.Linear(
@@ -733,8 +734,6 @@ class Qwen2_5_VLMoEModel(Qwen2_5_VLPreTrainedModel):
         all_self_attns = () if output_attentions else None
         next_decoder_cache = None
 
-        # import ipdb; ipdb.set_trace()
-
         # Process through decoder layers
         for decoder_layer in self.layers:
             if output_hidden_states:
@@ -1047,12 +1046,17 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
         self.use_fast_tokenizer = use_fast_tokenizer
         self.processor = processor
 
+        self.action_processor = AutoProcessor.from_pretrained(
+                "/kpfs-regular/xavier/code/checkpoints/fast", trust_remote_code=True
+            )
         # Cache for rope deltas
         self.rope_deltas = None
-        
+
         # Define action token IDs
         self.define_action_token_id()
 
+        # Initialize action preprocessor with config parameters
+        self.action_preprocessor = ActionProcessor(config)
 
         # Initialize weights and apply final processing
         self.post_init()
@@ -1356,7 +1360,6 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
         second_per_grid_ts: Optional[torch.Tensor] = None,
         dof_mask: Optional[torch.FloatTensor] = None,
         agent_pos_mask: Optional[torch.FloatTensor] = None,
-        action_preprocessor: Optional[ActionProcessor] = None,
         **kwargs,
     ) -> Union[Tuple, Qwen2_5_VLACausalLMOutputWithPast]:
 
@@ -1469,7 +1472,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
                 agent_pos_mask = agent_pos_mask.to(inputs_embeds.device).to(
                     inputs_embeds.dtype
                 )
-                proprioception = action_preprocessor.proprioception_proj(
+                proprioception = self.action_preprocessor.proprioception_proj(
                     proprioception,
                     agent_pos_mask,
                     use_history=proprioception.shape[1] > 1,
@@ -1491,10 +1494,10 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
                 # Without this, DDP would hang waiting for a gradient that will never be computed
                 dummy_input = torch.randn(
                     2,
-                    action_preprocessor.propri_dim * 2,
+                    self.action_preprocessor.propri_dim * 2,
                     device=inputs_embeds.device,
                 )
-                dummy_forward = action_preprocessor.proprioception_proj(
+                dummy_forward = self.action_preprocessor.proprioception_proj(
                     dummy_input
                 )
                 dummy_loss = sum(p.sum() for p in dummy_forward)
@@ -1507,7 +1510,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
                     inputs_embeds.dtype
                 )
                 dof_mask = dof_mask.to(inputs_embeds.device).to(inputs_embeds.dtype)
-                noisy_action_emb, flow = action_preprocessor(
+                noisy_action_emb, flow = self.action_preprocessor(
                     action_chunk, dof_mask
                 )
                 mask = input_ids == self.action_token_id_set["action_token_id"]
@@ -1600,7 +1603,7 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
             if action_mask.any():
                 action_hidden_states = hidden_states[action_mask]
                 flow = flow.reshape(-1, flow.shape[-1])
-                _flow_loss = action_preprocessor.flow_loss(
+                _flow_loss = self.action_preprocessor.flow_loss(
                     action_hidden_states, flow, dof_mask
                 )
                 if isinstance(_flow_loss, torch.Tensor):
@@ -1619,10 +1622,10 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
             return (loss,) + output if loss is not None else output
         extra_metrics = {
             "cross_entropy_loss": cross_entropy_loss.clone() if cross_entropy_loss is not None else 0.0,
-            "flow_loss": flow_loss,
+            "flow_loss": flow_loss if flow_loss is not None else 0.0,
         }
         if action_accuracy:
-            extra_metrics["action_accuracy"] =action_accuracy
+            extra_metrics["action_accuracy"] = action_accuracy
 
         return Qwen2_5_VLACausalLMOutputWithPast(
             loss=loss,
@@ -1633,6 +1636,575 @@ class Qwen2_5_VLMoEForAction(Qwen2_5_VLForConditionalGeneration):
             rope_deltas=self.rope_deltas,
             extra_metrics=extra_metrics
         )
+
+    def prepare_inputs_for_generation(
+        self,
+        input_ids,
+        past_key_values=None,
+        attention_mask=None,
+        inputs_embeds=None,
+        moe_token_types=None,
+        cache_position=None,
+        position_ids=None,
+        use_cache=True,
+        pixel_values=None,
+        pixel_values_videos=None,
+        image_grid_thw=None,
+        video_grid_thw=None,
+        second_per_grid_ts=None,
+        dataset_names=None,
+        proprioception=None,
+        dof_mask=None,
+        agent_pos_mask=None,
+        **kwargs,
+    ):
+        """
+        Prepare inputs for autoregressive generation with multi-modal support.
+
+        This method handles input preparation for generation, including proper slicing of inputs
+        based on cache position, MoE token type management, and multi-modal data handling.
+        Vision inputs are selectively forwarded only when needed during generation.
+
+        Args:
+            input_ids: Input token IDs
+            past_key_values: Cached key-value pairs from previous generation steps
+            attention_mask: Attention mask for input tokens
+            inputs_embeds: Pre-computed input embeddings
+            moe_token_types: Token type assignments for MoE routing
+            cache_position: Current cache position for generation
+            position_ids: Position IDs for tokens
+            use_cache: Whether to use key-value caching
+            pixel_values: Image pixel values
+            pixel_values_videos: Video pixel values
+            image_grid_thw: Image grid dimensions
+            video_grid_thw: Video grid dimensions
+            second_per_grid_ts: Time interval per temporal grid
+            dataset_names: Dataset names for processing
+            proprioception: Proprioceptive sensor data
+            dof_mask: Degrees of freedom mask
+            agent_pos_mask: Agent position mask
+            **kwargs: Additional arguments
+
+        Returns:
+            dict: Prepared model inputs for generation step
+
+        Todo:
+            - Test this function thoroughly with various input configurations
+
+        Note:
+            This is an overridden method that handles specific cases for multi-modal generation:
+            - Slices input_ids through cache_position to keep only unprocessed tokens
+            - Handles special cases for input_embeds, generation methods, and GPU synchronization
+            - Manages vision inputs to avoid unnecessary forward passes
+        """
+        # Initialize MoE token types if not provided
+        if moe_token_types is None:
+            moe_token_types = torch.zeros_like(
+                input_ids
+            )  # FIXME: Handle case when input_embeds is used instead
+        else:
+            # Ensure moe_token_types length matches input_ids
+            if moe_token_types.shape[1] < input_ids.shape[1]:
+                # Calculate required padding length
+                pad_length = input_ids.shape[1] - moe_token_types.shape[1]
+                # Create padding tensor with default token type (0)
+                pad_tensor = torch.zeros(
+                    (moe_token_types.shape[0], pad_length),
+                    dtype=moe_token_types.dtype,
+                    device=moe_token_types.device,
+                )
+                # Concatenate padding to existing moe_token_types
+                moe_token_types = torch.cat([moe_token_types, pad_tensor], dim=1)
+
+        # Handle input slicing based on cache state and special cases
+        if past_key_values is not None:
+            if (
+                inputs_embeds is not None and input_ids.shape[1] == 0
+            ):  # Exception 4: input_embeds case
+                inputs_embeds = inputs_embeds[:, -cache_position.shape[0] :]
+                moe_token_types = moe_token_types[:, -cache_position.shape[0] :]
+            elif inputs_embeds is not None or (  # Exception 1: input_embeds provided
+                is_torchdynamo_compiling() or cache_position[-1] >= input_ids.shape[1]
+            ):  # Exception 3: GPU sync edge case
+                input_ids = input_ids[:, -cache_position.shape[0] :]
+                moe_token_types = moe_token_types[:, -cache_position.shape[0] :]
+            elif (
+                input_ids.shape[1] != cache_position.shape[0]
+            ):  # Default case (Exception 2 is no-op)
+                cache_pos = cache_position.clone()
+                input_ids = input_ids[:, cache_pos]
+                moe_token_types = moe_token_types[:, cache_pos]
+
+        # Skip vision inputs for continuation steps (not initial generation)
+        if cache_position[0] != 0:
+            pixel_values = None
+            pixel_values_videos = None
+
+        # Determine whether to use inputs_embeds or input_ids for this generation step
+        if inputs_embeds is not None and len(cache_position) == inputs_embeds.shape[1]:
+            model_inputs = {"inputs_embeds": inputs_embeds, "input_ids": None}
+        else:
+            model_inputs = {"input_ids": input_ids, "inputs_embeds": None}
+
+        # Prepare 4D causal attention mask for static cache
+        if isinstance(past_key_values, StaticCache) and attention_mask.ndim == 2:
+            if model_inputs["inputs_embeds"] is not None:
+                batch_size, sequence_length, _ = inputs_embeds.shape
+                device = inputs_embeds.device
+            else:
+                batch_size, sequence_length = input_ids.shape
+                device = input_ids.device
+
+            attention_mask = (
+                self.model._prepare_4d_causal_attention_mask_with_cache_position(
+                    attention_mask,
+                    sequence_length=sequence_length,
+                    target_length=past_key_values.get_max_cache_shape(),
+                    dtype=self.lm_head.weight.dtype,
+                    device=device,
+                    cache_position=cache_position,
+                    batch_size=batch_size,
+                    config=self.config,
+                    past_key_values=past_key_values,
+                )
+            )
+
+        # Assemble all model inputs for generation
+        model_inputs.update(
+            {
+                "position_ids": position_ids,
+                "past_key_values": past_key_values,
+                "moe_token_types": moe_token_types,
+                "use_cache": use_cache,
+                "attention_mask": attention_mask,
+                "pixel_values": pixel_values,
+                "pixel_values_videos": pixel_values_videos,
+                "image_grid_thw": image_grid_thw,
+                "video_grid_thw": video_grid_thw,
+                "cache_position": cache_position,
+                "second_per_grid_ts": second_per_grid_ts,
+                "proprioception": proprioception,
+                "dataset_names": dataset_names,
+                "dof_mask": dof_mask,
+                "agent_pos_mask": agent_pos_mask,
+            }
+        )
+        return model_inputs
+
+
+    @torch.no_grad()
+    def predict(
+        self,
+        predict_mode: str,
+        input_ids: torch.LongTensor = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.LongTensor] = None,
+        past_key_values: Optional[List[torch.FloatTensor]] = None,
+        inputs_embeds: Optional[torch.FloatTensor] = None,
+        moe_token_types: Optional[torch.LongTensor] = None,
+        labels: Optional[torch.LongTensor] = None,
+        use_cache: Optional[bool] = None,
+        output_attentions: Optional[bool] = None,
+        output_hidden_states: Optional[bool] = None,
+        return_dict: Optional[bool] = None,
+        pixel_values: Optional[torch.Tensor] = None,
+        pixel_values_videos: Optional[torch.FloatTensor] = None,
+        image_grid_thw: Optional[torch.LongTensor] = None,
+        video_grid_thw: Optional[torch.LongTensor] = None,
+        action_chunk: Optional[torch.FloatTensor] = None,
+        proprioception: Optional[torch.FloatTensor] = None,
+        rope_deltas: Optional[torch.LongTensor] = None,
+        cache_position: Optional[torch.LongTensor] = None,
+        second_per_grid_ts: Optional[torch.Tensor] = None,
+        num_inference_timesteps: Optional[int] = 10,
+        dataset_names: Optional[str] = None,
+        dof_mask: Optional[torch.FloatTensor] = None,
+        agent_pos_mask: Optional[torch.FloatTensor] = None,
+        re_generate: bool = False,
+        **kwargs,
+    ):
+        """
+        Multi-modal prediction method supporting text generation, fast action prediction, and diffusion-based action prediction.
+
+        This method handles three prediction modes:
+        1. "text": Pure text generation using autoregressive decoding
+        2. "fast": Fast action prediction using discrete action tokens
+        3. "diffusion": Continuous action prediction using diffusion/flow matching
+
+        Args:
+            predict_mode (str): Prediction mode ("text", "fast", or "diffusion")
+            input_ids (torch.LongTensor, optional): Input token IDs
+            attention_mask (torch.Tensor, optional): Attention mask for input tokens
+            position_ids (torch.LongTensor, optional): Position IDs for tokens
+            past_key_values (List[torch.FloatTensor], optional): Cached key-value pairs
+            inputs_embeds (torch.FloatTensor, optional): Pre-computed input embeddings
+            moe_token_types (torch.LongTensor, optional): Token type assignments for MoE routing
+            labels (torch.LongTensor, optional): Target labels for evaluation
+            use_cache (bool, optional): Whether to use key-value caching
+            output_attentions (bool, optional): Whether to return attention weights
+            output_hidden_states (bool, optional): Whether to return hidden states
+            return_dict (bool, optional): Whether to return structured output
+            pixel_values (torch.Tensor, optional): Image pixel values
+            pixel_values_videos (torch.FloatTensor, optional): Video pixel values
+            image_grid_thw (torch.LongTensor, optional): Image grid dimensions
+            video_grid_thw (torch.LongTensor, optional): Video grid dimensions
+            action_chunk (torch.FloatTensor, optional): Ground truth action sequences
+            proprioception (torch.FloatTensor, optional): Proprioceptive sensor data
+            rope_deltas (torch.LongTensor, optional): RoPE position deltas
+            cache_position (torch.LongTensor, optional): Cache position indices
+            second_per_grid_ts (torch.Tensor, optional): Time interval per temporal grid
+            num_inference_timesteps (int, optional): Number of diffusion inference steps
+            dataset_names (str, optional): Dataset names for normalization
+            dof_mask (torch.FloatTensor, optional): Degrees of freedom mask
+            agent_pos_mask (torch.FloatTensor, optional): Agent position mask
+            re_generate (bool, optional): Whether to use sampling for regeneration
+            **kwargs: Additional keyword arguments
+
+        Returns:
+            dict: Dictionary containing prediction results with keys like:
+                - 'predict_action': Predicted action sequences
+                - 'gt_action': Ground truth actions (if available)
+                - 'input_text': Input text (for text/fast modes)
+                - 'predict_output_text': Generated text (for text/fast modes)
+                - 'gt_output_text': Ground truth text (for text/fast modes)
+        """
+        batch_size = (
+            input_ids.shape[0] if input_ids is not None else inputs_embeds.shape[0]
+        )
+
+        # Text and fast modes require batch size 1 for autoregressive generation
+        if predict_mode in ["text", "fast"]:
+            assert (
+                batch_size == 1
+            ), "predict only support batch size 1 for ar generation"
+
+        # Set output configuration from model config if not specified
+        output_attentions = (
+            output_attentions
+            if output_attentions is not None
+            else self.config.output_attentions
+        )
+        output_hidden_states = (
+            output_hidden_states
+            if output_hidden_states is not None
+            else self.config.output_hidden_states
+        )
+        return_dict = (
+            return_dict if return_dict is not None else self.config.use_return_dict
+        )
+
+        # Process input embeddings with multi-modal data
+        if inputs_embeds is None:
+            inputs_embeds = self.model.embed_tokens(input_ids)
+
+            # Process image embeddings
+            if pixel_values is not None:
+                pixel_values = pixel_values.type(self.visual.dtype)
+                image_embeds = self.visual(pixel_values, grid_thw=image_grid_thw)
+                n_image_tokens = (input_ids == self.config.image_token_id).sum().item()
+                n_image_features = image_embeds.shape[0]
+
+                # Validate image token and feature count match
+                if n_image_tokens != n_image_features:
+                    raise ValueError(
+                        f"Image features and image tokens do not match: tokens: {n_image_tokens}, features {n_image_features}"
+                    )
+
+                mask = input_ids == self.config.image_token_id
+                mask_unsqueezed = mask.unsqueeze(-1)
+                mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
+                image_mask = mask_expanded.to(inputs_embeds.device)
+
+                image_embeds = image_embeds.to(
+                    inputs_embeds.device, inputs_embeds.dtype
+                )
+                inputs_embeds = inputs_embeds.masked_scatter(image_mask, image_embeds)
+
+            # Process video embeddings
+            if pixel_values_videos is not None:
+                pixel_values_videos = pixel_values_videos.type(self.visual.dtype)
+                video_embeds = self.visual(pixel_values_videos, grid_thw=video_grid_thw)
+                n_video_tokens = (input_ids == self.config.video_token_id).sum().item()
+                n_video_features = video_embeds.shape[0]
+
+                # Validate video token and feature count match
+                if n_video_tokens != n_video_features:
+                    raise ValueError(
+                        f"Video features and video tokens do not match: tokens: {n_video_tokens}, features {n_video_features}"
+                    )
+
+                mask = input_ids == self.config.video_token_id
+                mask_unsqueezed = mask.unsqueeze(-1)
+                mask_expanded = mask_unsqueezed.expand_as(inputs_embeds)
+                video_mask = mask_expanded.to(inputs_embeds.device)
+
+                video_embeds = video_embeds.to(
+                    inputs_embeds.device, inputs_embeds.dtype
+                )
+                inputs_embeds = inputs_embeds.masked_scatter(video_mask, video_embeds)
+
+            # Process proprioceptive data
+            if proprioception is not None:
+                proprioception = proprioception.to(inputs_embeds.device).to(
+                    inputs_embeds.dtype
+                )
+                agent_pos_mask = agent_pos_mask.to(inputs_embeds.device).to(
+                    inputs_embeds.dtype
+                )
+                proprio_embed = self.action_preprocessor.proprioception_proj(
+                    proprioception,
+                    agent_pos_mask,
+                    use_history=proprioception.shape[1] > 1,
+                )
+                proprioception_mask = (
+                    input_ids == self.action_token_id_set["propri_token_id"]
+                )
+                inputs_embeds[proprioception_mask] = proprio_embed.reshape(
+                    -1, inputs_embeds.shape[-1]
+                )
+
+            if attention_mask is not None:
+                attention_mask = attention_mask.to(inputs_embeds.device)
+
+        # Calculate RoPE position IDs if not provided
+        # Note: Cannot calculate rope deltas with 4D attention mask. TODO: Fix this limitation
+        if position_ids is None and (
+            attention_mask is None or attention_mask.ndim == 2
+        ):
+            # Calculate RoPE index once per generation in the pre-fill stage only
+            if (
+                (cache_position is not None and cache_position[0] == 0)
+                or self.rope_deltas is None
+                or (past_key_values is None or past_key_values.get_seq_length() == 0)
+            ):
+                position_ids, rope_deltas = ops.get_rope_index(
+                    input_ids=input_ids,
+                    image_grid_thw=image_grid_thw,
+                    video_grid_thw=video_grid_thw,
+                    second_per_grid_ts=second_per_grid_ts,
+                    attention_mask=attention_mask,
+                    spatial_merge_size=self.config.vision_config.spatial_merge_size,
+                    image_token_id=self.config.image_token_id,
+                    video_token_id=self.config.video_token_id,
+                    vision_start_token_id=self.config.vision_start_token_id,
+                    tokens_per_second=self.config.vision_config.tokens_per_second,
+                )
+                self.rope_deltas = rope_deltas
+            # Use previously calculated rope deltas to get correct position IDs
+            else:
+                batch_size, seq_length, _ = inputs_embeds.shape
+                delta = (
+                    (cache_position[0] + self.rope_deltas).to(inputs_embeds.device)
+                    if cache_position is not None
+                    else 0
+                )
+                position_ids = torch.arange(seq_length, device=inputs_embeds.device)
+                position_ids = position_ids.view(1, -1).expand(batch_size, -1)
+                if cache_position is not None:  # otherwise `deltas` is an int `0`
+                    delta = delta.repeat_interleave(batch_size // delta.shape[0], dim=0)
+                position_ids = position_ids.add(delta)
+                position_ids = position_ids.unsqueeze(0).expand(3, -1, -1)
+
+        output = {}
+
+        # Split input sequence for text and fast modes (not needed for diffusion)
+        if predict_mode == "text" or predict_mode == "fast":
+            # Look for generation prompt tokens: <|im_start|>assistant
+            generation_prompt_ids = torch.tensor(
+                [151644, 77091], device=input_ids.device, dtype=input_ids.dtype
+            )
+            matches = (input_ids[0, :-1] == generation_prompt_ids[0]) & (
+                input_ids[0, 1:] == generation_prompt_ids[1]
+            )
+
+            if matches.any():
+                split_pos = torch.nonzero(matches, as_tuple=True)[0][0].item()
+                # Extract ground truth output tokens (including newline)
+                gt_output_ids = input_ids[:, split_pos + 3 :]
+                # Remove output part from input, keeping prompt
+                input_ids = input_ids[:, : split_pos + 3]
+                inputs_embeds = inputs_embeds[:, : split_pos + 3, :]
+                if attention_mask is not None:
+                    attention_mask = attention_mask[:, : split_pos + 3]
+                if labels is not None:
+                    labels = labels[:, split_pos + 3 :]
+            else:
+                raise Warning(
+                    "input_ids does not contain the generation prompt tokens <|im_start|>assistant"
+                )
+
+            # Decode input text for output
+            input_text = self.processor.batch_decode(
+                input_ids, skip_special_tokens=False, clean_up_tokenization_spaces=True
+            )
+            output["input_text"] = input_text
+
+        # Handle text and fast prediction modes using autoregressive generation
+        if predict_mode == "text" or predict_mode == "fast":
+            # Initialize MoE token types for generation
+            moe_token_types = torch.zeros_like(input_ids)
+            batch = {
+                "input_ids": input_ids,
+                "attention_mask": attention_mask,
+                "pixel_values": pixel_values,
+                "moe_token_types": moe_token_types,
+                "image_grid_thw": image_grid_thw,
+                "dof_mask": dof_mask,
+                "agent_pos_mask": agent_pos_mask,
+                "proprioception": proprioception,
+                "dataset_names": dataset_names,
+            }
+            # Generate output tokens
+            predict_output_ids = self.generate(
+                **batch,
+                max_new_tokens=100,
+                eos_token_id=[self.processor.tokenizer.eos_token_id],
+                use_cache=True,
+                pad_token_id=self.processor.tokenizer.pad_token_id,
+                temperature=(
+                    1.0 if not re_generate else 0.7
+                ),  # Higher temperature for regeneration
+                do_sample=(
+                    False if not re_generate else True
+                ),  # Enable sampling for regeneration
+            )
+
+            # Decode generated and ground truth text
+            gt_output_text = self.processor.batch_decode(
+                gt_output_ids,
+                skip_special_tokens=False,
+                clean_up_tokenization_spaces=True,
+            )
+            predict_output_text = self.processor.batch_decode(
+                predict_output_ids,
+                skip_special_tokens=False,
+                clean_up_tokenization_spaces=True,
+            )
+            output["gt_output_text"] = gt_output_text
+            output["predict_output_text"] = predict_output_text
+
+        # Convert tokens to actions for fast prediction mode
+        if predict_mode == "fast":
+            action_id = []
+            # Extract action tokens from generated sequence
+            for token_id_i in predict_output_ids[0]:
+                if (
+                    token_id_i.item()
+                    >= self.processor.tokenizer.init_kwargs["action_token_start_index"]
+                ):
+                    action_id.append(
+                        token_id_i.item()
+                        - self.processor.tokenizer.init_kwargs[
+                            "action_token_start_index"
+                        ]
+                    )
+            import ipdb;ipdb.set_trace()
+            predict_action = self.action_processor.decode(
+                [action_id], time_horizon=self.config.chunk_size, action_dim=self.config.max_action_dim
+            )
+            # Handle action decoding errors
+            if np.sum(predict_action) == 0:
+                print("Error in decoding action, predict_action is None")
+                output["predict_action"] = None
+            else:
+                # Convert discrete tokens to continuous actions
+                predict_action = torch.tensor(predict_action, device=self.device)
+                output["predict_action"] = predict_action.to(torch.float32)
+
+        # Handle diffusion-based action prediction
+        if predict_mode == "diffusion":
+            # Initialize with random noise
+            noisy_action = torch.randn(
+                size=(batch_size, self.config.chunk_size, self.config.max_action_dim),
+                dtype=inputs_embeds.dtype,
+                device=inputs_embeds.device,
+            )
+
+            # Create default dof_mask if not provided (all dimensions valid)
+            if dof_mask is None:
+                dof_mask = torch.ones(
+                    batch_size, self.config.chunk_size, self.config.max_action_dim,
+                    dtype=inputs_embeds.dtype,
+                    device=inputs_embeds.device,
+                )
+            else:
+                dof_mask = dof_mask.to(inputs_embeds.device).to(inputs_embeds.dtype)
+
+            # Calculate token distribution across MoE expert groups
+            group_size = torch.zeros(
+                self.config.num_experts, dtype=torch.long, device="cpu"
+            )
+            for i in range(self.config.num_experts):
+                group_size[i] = (moe_token_types == i).sum()
+
+            # Calculate start and end indices for each expert group
+            start_indices = torch.cumsum(group_size, dim=0) - group_size
+            end_indices = torch.cumsum(group_size, dim=0)
+
+            def step(timestep, noisy_action):
+                """
+                Single denoising step for diffusion process.
+
+                Args:
+                    timestep: Current diffusion timestep
+                    noisy_action: Current noisy action estimate
+
+                Returns:
+                    torch.Tensor: Predicted clean action
+                """
+                action_mask = input_ids == self.action_token_id_set["action_token_id"]
+                assert action_mask.any(), "No action token found in input_ids"
+
+                # Prepare timestep for batch processing
+                timestep = timestep.unsqueeze(0).repeat(noisy_action.shape[0])
+                action_embed = self.action_preprocessor.step(
+                    timestep=timestep, noisy_action=noisy_action, dof_mask=dof_mask
+                )
+                action_embed = action_embed.reshape(-1, inputs_embeds.shape[-1])
+
+                # Create temporary copy of embeddings for thread safety
+                temp_inputs_embeds = inputs_embeds.clone()
+                temp_inputs_embeds[action_mask] = action_embed
+
+                # Forward pass through transformer
+                transformer_outputs = self.model(
+                    input_ids=None,
+                    attention_mask=attention_mask,
+                    position_ids=position_ids,
+                    past_key_values=past_key_values,
+                    inputs_embeds=temp_inputs_embeds,
+                    moe_token_types=moe_token_types,
+                    start_indices=start_indices,
+                    end_indices=end_indices,
+                    use_cache=True,
+                    output_attentions=False,
+                    output_hidden_states=False,
+                    return_dict=True,
+                )
+
+                # Extract action predictions from hidden states
+                hidden_states = transformer_outputs.last_hidden_state
+                action_mask = input_ids == self.action_token_id_set["action_token_id"]
+                action_hidden_states = hidden_states[action_mask]
+                pred = self.action_preprocessor.action_proj_back(action_hidden_states)
+                return pred.reshape(batch_size, self.config.chunk_size, self.config.max_action_dim)
+
+            # Perform ODE integration for diffusion sampling
+            times = torch.linspace(
+                0,
+                1,
+                num_inference_timesteps,
+                device=inputs_embeds.device,
+                dtype=inputs_embeds.dtype,
+            )
+
+            action_trajectory = odeint(step, noisy_action, times, method="euler")
+
+            # Extract final predicted action and unnormalize
+            predict_action = action_trajectory[-1]
+            output["predict_action"] = predict_action.to(torch.float32)
+
+        return output
 
 class WallXModel(PreTrainedModel):
     config_class = WallXConfig
@@ -1662,9 +2234,7 @@ class WallXModel(PreTrainedModel):
             use_fast_tokenizer=config.use_fast_tokenizer,
             flow_loss_weight=config.flow_loss_weight,
             processor = processor,
-            )
-        # Initialize action preprocessor
-        self.action_preprocessor = ActionProcessor(config)
+        )
 
     def forward(
         self,
@@ -1720,8 +2290,43 @@ class WallXModel(PreTrainedModel):
             second_per_grid_ts = second_per_grid_ts,
             dof_mask = dof_mask,
             agent_pos_mask = agent_pos_mask,
-            action_preprocessor = self.action_preprocessor,
             **kwargs,
         )
 
         return output
+
+    @torch.no_grad()
+    def predict_actions(
+        self,
+        input_ids: torch.LongTensor = None,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.LongTensor] = None,
+        pixel_values: Optional[torch.Tensor] = None,
+        pixel_values_videos: Optional[torch.FloatTensor] = None,
+        image_grid_thw: Optional[torch.LongTensor] = None,
+        video_grid_thw: Optional[torch.LongTensor] = None,
+        proprioception: Optional[torch.FloatTensor] = None,
+        moe_token_types: Optional[torch.LongTensor] = None,
+        dof_mask: Optional[torch.FloatTensor] = None,
+        agent_pos_mask: Optional[torch.FloatTensor] = None,
+        second_per_grid_ts: Optional[torch.Tensor] = None,
+        num_inference_timesteps: int = 10,
+        **kwargs,
+    ) -> torch.Tensor:
+
+        predict_action = self.model.predict(
+            predict_mode="diffusion",
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            pixel_values=pixel_values,
+            pixel_values_videos=pixel_values_videos,
+            image_grid_thw=image_grid_thw,
+            video_grid_thw=video_grid_thw,
+            proprioception=proprioception,
+            moe_token_types=moe_token_types,
+            dof_mask=dof_mask,
+            agent_pos_mask=agent_pos_mask,
+            num_inference_timesteps=num_inference_timesteps,
+        )
+        return predict_action

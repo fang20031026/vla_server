@@ -221,10 +221,10 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
         **kwargs
     ):
         self.phase = phase
-        if self.phase == "eval":
-            self.key_mapping = _DEFAULT_KEY_MAPPING
-        else:
-            self.key_mapping = key_mapping if key_mapping is not None else _DEFAULT_KEY_MAPPING
+        # if self.phase == "eval":
+        #     self.key_mapping = _DEFAULT_KEY_MAPPING
+        # else:
+        self.key_mapping = key_mapping if key_mapping is not None else _DEFAULT_KEY_MAPPING
         # image processing
         self.image_resolution = image_resolution
         # Create image_transforms for dataset (parallel processing in DataLoader workers)
@@ -400,10 +400,6 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
         Args:
             text: List of text strings with action placeholders
             norm_action: Normalized action tensors
-            action_tokenizer: Tokenizer for converting actions to tokens
-            dataset_names: Names of datasets for each sample
-            dof_masks: Masks for degrees of freedom
-
         Returns:
             List of text strings with action tokens replaced
         """
@@ -463,6 +459,11 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
                 action_transform=self._action_transform,
             )
 
+        elif self.phase == "eval":
+            if not self.share_normalization_stats:
+                self._last_instances = instances
+            self._last_state_batch = state_batch
+
         ### normalize state and actions ###
         normalized_state_batch = self._normalize_field_batch(
             state_batch,
@@ -515,7 +516,7 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
                 processed["text"] = [self.get_wallx_normal_text(instance[prompt_key], 32, images_key) for instance in instances]
                 processed["text"] = self.replace_action_token(
                     processed["text"],
-                    processed["action_chunk"]
+                    processed.get("action_chunk", None)
                 )
 
         # transform images into List[List[cam_1, cam_2, ...]]
@@ -542,3 +543,43 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
         processed.update(inputs)
 
         return BatchFeature(data={**processed})
+
+    def post_process(
+        self,
+        outputs: dict,
+    ) -> np.ndarray:
+        """
+        Post-process model outputs by unnormalizing predicted actions.
+        Returns:
+            np.ndarray: Unnormalized actions in original scale
+        """
+        # import ipdb;ipdb.set_trace()
+        actions = outputs["predict_action"]
+        # Convert to numpy if tensor
+        if isinstance(actions, torch.Tensor):
+            actions_np = actions.detach().cpu().numpy()
+
+        ### unnormalize actions ###
+        if self.normalization_mode != "none" and self.normalization_stats is not None:
+            actions_np = self._unnormalize_actions_batch(
+                actions_np,
+                self._last_instances or [],
+                stats_map=self.normalization_stats,
+                shared_stats=self._shared_stats,
+                mode=self.normalization_mode,
+            )
+
+        ### convert actions to the desired coordinate frame ###
+        if self._action_transform is not None:
+            if self._last_state_batch is None:
+                raise ValueError("Cannot restore actions to base coordinate frame: missing state information. Please provide `state` field when calling the processor in inference mode.")
+            actions_np = self._action_transform.restore(
+                self._last_state_batch,
+                actions_np,
+            )
+
+        ### remove padding dimensions ###
+        if self.valid_action_dim < actions_np.shape[-1]:
+            actions_np = actions_np[..., : self.valid_action_dim]
+
+        return actions_np

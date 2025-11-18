@@ -121,7 +121,9 @@ robot_datasets:
       - "Close_Beverage_cabinet_right_door_101612_001/lerobot_so3_data_30hz"
     dataset_root: "/kpfs-regular/share_space/data/lerobot_data_iros"
     delta_timestamps: 
-      cartesian_so3_dict.cartesian_pose_command: [1, 32]
+      cartesian_so3_dict.cartesian_pose_command: 
+        stride: 1
+        length: 32
     train_ratios: [1.0]
     local_files_only: true
     skip_frames: 0

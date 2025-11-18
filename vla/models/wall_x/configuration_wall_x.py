@@ -191,6 +191,10 @@ class Qwen2_5_VLConfig(PretrainedConfig):
         dim_inputs=(2048, 2048),
         attention_moe=False,
         mlp_moe=False,
+        chunk_size=32,
+        max_action_dim=32,
+        max_state_dim=32,
+        noise_scheduler=None,
         **kwargs,
     ):
         if isinstance(vision_config, dict):
@@ -227,6 +231,17 @@ class Qwen2_5_VLConfig(PretrainedConfig):
         self.attention_moe = attention_moe
         self.mlp_moe = mlp_moe
 
+        # Action processor configuration
+        self.chunk_size = chunk_size
+        self.max_action_dim = max_action_dim
+        self.max_state_dim = max_state_dim
+        self.noise_scheduler = noise_scheduler if noise_scheduler is not None else {
+            'beta_alpha': 1.5,
+            'beta_beta': 1.0,
+            'num_inference_timesteps': 5,
+            's': 0.999
+        }
+
         # Validate the correctness of rotary position embeddings parameters
         # BC: if there is a 'type' field, move it to 'rope_type'.
         # and change type from 'mrope' to 'default' because `mrope` does defeault RoPE calculations
@@ -250,22 +265,17 @@ class WallXConfig(PretrainedConfig):
     def __init__(
         self,
         chunk_size: int = 32,
-        max_state_dim: int = 32,
-        max_action_dim: int = 32,
         vl_config: dict = None,
-        noise_scheduler: dict = None,
         use_fast_tokenizer: bool = False,
         flow_loss_weight: float = 1.0,
         **kwargs,
     ):
-        self.chunk_size = chunk_size
-        self.max_state_dim = max_state_dim
-        self.max_action_dim = max_action_dim
+
         if isinstance(vl_config, dict):
             self.vl_config = self.sub_configs["vl_config"](**vl_config)
         elif vl_config is None:
-            self.vl_config = self.sub_configs["vl_config"]
-        self.noise_scheduler = noise_scheduler
+            self.vl_config = self.sub_configs["vl_config"]()
+
         self.use_fast_tokenizer = use_fast_tokenizer
         self.flow_loss_weight = flow_loss_weight
 

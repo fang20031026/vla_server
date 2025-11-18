@@ -207,6 +207,9 @@ class VlaTrainer(Trainer):
         # Extract and accumulate extra_metrics if present in outputs
         if outputs is not None and hasattr(outputs, 'extra_metrics') and outputs.extra_metrics is not None:
             for metric_name, metric_value in outputs.extra_metrics.items():
+                # Skip None values
+                if metric_value is None:
+                    continue
                 # Convert tensor to scalar if needed
                 if isinstance(metric_value, torch.Tensor):
                     metric_value = metric_value.item()

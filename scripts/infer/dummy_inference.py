@@ -9,9 +9,11 @@
 # -----------------------------------------------------------------------------
 
 import argparse
+import json
 import torch
 import yaml
 import numpy as np
+from pathlib import Path
 from tqdm import tqdm
 from torch.utils.data import DataLoader
 from vla.datasets import VlaDataset
@@ -37,21 +39,49 @@ def load_policy(
     return policy
 
 
+def load_config_from_checkpoint(checkpoint_dir: str):
+    """Load robot_datasets configuration from checkpoint's extra_args/config.json."""
+    config_path = Path(checkpoint_dir) / "extra_args" / "config.json"
+    if not config_path.exists():
+        raise FileNotFoundError(
+            f"Configuration not found at {config_path}. "
+            f"Make sure the checkpoint was saved with extra_args."
+        )
+
+    with open(config_path, "r") as f:
+        config = json.load(f)
+
+    # Extract robot_datasets from data_args
+    data_args = config.get("data_args")
+    if not data_args:
+        raise ValueError(
+            f"No 'data_args' entry found in checkpoint config at {config_path}"
+        )
+
+    robot_datasets = data_args.get("robot_datasets")
+    if not robot_datasets:
+        raise ValueError(
+            f"No 'robot_datasets' entry found in data_args at {config_path}"
+        )
+
+    return robot_datasets
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Run dummy open-loop inference using a training config to load datasets."
-    )
-    parser.add_argument(
-        "--config-path",
-        type=str,
-        default="configs/train/wallx_iros_popcorn_debug.yaml",
-        help="Path to the training YAML config that defines robot_datasets.",
+        description="Run dummy open-loop inference using a checkpoint."
     )
     parser.add_argument(
         "--checkpoint-dir",
         type=str,
-        default="/kpfs-regular/xavier/code/checkpoints/pi05_iros_popcorn_cosine/checkpoint-30000",
-        help="Directory containing the trained policy checkpoint.",
+        required=True,
+        help="Directory containing the trained policy checkpoint (will load config from extra_args/config.json).",
+    )
+    parser.add_argument(
+        "--config-path",
+        type=str,
+        default=None,
+        help="(Optional) Path to override training YAML config for robot_datasets. If not provided, uses checkpoint config.",
     )
     parser.add_argument(
         "--attn-implementation",
@@ -114,38 +144,46 @@ def main():
     np.set_printoptions(precision=3)
 
     args = parse_args()
-    
-    # Load the training config
-    print(f"Loading training config from {args.config_path}")
-    with open(args.config_path, "r") as f:
-        cfgs = yaml.safe_load(f)
-    if cfgs is None:
-        raise ValueError(f"Training config '{args.config_path}' is empty.")
-        
-    # Build the dataset
-    robot_datasets_cfg = cfgs.get("robot_datasets", [])
-    if not robot_datasets_cfg:
-        raise ValueError("No 'robot_datasets' entry found in the training config.")
+
+    # Load robot_datasets config
+    if args.config_path:
+        # Load from explicit config path (override)
+        print(f"Loading training config from {args.config_path} (override)")
+        with open(args.config_path, "r") as f:
+            cfgs = yaml.safe_load(f)
+        if cfgs is None:
+            raise ValueError(f"Training config '{args.config_path}' is empty.")
+        robot_datasets_cfg = cfgs.get("robot_datasets", [])
+        if not robot_datasets_cfg:
+            raise ValueError("No 'robot_datasets' entry found in the training config.")
+    else:
+        # Load from checkpoint (default)
+        print(f"Loading robot_datasets config from checkpoint at {args.checkpoint_dir}/extra_args/config.json")
+        robot_datasets_cfg = load_config_from_checkpoint(args.checkpoint_dir)
+
+    # Load the policy first to get processor's image_transforms
+    model = load_policy(
+        checkpoint_dir=args.checkpoint_dir,
+        attn_implementation=args.attn_implementation,
+        torch_dtype=args.torch_dtype,
+    )
+
+    # Build the dataset with processor's image_transforms
     dataset = VlaDataset(
         robot_datasets=robot_datasets_cfg,
         load_images=True,
+        image_transforms=model._processor.image_transforms,
     )
+
     dataset_length = len(dataset)
     print(f"Loaded VlaDataset with {dataset_length} samples")
 
     dataloader = DataLoader(
         dataset,
         batch_size=args.dataloader_batch_size,
-        shuffle=False,
+        shuffle=True,
         num_workers=args.dataloader_num_workers,
         collate_fn=_single_item_collate if args.dataloader_batch_size == 1 else None,
-    )
-
-    # Load the policy
-    model = load_policy(
-        checkpoint_dir=args.checkpoint_dir,
-        attn_implementation=args.attn_implementation,
-        torch_dtype=args.torch_dtype,
     )
 
     # 执行开环推理
@@ -154,40 +192,51 @@ def main():
     print(f"Starting open-loop inference over {num_iterations} / {num_batches} batches")
 
     # metrics accumulators
-    sum_abs_error = np.zeros(31, dtype=np.float64)
-    total_steps = 0
+    all_preds = []
+    all_gts = []
 
     for step, sample in enumerate(
         tqdm(dataloader, total=num_iterations if num_iterations > 0 else None)
     ):
         if step >= num_iterations:
             break
-        obs, gt = process_batch(sample)
-        gt = gt[:, 0:31]
-        pred = model.infer(obs)["actions"]
+        gt = sample["cartesian_so3_dict.cartesian_pose_command"]
+        pred = model.infer(sample)["actions"]
+
+        # Convert to tensors and take first 31 dims
+        if not isinstance(gt, torch.Tensor):
+            gt = torch.from_numpy(_to_numpy(gt))
+        if not isinstance(pred, torch.Tensor):
+            pred = torch.from_numpy(_to_numpy(pred))
+
+        gt = gt[..., :31]
         pred = pred[..., :31]
+
         print("pred action", pred)
 
-        # accumulate MAE across timesteps for 31 dims
-        gt_np = _to_numpy(gt)
-        pred_np = _to_numpy(pred)
-        if pred_np.ndim > 2:
-            pred_np = np.reshape(pred_np, (-1, pred_np.shape[-1]))
-        if gt_np.ndim > 2:
-            gt_np = np.reshape(gt_np, (-1, gt_np.shape[-1]))
-        min_len = min(gt_np.shape[0], pred_np.shape[0])
-        if min_len == 0:
-            continue
-        step_err = np.abs(pred_np[:min_len] - gt_np[:min_len])
-        sum_abs_error += step_err.sum(axis=0)
-        total_steps += min_len
+        all_preds.append(pred)
+        all_gts.append(gt)
 
     # report metrics
-    if total_steps > 0:
-        per_dim_mae = sum_abs_error / total_steps
-        overall_mae = float(per_dim_mae.mean())
-        print("Per-dim MAE (31):", np.round(per_dim_mae, 6))
+    if len(all_preds) > 0:
+        # Concatenate all predictions and ground truths
+        all_preds = torch.cat([p.flatten(0, -2) for p in all_preds], dim=0)
+        all_gts = torch.cat([g.flatten(0, -2) for g in all_gts], dim=0)
+
+        # Compute MAE and MSE per dimension
+        mae_per_dim = torch.abs(all_preds - all_gts).mean(dim=0)
+        mse_per_dim = torch.pow(all_preds - all_gts, 2).mean(dim=0)
+
+        # Overall metrics
+        overall_mae = mae_per_dim.mean().item()
+        overall_mse = mse_per_dim.mean().item()
+        overall_rmse = torch.sqrt(mse_per_dim.mean()).item()
+
+        print("Per-dim MAE (31):", np.round(mae_per_dim.cpu().numpy(), 6))
+        print("Per-dim MSE (31):", np.round(mse_per_dim.cpu().numpy(), 6))
         print("Overall MAE:", round(overall_mae, 6))
+        print("Overall MSE:", round(overall_mse, 6))
+        print("Overall RMSE:", round(overall_rmse, 6))
     else:
         print("No steps to evaluate.")
 

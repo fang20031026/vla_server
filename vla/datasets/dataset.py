@@ -34,7 +34,10 @@ class DataConfig:
     # If true, disable remote syncing and only use local files
     local_files_only: bool = False
     # Delta_timestamps configuration
-    delta_timestamps: dict[str, (int, int)] = dataclasses.field(default_factory=dict)
+    # Supports two formats:
+    # 1. Dict {"stride": s, "length": n}: e.g., {"stride": 2, "length": 10} -> [0, 2, 4, ..., 18]
+    # 2. List [i1, i2, ...]: e.g., [0, 1, 3, 7, 15, 31] -> directly use these indices
+    delta_timestamps: dict[str, dict | list] = dataclasses.field(default_factory=dict)
     # Optional skip frames to reduce redundancy
     skip_frames: int = dataclasses.field(default=0)
 
@@ -120,8 +123,19 @@ class VlaDataset(Dataset):
 
             # 3. create multi lerobot dataset
             delta_timestamps = {}
-            for key, (delta_step, num_frames) in data_config.delta_timestamps.items():
-                delta_timestamps[key] = [t * delta_step / dataset_meta.fps for t in range(num_frames)]
+            for key, config in data_config.delta_timestamps.items():
+                if isinstance(config, dict):
+                    # Format 1: {"stride": s, "length": n} -> [0, s, 2*s, ..., (n-1)*s]
+                    stride = config.get("stride")
+                    length = config.get("length")
+                    if stride is None or length is None:
+                        raise ValueError(f"Dict format for delta_timestamps key '{key}' must contain 'stride' and 'length' keys")
+                    delta_timestamps[key] = [t * stride / dataset_meta.fps for t in range(length)]
+                elif isinstance(config, list):
+                    # Format 2: direct list of indices [i1, i2, ...] -> use as-is scaled by fps
+                    delta_timestamps[key] = [idx / dataset_meta.fps for idx in config]
+                else:
+                    raise ValueError(f"Unsupported delta_timestamps format for key '{key}': {type(config)}. Expected dict or list.")
 
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 data_config.repo_id_list,

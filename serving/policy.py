@@ -62,7 +62,7 @@ class Policy(BasePolicy):
         self._device = next(model.parameters()).device
         model.eval()
         set_seed(seed)
-        self._warm_up_model()
+        # self._warm_up_model()
 
     def infer(self, obs: dict) -> dict:
         state = obs.get("state", None)
