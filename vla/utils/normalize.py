@@ -10,8 +10,11 @@ import pydantic
 class NormStats:
     mean: numpydantic.NDArray
     std: numpydantic.NDArray
+    min: numpydantic.NDArray | None = None
+    max: numpydantic.NDArray | None = None
     q01: numpydantic.NDArray | None = None  # 1st quantile
     q99: numpydantic.NDArray | None = None  # 99th quantile
+    count: int = 0  # number of samples used to compute statistics
 
 
 class RunningStats:
@@ -83,7 +86,15 @@ class RunningStats:
         variance = self._mean_of_squares - self._mean**2
         stddev = np.sqrt(np.maximum(0, variance))
         q01, q99 = self._compute_quantiles([0.01, 0.99])
-        return NormStats(mean=self._mean, std=stddev, q01=q01, q99=q99)
+        return NormStats(
+            mean=self._mean,
+            std=stddev,
+            min=self._min,
+            max=self._max,
+            q01=q01,
+            q99=q99,
+            count=self._count
+        )
 
     def _adjust_histograms(self):
         """Adjust histograms when min or max changes."""
@@ -131,16 +142,72 @@ def deserialize_json(data: str) -> dict[str, NormStats]:
     return _NormStatsDict(**json.loads(data)).norm_stats
 
 
-def save(directory: pathlib.Path | str, norm_stats: dict[str, NormStats]) -> None:
+def save(directory: pathlib.Path | str, norm_stats: dict[str, NormStats], norm_name: str="norm_stats.json") -> None:
     """Save the normalization stats to a directory."""
-    path = pathlib.Path(directory) / "norm_stats.json"
+    path = pathlib.Path(directory) / norm_name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(serialize_json(norm_stats))
 
 
-def load(directory: pathlib.Path | str) -> dict[str, NormStats]:
+def load(directory: pathlib.Path | str, norm_name: str="norm_stats.json") -> dict[str, NormStats]:
     """Load the normalization stats from a directory."""
-    path = pathlib.Path(directory) / "norm_stats.json"
+    path = pathlib.Path(directory) / norm_name
     if not path.exists():
         raise FileNotFoundError(f"Norm stats file not found at: {path}")
     return deserialize_json(path.read_text())
+
+
+def merge_mean_std_stats(stats1: NormStats | None, stats2: NormStats | None) -> NormStats | None:
+    """
+    Merge two NormStats objects (mean_std mode only).
+
+    Args:
+        stats1: First NormStats object (can be None)
+        stats2: Second NormStats object (can be None)
+
+    Returns:
+        Merged NormStats, or None if both are None
+
+    Computes weighted average of means and combined standard deviation.
+    Min/max are computed as element-wise minimum/maximum across both stats.
+    """
+    if stats1 is None and stats2 is None:
+        return None
+
+    if stats1 is None:
+        return stats2
+
+    if stats2 is None:
+        return stats1
+
+    # Both are not None, merge them
+    total_count = stats1.count + stats2.count
+
+    # Weighted average of means
+    merged_mean = (stats1.mean * stats1.count + stats2.mean * stats2.count) / total_count
+
+    # Combined variance using parallel axis theorem
+    # Var_combined = Σ(n_i * (var_i + (mean_i - mean_combined)^2)) / N_total
+    variance1 = stats1.std ** 2
+    variance2 = stats2.std ** 2
+
+    merged_variance = (
+        stats1.count * (variance1 + (stats1.mean - merged_mean) ** 2) +
+        stats2.count * (variance2 + (stats2.mean - merged_mean) ** 2)
+    ) / total_count
+
+    merged_std = np.sqrt(merged_variance)
+
+    # Merge min and max: take element-wise minimum and maximum
+    merged_min = np.minimum(stats1.min, stats2.min) if stats1.min is not None and stats2.min is not None else None
+    merged_max = np.maximum(stats1.max, stats2.max) if stats1.max is not None and stats2.max is not None else None
+
+    return NormStats(
+        mean=merged_mean,
+        std=merged_std,
+        min=merged_min,
+        max=merged_max,
+        q01=None,  # Cannot merge quantiles
+        q99=None,
+        count=total_count
+    )

@@ -562,7 +562,7 @@ class VlaAdapterProcessor(ProcessorMixin, BaseProcessor):
                 normalization_dataset_names,
                 share_normalization_stats,
             )
-            self._shared_stats = next(iter(self.normalization_stats.values())) if share_normalization_stats else None
+            self._shared_stats = self.normalization_stats.get("share_norm") if share_normalization_stats else None
 
         # Language tokenizer
         if tokenizer is None:

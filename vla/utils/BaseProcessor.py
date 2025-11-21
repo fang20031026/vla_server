@@ -498,22 +498,29 @@ class BaseProcessor:
         self,
         normalization_base_path: str,
         normalization_dataset_names: List[str],
-        share_normalization_stats: bool,
+        share_normalization_stats: bool = False,
     ) -> dict[str, NormStats]:
         base_path = pathlib.Path(normalization_base_path)
 
-        target_names = (
-            [normalization_dataset_names[0]] if share_normalization_stats else normalization_dataset_names
-        )
-
         normalization_stats: dict[str, Any] = {}
-        for name in target_names:
+
+        # Always load all dataset-specific norms
+        for name in normalization_dataset_names:
             norm_stats_path = base_path / name / "norm_stats.json"
             if not norm_stats_path.exists():
                 raise FileNotFoundError(f"Normalization stats not found at: {norm_stats_path}, please run `tools/compute_norm_stats.py --config-path=<your-config-path>` to compute the normalization stats.")
             raw_stats = _normalize.deserialize_json(norm_stats_path.read_text())
             logging.info(f"Loaded normalization stats for dataset {name}:\n {_normalize.serialize_json(raw_stats)}")
             normalization_stats[name] = self._sanitize_norm_stats(raw_stats)
+
+        # If share_normalization_stats is True, also load share_norm
+        if share_normalization_stats:
+            share_norm_path = base_path / "share_norm" / "norm_stats.json"
+            if not share_norm_path.exists():
+                raise FileNotFoundError(f"Shared normalization stats not found at: {share_norm_path}, please run `tools/compute_norm_stats.py --config-path=<your-config-path>` to compute the normalization stats.")
+            raw_stats = _normalize.deserialize_json(share_norm_path.read_text())
+            logging.info(f"Loaded shared normalization stats:\n {_normalize.serialize_json(raw_stats)}")
+            normalization_stats["share_norm"] = self._sanitize_norm_stats(raw_stats)
 
         return normalization_stats
 
@@ -530,7 +537,18 @@ class BaseProcessor:
                 need_fix = scale == 0.0
                 if np.any(need_fix):
                     q99 = np.where(need_fix, q01 + eps, q99)
-            sanitized[key] = NormStats(mean=stats.mean.astype(np.float32), std=std, q01=q01, q99=q99)
+            # Handle min/max if present
+            min_val = stats.min.astype(np.float32) if stats.min is not None else None
+            max_val = stats.max.astype(np.float32) if stats.max is not None else None
+            sanitized[key] = NormStats(
+                mean=stats.mean.astype(np.float32),
+                std=std,
+                min=min_val,
+                max=max_val,
+                q01=q01,
+                q99=q99,
+                count=stats.count
+            )
         return sanitized
 
     def _normalize(self, x, stats: NormStats, mode: Literal["mean_std", "quantile"]):
@@ -749,6 +767,7 @@ class BaseProcessor:
         actions_key = self.key_mapping["actions"]
         state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
         actions_batch = np.stack([instance[actions_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+        episode_length_batch = np.stack([instance["episode_length"] for instance in instances], axis=0).astype(np.float32, copy=False)
 
         # Select and pad valid dimensions
         state_batch = self._select_and_pad_valid_dims(
@@ -768,23 +787,4 @@ class BaseProcessor:
             actions_batch,
             action_transform=self._action_transform,
         )
-
-        # Normalize state and actions
-        normalized_state_batch = self._normalize_field_batch(
-            state_batch,
-            "state",
-            instances,
-            stats_map=self.normalization_stats,
-            shared_stats=self._shared_stats,
-            mode=self.normalization_mode,
-        )
-        normalized_actions_batch = self._normalize_field_batch(
-            actions_batch,
-            "actions",
-            instances,
-            stats_map=self.normalization_stats,
-            shared_stats=self._shared_stats,
-            mode=self.normalization_mode,
-        )
-
-        return normalized_state_batch, normalized_actions_batch
+        return state_batch, actions_batch, episode_length_batch[..., None]

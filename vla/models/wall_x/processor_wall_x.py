@@ -66,6 +66,7 @@ def preprocesser_call(
             images=images, videos=None, return_tensors=return_tensors
         )
         image_grid_thw = image_inputs["image_grid_thw"]
+
     else:
         image_inputs = {}
         image_grid_thw = None
@@ -265,7 +266,7 @@ class WallXProcessor(ProcessorMixin, BaseProcessor):
                 normalization_dataset_names,
                 share_normalization_stats,
             )
-            self._shared_stats = next(iter(self.normalization_stats.values())) if share_normalization_stats else None
+            self._shared_stats = self.normalization_stats.get("share_norm") if share_normalization_stats else None
 
 
         # vision language processor

@@ -12,6 +12,7 @@ _MODEL_IMPORTS = {
     "wall_x": "vla.models.wall_x",
     "dual_system": "vla.models.dual_system",
     "vla_adapter": "vla.models.vla_adapter",
+    "pi06value": "vla.models.pi06_value",
     # ...
 }
 

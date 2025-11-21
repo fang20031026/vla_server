@@ -1,0 +1,30 @@
+{
+    "basedpyright.disableLanguageServices": false,
+    "basedpyright.analysis.typeCheckingMode": "basic",
+    "basedpyright.analysis.diagnosticMode": "openFilesOnly",
+    "basedpyright.analysis.autoImportCompletions": true,
+    "basedpyright.analysis.useLibraryCodeForTypes": true,
+    "basedpyright.analysis.diagnosticSeverityOverrides": {
+        "reportUndefinedVariable": "error",
+        "reportUnusedImport": "warning",
+        "reportMissingImports": "error",
+        "reportGeneralTypeIssues": "warning"
+    },
+    "python.defaultInterpreterPath": "/kpfs-regular/xavier/miniconda3/envs/vla_new/bin/python",
+    "python.analysis.typeCheckingMode": "basic",
+    "python.analysis.diagnosticMode": "openFilesOnly",
+    "python.analysis.autoImportCompletions": true,
+    "python.analysis.diagnosticSeverityOverrides": {
+        "reportUndefinedVariable": "error",
+        "reportUnusedImport": "warning",
+        "reportMissingImports": "error",
+        "reportGeneralTypeIssues": "warning"
+    },
+    "python.languageServer": "None",
+    "[python]": {
+        "editor.formatOnSave": false,
+        "editor.codeActionsOnSave": {
+            "source.organizeImports": "never"
+        }
+    }
+}

@@ -676,6 +676,8 @@ class LeRobotDataset(torch.utils.data.Dataset):
                     item[cam] = self.image_transforms(item[cam])
 
         item["prompt"] = self.meta.tasks[item["task_index"].item()]
+        item["episode_length"] = self.meta.episodes[current_ep_idx]['length']
+        item["reward"] = item["frame_index"] - item["episode_length"]
         return item
 
     def __repr__(self):
