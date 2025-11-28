@@ -1,4 +1,5 @@
 import torch
+import logging
 import numpy as np
 from typing import Sequence, Dict, List, ClassVar, Any, Literal, Optional
 
@@ -34,6 +35,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         valid_action: dict[str, (int, int)] = _DEFAULT_VALID_ACTION,
         action_mode: Literal["delta_so3", "delta_joints", "absolute"] = "delta_so3",
         delta_action_mask: Sequence[int] | None = None,
+        using_state: bool = True,
         state_axis: Literal["base", "torso"] = "base",
         action_axis: Literal["self", "state"] = "self",
         normalization_mode: Literal["mean_std", "quantile", "none"] = "quantile",
@@ -43,6 +45,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         max_token_length: int = 200,
         phase: Literal["train", "eval"] = "train",
         **kwargs):
+        self.phase = phase
         self.key_mapping = key_mapping
 
         # image processing
@@ -57,6 +60,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         self.num_cameras = len(self.key_mapping['images'])
 
         # action mode processing
+        self.using_state = using_state
         self.state_axis = state_axis
         self.action_axis = action_axis
         self.max_action_dim = max_action_dim
@@ -95,14 +99,15 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
                 for dataset_name, stats in self.normalization_stats.items()
                 if dataset_name != "share_norm" and "episode_length" in stats
             }
-
+        
+        # Prepare vision-language processor
         self.max_token_length = max_token_length
         tokenizer = AutoTokenizer.from_pretrained(
             "google/gemma-3-270m",
         )
-        tokenizer.add_eos_token = True
+        tokenizer.add_eos_token = False
         vl_processor = Gemma3Processor(
-            image_processor=Gemma3ImageProcessor(),
+            image_processor=Gemma3ImageProcessor(do_normalize=False, do_convert_rgb=True),
             tokenizer=tokenizer,
         )
         super().__init__(vl_processor, **kwargs)
@@ -120,24 +125,24 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         reverse_images_key = {v: k for k, v in images_key.items()}
         prompt_key = self.key_mapping["prompt"]
 
+        if self.using_state:
+            # select and pad valid dimensions for state
+            state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
+            state_batch = self._select_and_pad_valid_dims(
+                state_batch,
+                self.valid_action,
+                max_dim=self.max_action_dim,
+            )
 
-        # select and pad valid dimensions for state
-        state_batch = np.stack([instance[state_key] for instance in instances], axis=0).astype(np.float32, copy=False)
-        state_batch = self._select_and_pad_valid_dims(
-            state_batch,
-            self.valid_action,
-            max_dim=self.max_action_dim,
-        )
-
-        ### normalize state and actions ###
-        normalized_state_batch = self._normalize_field_batch(
-            state_batch,
-            "state",
-            instances,
-            stats_map=self.normalization_stats,
-            shared_stats=self._shared_stats,
-            mode=self.normalization_mode,
-        )
+            ### normalize state and actions ###
+            normalized_state_batch = self._normalize_field_batch(
+                state_batch,
+                "state",
+                instances,
+                stats_map=self.normalization_stats,
+                shared_stats=self._shared_stats,
+                mode=self.normalization_mode,
+            )
 
         images_input = []
         for key in first_instance.keys():
@@ -157,35 +162,47 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
                 image_tokens = " ".join([self.vl_processor.boi_token] * self.num_cameras)
 
                 cleaned_text = [instance[prompt_key].strip().replace("_", " ").replace("\n", " ") for instance in instances]
-                discretized_states = np.digitize(normalized_state_batch, bins=_STATE_DIGITIZE_BINS) - 1
-                state_strings = [
-                    " ".join(map(str, discretized_state)) if discretized_state.size > 0 else ""
-                    for discretized_state in discretized_states
-                ]
 
-                values = np.stack([reward.numpy() for reward in (instance['reward'] for instance in instances)], axis=0)
+                if self.using_state:
+                    # Discretize state into bins
+                    discretized_states = np.digitize(normalized_state_batch, bins=_STATE_DIGITIZE_BINS) - 1
+                    state_strings = [
+                        " ".join(map(str, discretized_state)) if discretized_state.size > 0 else ""
+                        for discretized_state in discretized_states
+                    ]
 
-                # Get max_episode_length for each sample from preloaded cache
-                max_episode_lengths = np.array([
-                    self._episode_length_max_cache[instance["dataset_name"]]
-                    for instance in instances
-                ], dtype=np.float32)
+                    # Create prompt with state
+                    full_prompt = [
+                        f"{image_tokens}\nTask: {text}, State: {state_string};\nValue:"
+                        for text, state_string in zip(cleaned_text, state_strings, strict=True)
+                    ]
+                else:
+                    # Create prompt without state
+                    full_prompt = [
+                        f"{image_tokens}\nTask: {text};\nValue:"
+                        for text in cleaned_text
+                    ]
 
-                # Normalize values using max_episode_length
-                normalized_values = values / max_episode_lengths
-                discretized_values = np.digitize(normalized_values, bins=_VALUE_DIGITIZE_BINS)[:, None]
-                # Map discretized values to unused tokens (range: 0-201)
-                value_strings = [
-                    f"<unused{discretized_value[0]}>"
-                    for discretized_value in discretized_values
-                ]
-
-                full_prompt = [
-                    f"{image_tokens}\nTask: {cleaned_text}, State: {state_string};\nValue: {value_string}" 
-                    for cleaned_text, state_string, value_string in
-                    zip(cleaned_text, state_strings, value_strings, strict=True)
-                ]
                 processed["full_prompt"] = full_prompt
+
+        # In eval phase, we don't need ground truth value
+        if self.phase == "train":
+            values = np.stack([reward.numpy() for reward in (instance['reward'] for instance in instances)], axis=0)
+            is_episode_successes = np.stack([is_episode_success.numpy() for is_episode_success in (instance['is_episode_success'] for instance in instances)], axis=0)
+            # Get max_episode_length for each sample from preloaded cache
+            max_episode_lengths = np.array([
+                self._episode_length_max_cache[instance["dataset_name"]]
+                for instance in instances
+            ], dtype=np.float32)
+            # Add episode end reward
+            values = values + (1 - is_episode_successes) * max_episode_lengths
+
+            # Normalize values using max_episode_length
+            normalized_values = values / max_episode_lengths
+            discretized_values = np.digitize(normalized_values, bins=_VALUE_DIGITIZE_BINS)
+
+            # Store as labels directly (classification targets: 0-200)
+            processed["labels"] = torch.tensor(discretized_values, dtype=torch.long)
 
         # transform images into List[List[cam_1, cam_2, ...]]
         batch_size = images_input[0].shape[0]
@@ -203,10 +220,6 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
             max_length=self.max_token_length,
             return_tensors="pt",
         )
-
-        labels = inputs["input_ids"].clone()
-        labels[:, :-2] = -100
-        processed["labels"] = labels
 
         processed.update(**inputs)
         return BatchFeature(data=processed)

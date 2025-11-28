@@ -1,0 +1,455 @@
+import yaml
+import json
+import tyro
+import torch
+import logging
+import numpy as np
+import dataclasses
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from pathlib import Path
+from tqdm import tqdm
+from typing import List
+from torch.utils.data import DataLoader
+from contextlib import nullcontext
+from transformers import HfArgumentParser
+
+from vla.datasets.dataset import VlaDataset, _resolve_lerobot_dataset
+from vla.utils.utils import WarningFilter
+from vla.trainer.vla_trainer import create_processor
+from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
+from vla.models.pi06_value.modeling_pi06_value import Pi06ValueModel
+
+logging.getLogger().addFilter(WarningFilter())
+
+
+@dataclasses.dataclass
+class Args:
+    """Arguments for the compute_advantages script."""
+    # Path to the checkpoint directory of the pretrained value model.
+    checkpoint_dir: str
+    # Path to the training configuration YAML file.
+    config_path: str
+    # Attention implementation.
+    attn_implementation: str = "flash_attention_2"
+    # Batch size for inference
+    batch_size: int = 32
+    # N-step for advantage calculation
+    n_step: int = 32
+    # List of keys in images_dict to apply delta_timestamps for future frames
+    delta_timestamps_key: List[str] = dataclasses.field(
+        default_factory=lambda: [
+            "images_dict.head.rgb",
+            "images_dict.left.rgb",
+            "images_dict.right.rgb",
+            "cartesian_so3_dict.cartesian_pose_state",
+            "frame_index",
+        ]
+    )
+
+
+def compute_advantages_with_values(
+    model,
+    processor,
+    dataset,
+    delta_timestamps_key,
+    repo_id,
+    dataset_name,
+    max_episode_length,
+    batch_size=16,
+    num_workers=32,
+    torch_dtype=torch.float32
+    ):
+    """
+    Compute N-step advantages and value estimates for all frames in a dataset.
+
+    Formula: A(o_t, a_t) = [Σ_{t'=t}^{t+N-1} r_t' + V(o_{t+N})] - V(o_t)
+
+    Args:
+        model: Pi06ValueModel for value prediction
+        processor: Processor for data preprocessing
+        dataset: VlaDataset containing both t and t+N frames
+        delta_timestamps_key: Keys to split for current/future frames
+        repo_id: Repository ID for logging
+        dataset_name: Dataset name for processing
+        max_episode_length: Max episode length for reward computation
+        batch_size: Batch size for inference
+        torch_dtype: Data type for model inference
+
+    Returns:
+        Tuple of (advantages, values_t, values_t_plus_n): Three numpy arrays
+    """
+
+    model.eval()
+    advantages = []
+    values_t = []
+    values_t_plus_n = []
+
+    total_frames = len(dataset)
+
+    logging.info(f"Computing V(o_t) and V(o_{{t+N}}) for {total_frames} frames in {repo_id}")
+
+    # Custom collate function to separate current and future frames
+    # AND process them with processor (runs in DataLoader workers for parallelism)
+    def collate_fn(batch):
+        batch_current = []
+        batch_future = []
+
+        for instance in batch:
+            current_instance = {'dataset_name': dataset_name}
+            future_instance = {'dataset_name': dataset_name}
+
+            for key, value in instance.items():
+                # Only split keys that are configured with delta_timestamps
+                if key in delta_timestamps_key:
+                    # This key has 2 frames: [t=0, t=n_step]
+                    current_instance[key] = value[0]  # t=0
+                    future_instance[key] = value[1]   # t=n_step
+                else:
+                    # Scalar or single value, use as-is
+                    current_instance[key] = value
+                    future_instance[key] = value
+
+            batch_current.append(current_instance)
+            batch_future.append(future_instance)
+
+        # Process in worker: combine and call processor
+        combined_batch = batch_current + batch_future
+        processed_combined = processor(combined_batch)
+
+        # Return processed batch along with original metadata needed for advantage computation
+        return {
+            'processed': processed_combined,
+            'batch_current': batch_current,
+            'batch_future': batch_future,
+            'batch_size': len(batch_current),
+        }
+
+    # Create DataLoader
+    dataloader = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=True,
+        collate_fn=collate_fn,
+    )
+
+    with torch.no_grad():
+        # Use autocast for mixed precision inference when using flash_attention
+        autocast_context = torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16) if torch_dtype == torch.bfloat16 else nullcontext()
+
+        with autocast_context:
+            for batch_dict in tqdm(dataloader, desc="Computing advantages"):
+                # Extract data from collate_fn
+                processed_combined = batch_dict['processed']
+                batch_current = batch_dict['batch_current']
+                batch_future = batch_dict['batch_future']
+                batch_size = batch_dict['batch_size']
+
+                # Single inference call for both current and future frames
+                normalized_values_combined = model.predict_value(
+                    input_ids=processed_combined['input_ids'].to(model.device),
+                    pixel_values=processed_combined['pixel_values'].to(model.device),
+                    attention_mask=processed_combined['attention_mask'].to(model.device),
+                    return_normalized=True,  # Get values in [-1, 0]
+                    use_expectation=True,
+                )
+
+                # Split values back into current and future
+                V_t = normalized_values_combined[:batch_size]  # (batch_size,)
+                V_t_plus_n = normalized_values_combined[batch_size:]  # (batch_size,)
+
+                # Extract metadata (convert int to tensor)
+                episode_length = torch.tensor([batch['episode_length'] for batch in batch_current], dtype=torch.float32)
+                current_frame_index = torch.tensor([batch['frame_index'] for batch in batch_current], dtype=torch.float32)
+                future_frame_index = torch.tensor([batch['frame_index'] for batch in batch_future], dtype=torch.float32)
+                is_episode_success = torch.tensor([batch.get('is_episode_success', 1) for batch in batch_current], dtype=torch.float32)
+
+                # Check if episode ends between current and future frames
+                is_episode_end = (future_frame_index + 1 >= episode_length).float()
+
+                # Compute N-step rewards: R_{t:t+N} = sum_{t'=t}^{t+N-1} r_{t'}
+                # Reward function: each step -1, terminal step: success=0, failure=-max_episode_length
+                reward_t_n = current_frame_index - future_frame_index + is_episode_end * (is_episode_success - 1) * max_episode_length
+                normlized_reward_t_n = reward_t_n / max_episode_length
+
+                # Move values to CPU for computation
+                V_t = V_t.cpu()
+                V_t_plus_n = V_t_plus_n.cpu()
+
+                # Compute advantages: A(o_t) = [R_{t:t+N} + V(o_{t+N})] - V(o_t)
+                # When episode ends before t+N, don't use V(o_{t+N}) bootstrap
+                bootstrap_value = V_t_plus_n * (1 - is_episode_end)
+                batch_advantages = normlized_reward_t_n + bootstrap_value - V_t
+
+                # Store results
+                advantages.extend(batch_advantages.numpy().tolist())
+                values_t.extend(V_t.numpy().tolist())
+                values_t_plus_n.extend(V_t_plus_n.numpy().tolist())
+
+    return np.array(advantages, dtype=np.float32), np.array(values_t, dtype=np.float32), np.array(values_t_plus_n, dtype=np.float32)
+
+def write_advantages_to_dataset(dataset_root, repo_id, advantages, lerobot_version='v16'):
+    """
+    Write computed advantages back to the LeRobot dataset.
+
+    Updates:
+    1. meta/info.json: Add 'advantage' feature
+    2. data/chunk-xxx/episode_xxxxxx.parquet: Add advantage column to each episode
+
+    Args:
+        dataset_root: Root directory of the dataset
+        repo_id: Repository ID
+        advantages: Numpy array of advantages for all frames
+        lerobot_version: LeRobot dataset version ('v16' or 'v20')
+    """
+
+    dataset_path = Path(dataset_root) / repo_id
+    meta_path = dataset_path / "meta" / "info.json"
+
+    if not meta_path.exists():
+        raise FileNotFoundError(f"info.json not found: {meta_path}")
+
+    # Step 1: Update meta/info.json
+    logging.info(f"Updating {meta_path}...")
+    with open(meta_path, 'r') as f:
+        info = json.load(f)
+
+    # Add advantage feature if not exists
+    if 'advantage' not in info['features']:
+        info['features']['advantage'] = {
+            'dtype': 'float32',
+            'shape': [1],
+            'names': "advantage"
+        }
+
+        with open(meta_path, 'w') as f:
+            json.dump(info, f, indent=4)
+        logging.info(f"Added 'advantage' feature to info.json")
+    else:
+        logging.info(f"'advantage' feature already exists in info.json")
+
+    # Step 2: Process each episode parquet file
+    # Split advantages by episode using metadata (much faster than iterating dataset)
+    lerobot_module = _resolve_lerobot_dataset(lerobot_version)
+    dataset_meta = lerobot_module.LeRobotDatasetMetadata(
+        "lerobot_dataset",
+        root=dataset_path,
+        local_files_only=True
+    )
+
+    total_episodes = dataset_meta.total_episodes
+    episode_advantages = {}
+
+    start_idx = 0
+    for episode_idx in range(total_episodes):
+        episode_length = dataset_meta.episodes[episode_idx]['length']
+        end_idx = start_idx + episode_length
+        episode_advantages[episode_idx] = advantages[start_idx:end_idx].tolist()
+        start_idx = end_idx
+
+    logging.info(f"Writing advantages to {len(episode_advantages)} episodes...")
+
+    # Process each episode
+    for episode_idx, episode_advs in tqdm(episode_advantages.items(), desc="Writing advantages"):
+        # Find which chunk this episode belongs to
+        chunk_idx = episode_idx // info['chunks_size']
+
+        # Construct parquet file path
+        parquet_file = dataset_path / "data" / f"chunk-{chunk_idx:03d}" / f"episode_{episode_idx:06d}.parquet"
+
+        if not parquet_file.exists():
+            logging.warning(f"Parquet file not found: {parquet_file}, skipping...")
+            continue
+
+        # Read existing parquet file
+        table = pq.read_table(parquet_file)
+
+        # Check if advantage column already exists
+        if 'advantage' in table.column_names:
+            # Remove old advantage column
+            column_names = table.column_names
+            advantage_idx = column_names.index('advantage')
+            table = table.remove_column(advantage_idx)
+
+        # Add advantage column
+        advantage_array = pa.array(episode_advs, type=pa.float32())
+        table = table.append_column('advantage', advantage_array)
+
+        # Write back to parquet file
+        pq.write_table(table, parquet_file)
+
+    logging.info(f"Successfully wrote advantages to dataset")
+    logging.info(f"Advantage statistics: mean={advantages.mean():.4f}, std={advantages.std():.4f}, "
+                f"min={advantages.min():.4f}, max={advantages.max():.4f}")
+
+
+def main(args: Args) -> None:
+    checkpoint_dir = Path(args.checkpoint_dir)
+    if not checkpoint_dir.exists():
+        raise FileNotFoundError(f"Checkpoint directory not found: {checkpoint_dir}")
+    config_path = Path(args.config_path)
+    if not config_path.exists():
+        raise FileNotFoundError(f"Config file not found: {config_path}")
+
+    logging.info("Loading model...")
+
+    # Choose dtype based on attention implementation
+    # FlashAttention requires fp16/bf16, other implementations can use fp32
+    if args.attn_implementation == "flash_attention_2":
+        torch_dtype = torch.bfloat16
+        logging.info("Using bfloat16 for flash_attention")
+    else:
+        torch_dtype = torch.float32
+        logging.info("Using float32 for non-flash attention")
+
+    model = Pi06ValueModel.from_pretrained(
+        checkpoint_dir,
+        device_map="auto",
+        torch_dtype=torch_dtype,
+        attn_implementation=args.attn_implementation,
+    )
+
+    with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
+        extra_args = json.load(f)
+        processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
+
+    logging.info(f"Creating processor...")
+    processor_args["phase"] = "eval"
+    processor_args["normalization_base_path"] = Path(checkpoint_dir) / "extra_args" / "assets"
+    processor = create_processor(model_type=model.config.model_type, **processor_args)
+
+    with open(config_path, "r") as f:
+        cfgs = yaml.safe_load(f)
+        cfgs['deepspeed'] = None
+
+    parser = HfArgumentParser((DataArguments, ModelArguments, CustomTrainingArguments))
+    data_args, _, _ = parser.parse_dict(cfgs)
+
+    # Get task name from config file name (e.g., "pi06_value_popcorn_opendoor.yaml" -> "pi06_value_popcorn_opendoor")
+    task_name = config_path.stem
+
+    # Get normalization_base_path from config and prepare output directory
+    normalization_base_path = cfgs.get('processor_kwargs', {}).get('normalization_base_path', None)
+    if not normalization_base_path:
+        raise ValueError("normalization_base_path not found in config processor_kwargs. Please specify it in the YAML file.")
+
+    output_dir = Path(normalization_base_path) / task_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_json_path = output_dir / "advantage_statistics.json"
+
+    # Dictionary to store statistics for all robot_datasets
+    all_statistics = {}
+
+    # Compute advantages for each robot dataset and each repo_id
+    for robot_dataset in data_args.robot_datasets:
+        dataset_name = robot_dataset['dataset_name']
+        dataset_root = Path(robot_dataset['dataset_root'])
+
+        # Get max_episode_length for this dataset
+        max_episode_length = processor._episode_length_max_cache[dataset_name]
+
+        # Collect all advantages for this robot_dataset
+        all_advantages_for_dataset = []
+
+        for repo_id in robot_dataset['repo_id_list']:
+            logging.info(f"\n{'='*60}")
+            logging.info(f"Processing: {dataset_name} / {repo_id}")
+            logging.info(f"{'='*60}")
+
+            single_repo_dataset = robot_dataset.copy()
+            single_repo_dataset['repo_id_list'] = [repo_id]
+            single_repo_dataset['train_ratios'] = [1.0]
+            single_repo_dataset['skip_frames'] = 0  # No skipping
+            single_repo_dataset['delta_timestamps'] = {
+                key: [0, args.n_step] for key in args.delta_timestamps_key
+            }
+
+            # Use VlaDataset which loads both t and t+N frames
+            # Note: image_transforms NOT passed - will process on GPU instead
+            vla_dataset_single = VlaDataset(
+                robot_datasets=[single_repo_dataset],
+                seed=42,
+                # image_transforms=None,
+                image_transforms = processor.image_transforms,
+            )
+
+            # Compute advantages directly
+            advantages, values_t, values_t_plus_n = compute_advantages_with_values(
+                model=model,
+                processor=processor,
+                dataset=vla_dataset_single,
+                delta_timestamps_key=args.delta_timestamps_key,
+                repo_id=repo_id,
+                dataset_name=dataset_name,
+                max_episode_length=max_episode_length,
+                batch_size=args.batch_size,
+                torch_dtype=torch_dtype,
+            )
+
+            # Write advantages back to dataset
+            write_advantages_to_dataset(
+                dataset_root=dataset_root,
+                repo_id=repo_id,
+                advantages=advantages,
+                lerobot_version=robot_dataset['lerobot_version']
+            )
+
+            # Collect advantages for dataset-level statistics
+            all_advantages_for_dataset.extend(advantages.tolist())
+
+            logging.info(f"Completed processing {repo_id}")
+
+        # Compute and log percentile statistics for this robot_dataset
+        if all_advantages_for_dataset:
+            all_advantages_array = np.array(all_advantages_for_dataset)
+
+            # Compute all percentiles (0-100)
+            all_percentiles = list(range(101))  # 0, 1, 2, ..., 100
+            all_percentile_values = np.percentile(all_advantages_array, all_percentiles)
+
+            # Store statistics in dictionary with all percentiles
+            dataset_stats = {
+                "total_frames": int(len(all_advantages_array)),
+                "mean": float(all_advantages_array.mean()),
+                "std": float(all_advantages_array.std()),
+                "percentiles": {
+                    f"{p}": float(v)
+                    for p, v in zip(all_percentiles, all_percentile_values)
+                },
+                "repo_ids": robot_dataset['repo_id_list']
+            }
+            all_statistics[dataset_name] = dataset_stats
+
+            # Log only selected percentiles for readability
+            display_percentiles = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+            logging.info(f"\n{'='*60}")
+            logging.info(f"Advantage Statistics for {dataset_name}")
+            logging.info(f"{'='*60}")
+            logging.info(f"Total frames: {len(all_advantages_array)}")
+            logging.info(f"Mean: {all_advantages_array.mean():.6f}")
+            logging.info(f"Std:  {all_advantages_array.std():.6f}")
+            logging.info(f"\nPercentiles:")
+            for p in display_percentiles:
+                v = all_percentile_values[p]
+                if p == 0:
+                    logging.info(f"  Min:  {v:.6f}")
+                elif p == 100:
+                    logging.info(f"  Max:  {v:.6f}")
+                else:
+                    logging.info(f"  {p:3d}%: {v:.6f}")
+            logging.info(f"{'='*60}\n")
+
+    # Save all statistics to JSON file
+    if all_statistics:
+        with open(output_json_path, 'w') as f:
+            json.dump(all_statistics, f, indent=4)
+        logging.info(f"Saved advantage statistics to {output_json_path}")
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, force=True)
+    main(tyro.cli(Args))

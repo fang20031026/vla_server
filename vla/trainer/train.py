@@ -24,7 +24,9 @@ from . import (
 
 from vla.models import ensure_model_registered
 from vla.datasets import VlaDataset
-from vla.utils.utils import format_big_number
+from vla.utils.utils import format_big_number, WarningFilter
+
+logging.getLogger().addFilter(WarningFilter())
 
 def train(cfgs, is_main):
     # prepare args for model, data and training

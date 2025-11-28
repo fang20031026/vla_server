@@ -676,7 +676,8 @@ class LeRobotDataset(torch.utils.data.Dataset):
                     item[cam] = self.image_transforms(item[cam])
 
         item["prompt"] = self.meta.tasks[item["task_index"].item()]
-        item["episode_length"] = self.meta.episodes[current_ep_idx]['length']
+        item["episode_length"] = torch.tensor(self.meta.episodes[current_ep_idx]['length'])
+        item["is_episode_success"] = torch.tensor(self.meta.episodes[current_ep_idx].get("is_episode_success", 1))
         item["reward"] = item["frame_index"] - item["episode_length"]
         return item
 
@@ -1000,7 +1001,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         # are handled by this class.
         self._datasets = [
             LeRobotDataset(
-                repo_id,
+                "/".join(repo_id.split("/")[-2:]),
                 root=self.root / repo_id,
                 episodes=episodes[repo_id] if episodes else None,
                 image_transforms=image_transforms,

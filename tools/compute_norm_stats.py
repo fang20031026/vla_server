@@ -12,12 +12,13 @@ from torch.utils.data import DataLoader
 from transformers import AutoConfig, HfArgumentParser
 
 import vla.utils.normalize as normalize
+from vla.utils.utils import WarningFilter
 from vla.datasets.dataset import VlaDataset
 from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
 from vla.trainer.vla_trainer import create_processor
 from vla.models import ensure_model_registered
 
-logging.getLogger("huggingface_hub._snapshot_download").setLevel(logging.ERROR)
+logging.getLogger().addFilter(WarningFilter())
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Compute normalization statistics for VLA processors.")
@@ -174,6 +175,7 @@ def main():
             # 创建只包含当前 repo_id 的配置
             single_repo_dataset = robot_dataset.copy()
             single_repo_dataset['repo_id_list'] = [repo_id]
+            single_repo_dataset['train_ratios'] = [1.0]
 
             # 创建 VlaDataset（只包含当前 repo_id）
             vla_dataset_single = VlaDataset(

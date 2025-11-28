@@ -10,6 +10,30 @@ from torch.utils.data import Dataset, ConcatDataset
 from torchvision.transforms import v2
 from PIL import Image
 
+
+class EvalDatasetWrapper(Dataset):
+    """
+    Wrapper for eval dataset that applies image transforms and adds dataset_name,
+    similar to VlaDataset's __getitem__ for training data.
+    """
+    def __init__(self, dataset, dataset_name: str, image_transforms: Callable | None = None):
+        self.dataset = dataset
+        self.dataset_name = dataset_name
+        self.image_transforms = image_transforms
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __getitem__(self, index):
+        data_dict = self.dataset[index]
+
+        # Apply image_transforms if provided
+        if self.image_transforms is not None:
+            data_dict = self.image_transforms(data_dict)
+
+        # Add dataset_name
+        return {**data_dict, "dataset_name": self.dataset_name}
+
 LEROBOT_DATASET_MODULES = {
     "v16": "lerobot.common.datasets.lerobot_dataset_v16",
     "v20": "lerobot.common.datasets.lerobot_dataset",
@@ -115,10 +139,10 @@ class VlaDataset(Dataset):
                 eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
                 train_choice = np.sort(total_result[train_choice_idx]).tolist()
                 eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
-                train_episodes_dict["/".join(folder.split("/")[-2:])] = train_choice
+                train_episodes_dict[folder] = train_choice
                 if len(eval_choice) > 0:
-                    eval_repo_id_list.append("/".join(folder.split("/")[-2:]))
-                    eval_episodes_dict["/".join(folder.split("/")[-2:])] = eval_choice
+                    eval_repo_id_list.append(folder)
+                    eval_episodes_dict[folder] = eval_choice
                     logging.info(f"[data set {idx}]: train episodes: {len(train_choice)}, eval episodes: {len(eval_choice)}")
 
             # 3. create multi lerobot dataset
@@ -157,10 +181,12 @@ class VlaDataset(Dataset):
                     local_files_only=data_config.local_files_only,
                     root=data_config.dataset_root,
                     episodes=eval_episodes_dict,
-                    tolerances_s={repo_id: 10.0 for repo_id in data_config.repo_id_list},
+                    tolerances_s={repo_id: 10.0 for repo_id in eval_repo_id_list},
                     load_images=self.load_images,
                 )
-                eval_datasets.append(eval_dataset)
+                # Wrap eval dataset to apply same processing as training data
+                wrapped_eval = EvalDatasetWrapper(eval_dataset, data_config.dataset_name, self.image_transforms)
+                eval_datasets.append(wrapped_eval)
 
             dataset_skip_frames.append(data_config.skip_frames + 1)
 

@@ -1243,7 +1243,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         # are handled by this class.
         self._datasets = [
             LeRobotDataset(
-                "/".join(repo_id.split("/")[-2:]),
+                repo_id,
                 root=self.root / repo_id,
                 episodes=episodes[repo_id] if episodes else None,
                 image_transforms=image_transforms,

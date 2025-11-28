@@ -37,6 +37,10 @@ class Pi06ValueConfig(PretrainedConfig):
                 "vocab_size": 262144,
             }
         },
+        num_value_bins: int = 202,
+        freeze_vision_tower: bool = False,
         **kwargs):
         self.vl_config = self.sub_configs["vl_config"](**vl_config)
+        self.num_value_bins = num_value_bins
+        self.freeze_vision_tower = freeze_vision_tower
         super().__init__(**kwargs)

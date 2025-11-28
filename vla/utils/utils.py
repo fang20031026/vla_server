@@ -14,6 +14,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import logging
+import warnings
 import os
 import os.path as osp
 import platform
@@ -143,6 +144,23 @@ def init_logging(log_dir: str | Path = None):
         logging.getLogger().addHandler(file_handler)
         logging.info(f"Logs will be saved to {log_file}")
 
+class WarningFilter(logging.Filter):
+    def __init__(self):
+        super().__init__()
+        self.ignore_patterns = [
+            "were disabled as they are not contained",
+            "ignore:The video decoding and encoding capabilities of torchvision are deprecated:UserWarning",
+        ]
+        logging.getLogger("huggingface_hub._snapshot_download").setLevel(logging.ERROR)
+        warnings.filterwarnings(
+            "ignore",
+            category=UserWarning,
+            module="torchvision.io._video_deprecation_warning"
+        )
+
+    def filter(self, record):
+        message = record.getMessage()
+        return not any(pattern in message for pattern in self.ignore_patterns)
 
 def format_big_number(num, precision=0):
     suffixes = ["", "K", "M", "B", "T", "Q"]

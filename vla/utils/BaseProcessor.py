@@ -148,7 +148,6 @@ class StateActionTransform:
         
         # TODO: add coordinate frame conversion
         #state_batch, actions_batch = self._convert_coordinate_frames(state_batch, actions_batch, inverse=False)
-        # 
 
         return state_batch, actions_batch
 
@@ -397,7 +396,7 @@ class BaseProcessor:
 
             transform_list = []
 
-            # 1. Convert to tensor and normalize to [0, 1]
+            # 1. Convert to tensor and normalize (handles various input formats)
             transform_list.append(T.Compose([
                 T.ToImage(),
                 T.ToDtype(torch.float32, scale=True),
@@ -406,25 +405,34 @@ class BaseProcessor:
             # 2. Resize with padding (maintain aspect ratio)
             def create_resize_with_pad(th, tw):
                 def resize_with_pad(img):
-                    """Resize image with padding to maintain aspect ratio"""
+                    """Resize image with padding to maintain aspect ratio
+
+                    Steps:
+                    1. Resize: scale the longer edge to target size, keep aspect ratio
+                    2. Pad: pad the shorter edge to target size
+                    """
                     C, H, W = img.shape
-                    max_dim = max(H, W)
 
-                    # Calculate padding
-                    pad_h = (max_dim - H) // 2
-                    pad_w = (max_dim - W) // 2
+                    # Calculate scale factor: scale longer edge to target size
+                    scale = min(th / H, tw / W)
+                    new_h = int(H * scale)
+                    new_w = int(W * scale)
 
-                    # Pad to square
-                    img = T.functional.pad(
-                        img,
-                        [pad_w, pad_h, max_dim - W - pad_w, max_dim - H - pad_h],
-                        fill=0.0
-                    )
+                    # Resize while maintaining aspect ratio
+                    img_resized = T.Resize(size=(new_h, new_w), antialias=True)(img)
 
-                    # Resize to target size
-                    img = T.functional.resize(img, [th, tw], antialias=True)
+                    # Calculate padding to reach target size
+                    pad_h = th - new_h
+                    pad_w = tw - new_w
+                    pad_top = pad_h // 2
+                    pad_bottom = pad_h - pad_top
+                    pad_left = pad_w // 2
+                    pad_right = pad_w - pad_left
 
-                    return img
+                    # Apply padding
+                    img_padded = T.Pad(padding=[pad_left, pad_top, pad_right, pad_bottom], fill=0.0)(img_resized)
+
+                    return img_padded
                 return resize_with_pad
 
             transform_list.append(T.Lambda(create_resize_with_pad(target_h, target_w)))
@@ -460,35 +468,40 @@ class BaseProcessor:
                         hue=jitter_cfg.get("hue", 0.0) if "hue" in jitter_cfg else 0.0,
                     ))
 
+            # 4. Clamp values to [0, 1] range (augmentation can produce slight overflow)
+            transform_list.append(T.Lambda(lambda x: torch.clamp(x, 0.0, 1.0)))
+
             # Compose all transforms
             transforms_dict[dataset_key] = T.Compose(transform_list)
 
         def wrapped_transform(item: dict) -> dict:
             """
             Apply corresponding transform to all images in item dict.
+            Supports both single-frame and multi-frame inputs.
 
             Args:
                 item: Dict returned by LeRobotDataset, containing images from various cameras
+                      - Single frame: (C, H, W) numpy array or PIL Image or tensor
+                      - Multi frame: (N, C, H, W) numpy array or tensor
 
             Returns:
-                Modified item dict, images converted to torch.Tensor (C, H, W) in [0, 1]
+                Modified item dict, images converted to:
+                - Single frame: torch.Tensor (C, H, W) in [0, 1]
+                - Multi frame: torch.Tensor (N, C, H, W) in [0, 1]
             """
             for dataset_key, transform in transforms_dict.items():
                 if dataset_key in item:
                     img = item[dataset_key]
 
-                    # If PIL Image, transform directly
-                    # If numpy array, convert to PIL Image
-                    if isinstance(img, np.ndarray):
-                        # LeRobot may return uint8 numpy array
-                        if img.dtype == np.uint8:
-                            img = Image.fromarray(img)
-                        else:
-                            # If already float, assume in [0, 1] range
-                            img = Image.fromarray((img * 255).astype(np.uint8))
-
-                    # Apply transform
-                    item[dataset_key] = transform(img)
+                    # Check if multi-frame: (N, C, H, W) or (N, H, W, C)
+                    # LeRobot with delta_timestamps returns (N, C, H, W) tensors
+                    if hasattr(img, 'ndim') and img.ndim == 4:
+                        # Multi-frame: process each frame separately
+                        transformed_frames = [transform(img[i]) for i in range(img.shape[0])]
+                        item[dataset_key] = torch.stack(transformed_frames, dim=0)
+                    else:
+                        # Single-frame: let torchvision transforms handle it
+                        item[dataset_key] = transform(img)
 
             return item
 
