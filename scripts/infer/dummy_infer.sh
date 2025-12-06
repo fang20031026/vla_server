@@ -2,16 +2,21 @@
 set -euo pipefail
 
 export HF_HOME=/kpfs-regular/xavier/cache/hf
+export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
+export CONDA_ENV=vla_new
+source $CONDA_PREFIX
+conda activate $CONDA_ENV
+
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_ROOT=$(cd "${SCRIPT_DIR}/../.." && pwd)
 
-CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/wallx_flow_iros_popcorn/checkpoint-40000}
-CONFIG_PATH=${CONFIG_PATH:-/kpfs-regular/xavier/code/vla/configs/train/example_wallxfast.yaml}
+CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/example_pi0/checkpoint-100}
+CONFIG_PATH=${CONFIG_PATH:-${PROJECT_ROOT}/configs/train_ksy/example_pi0.yaml}
 ATTN_IMPL=${ATTN_IMPL:-eager}
 TORCH_DTYPE=${TORCH_DTYPE:-bfloat16}
-REQUESTED_SAMPLES=${REQUESTED_SAMPLES:-1000}
-BATCH_SIZE=${BATCH_SIZE:-1}
-NUM_WORKERS=${NUM_WORKERS:-0}
+REQUESTED_SAMPLES=${REQUESTED_SAMPLES:-10}
+BATCH_SIZE=${BATCH_SIZE:-10}
+NUM_WORKERS=${NUM_WORKERS:-16}
 EXTRA_ARGS=("$@")
 
 python "${SCRIPT_DIR}/dummy_inference.py" \

@@ -84,7 +84,8 @@ class LeRobotDatasetMetadata:
 
         # Load metadata
         (self.root / "meta").mkdir(exist_ok=True, parents=True)
-        self.pull_from_repo(allow_patterns="meta/")
+        if not local_files_only:
+            self.pull_from_repo(allow_patterns="meta/")
         self.info = load_info(self.root)
         # self.stats = load_stats(self.root)
         self.tasks = load_tasks(self.root)
@@ -335,6 +336,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         local_files_only: bool = False,
         video_backend: str | None = None,
         load_images: bool = True,
+        camera_keys_filter: list[str] | None = None,
     ):
         """
         2 modes are available for instantiating this class, depending on 2 different use cases:
@@ -444,6 +446,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.delta_indices = None
         self.local_files_only = local_files_only
         self.load_images = load_images
+        self.camera_keys_filter = camera_keys_filter
 
         # Unused attributes
         self.image_writer = None
@@ -667,7 +670,14 @@ class LeRobotDataset(torch.utils.data.Dataset):
             if len(self.meta.video_keys) > 0:
                 current_ts = item["timestamp"].item()
                 query_timestamps = self._get_query_timestamps(current_ts, query_indices)
-                video_frames = self._query_videos(query_timestamps, ep_idx)
+                if self.camera_keys_filter is not None:
+                    filtered_timestamps = {
+                        k: v for k, v in query_timestamps.items()
+                        if k in self.camera_keys_filter
+                    }
+                else:
+                    filtered_timestamps = query_timestamps
+                video_frames = self._query_videos(filtered_timestamps, ep_idx)
                 item = {**video_frames, **item}
 
             if self.image_transforms is not None:
@@ -992,6 +1002,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         local_files_only: bool = False,
         video_backend: str | None = None,
         load_images: bool = True,
+        camera_keys_filter: list[str] | None = None,
     ):
         super().__init__()
         self.repo_ids = repo_ids
@@ -1010,7 +1021,8 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
                 download_videos=download_videos,
                 local_files_only=local_files_only,
                 video_backend=video_backend,
-                load_images = load_images,
+                load_images=load_images,
+                camera_keys_filter=camera_keys_filter,
             )
             for repo_id in repo_ids
         ]

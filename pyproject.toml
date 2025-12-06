@@ -1,7 +1,7 @@
 [project]
-name = "vla-perception"
-version = "0.2.0"
-description = "Train Framework for VLA models"
+name = "robot-learning-framework"
+version = "0.3.0"
+description = "Unified training and inference framework for VA, VLA, RM, and RL models"
 requires-python = ">=3.11"
 authors = [
     {name = "xavier", email = "xavierzeng@astribot.com"}
@@ -39,7 +39,7 @@ build-backend = "hatchling.build"
 allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["vla"]
+packages = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

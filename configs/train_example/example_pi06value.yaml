@@ -1,0 +1,138 @@
+### Model Arguments:
+# === Load the pretrained weights === #
+model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi06value_base_bfloat16" # make sure already downloaded the pretrained weights
+attn_implementation: "flash_attention_2" # "eager", "flash_attention_2"
+model_kwargs:
+  vl_config:
+    vision_config:
+      hidden_size: 1152
+      image_size: 224
+      intermediate_size: 4304
+      projection_dim: 2048
+      num_attention_heads: 16
+      num_hidden_layers: 27
+      patch_size: 14
+      vision_use_head: False
+      projector_hidden_act: "gelu_fast"
+      vocab_size: 257152
+    text_config: 
+      head_dim: 256
+      hidden_size: 640
+      intermediate_size: 2048
+      max_position_embeddings: 32768
+      num_attention_heads: 4
+      num_hidden_layers: 18
+      num_key_value_heads: 1
+      sliding_window: 512
+      vocab_size: 262144
+  num_value_bins: 202
+  freeze_vision_tower: true
+processor_kwargs:
+  key_mapping:
+    images:
+      head: "images_dict.head.rgb"
+    state: "cartesian_so3_dict.cartesian_pose_state"
+    actions: "cartesian_so3_dict.cartesian_pose_command"
+    prompt: "prompt"
+  image_resolution:
+    head: [224, 224]
+  image_augmentation:
+    head:
+      random_resized_crop:
+        scale: [0.95, 0.95]
+        ratio: [1.0, 1.0]
+      rotation:
+        degrees: [-5.0, 5.0]
+        fill: 0.0
+      color_jitter:
+        brightness: [0.7, 1.3]
+        contrast: [0.6, 1.4]
+        saturation: [0.5, 1.5]
+  max_action_dim: 32
+  valid_action:
+    torso: [0, 9]
+    left_arm: [9, 18]
+    left_gripper: [18, 19]
+    right_arm: [19, 28]
+    right_gripper: [28, 29]
+    head: [29, 31]
+  using_state: false
+  action_mode: "delta_so3"
+  delta_action_mask: [9, 9, -1, 9, -1, -2]
+  state_axis: "base" # "base" or "torso" or "head"
+  action_axis: "self"
+  normalization_mode: "quantile" # "mean_std", "quantile", "none"
+  normalization_dataset_names: ["open_door"] # list of dataset names to use for normalization
+  share_normalization_stats: true # true if using the same normalization stats for all datasets
+  normalization_base_path: "/kpfs-regular/xavier/norm"
+  max_token_length: 1000 # max length of the prompt tokens
+
+### Dataset Arguments:
+robot_datasets:
+  - dataset_name: "open_door"
+    lerobot_version: "v16" # v16 or v20
+    repo_id_list:
+      - "pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz"
+      - "pi0_shovel_popcorn/11181227_001/lerobot_so3_data_30hz"
+      # abnormal
+      - "pi0_abnormal_popcorn/10181921_001/lerobot_so3_data_30hz"
+      - "pi0_abnormal_popcorn/11181810_001/lerobot_so3_data_30hz"
+      - "pi0_abnormal_popcorn/11192250_002/lerobot_so3_data_30hz"
+      - "pi0_abnormal_popcorn/11220619_012/lerobot_so3_data_30hz"
+    dataset_root: "/kpfs-regular/autodeploy_dataset/popcorn"
+    train_ratios: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9]
+    local_files_only: true
+    skip_frames: 0
+
+### Training Arguments:
+# deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
+ddp_find_unused_parameters: true # true if using DDP with unused parameters
+max_steps: 30_000
+dataloader_num_workers: 64
+per_device_train_batch_size: 40
+per_device_eval_batch_size: 20
+eval_strategy: "steps"
+eval_steps: 1_000
+gradient_accumulation_steps: 1
+optim: "adamw_torch"
+adam_beta1: 0.9
+adam_beta2: 0.95
+adam_epsilon: !!float "1e-08"
+weight_decay: !!float "1e-10"
+max_grad_norm: 1.0
+learning_rate: !!float "1e-4"
+lr_scheduler_type: "cosine_with_min_lr"
+lr_scheduler_kwargs:
+  min_lr: !!float "5e-6"
+warmup_steps: 2_000
+save_strategy: "steps"
+save_steps: 2_000  
+save_total_limit: 2 
+load_best_model_at_end: true  
+metric_for_best_model: "eval_loss"  
+greater_is_better: false 
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+fp16: false
+bf16: true
+remove_unused_columns: false
+output_dir: "/kpfs-regular/xavier/code/checkpoints"
+log_level: "info"
+logging_strategy: "steps"
+logging_steps: 100
+report_to: "wandb" #"none" "tensorboard" "wandb" "all"
+overwrite_output_dir: true
+save_safetensors: true
+disable_tqdm: false
+seed: 42
+bema_enabled: false # true if using BEMA to update the model weights
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"

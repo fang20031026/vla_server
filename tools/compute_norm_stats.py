@@ -11,12 +11,10 @@ from collections import defaultdict
 from torch.utils.data import DataLoader
 from transformers import AutoConfig, HfArgumentParser
 
-import vla.utils.normalize as normalize
-from vla.utils.utils import WarningFilter
-from vla.datasets.dataset import VlaDataset
-from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
-from vla.trainer.vla_trainer import create_processor
-from vla.models import ensure_model_registered
+from src.utils import normalize, WarningFilter
+from src.datasets import VlaDataset
+from src.trainer import create_processor, CustomTrainingArguments, DataArguments, ModelArguments
+from src.models import ensure_model_registered
 
 logging.getLogger().addFilter(WarningFilter())
 
@@ -55,7 +53,6 @@ def _prepare_processor(model_args: ModelArguments, model_config):
     processor = create_processor(model_config.model_type, **processor_kwargs)
     return processor, Path(normalization_base), bool(share_norm), normalization_mode_ori
 
-
 def main():
     args = parse_args()
     config_path = Path(args.config_path)
@@ -79,7 +76,7 @@ def main():
             **model_args.to_config_kwargs(),
         )
 
-    processor, norm_base_path, share_norm_stats, normalization_mode = _prepare_processor(model_args, model_config)
+    processor, norm_base_path, _, normalization_mode = _prepare_processor(model_args, model_config)
 
     action_mode = processor.action_mode
     state_axis = processor.state_axis
@@ -130,8 +127,16 @@ def main():
         dataset_name = robot_dataset['dataset_name']
         dataset_root = Path(robot_dataset['dataset_root'])
 
+        # Extract repo_id_list and train_ratios from nested format
+        repo_id_list = []
+        for item in robot_dataset['repo_id_list']:
+            if isinstance(item, list):
+                repo_id_list.append(item[0])
+            else:
+                repo_id_list.append(item)
+
         # 遍历每个 repo_id
-        for repo_id in robot_dataset['repo_id_list']:
+        for repo_id in repo_id_list:
             meta_dir = dataset_root / repo_id / "meta"
             norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}.json"
             repo_stats_path = meta_dir / norm_filename
@@ -174,19 +179,17 @@ def main():
 
             # 创建只包含当前 repo_id 的配置
             single_repo_dataset = robot_dataset.copy()
-            single_repo_dataset['repo_id_list'] = [repo_id]
-            single_repo_dataset['train_ratios'] = [1.0]
+            single_repo_dataset['repo_id_list'] = [[repo_id, 1.0]]  # Use nested format for consistency
 
             # 创建 VlaDataset（只包含当前 repo_id）
             vla_dataset_single = VlaDataset(
                 robot_datasets=[single_repo_dataset],
                 load_images=args.load_images,
-                seed=training_args.seed
+                seed=training_args.seed,
+                per_sample_transform=processor.input_transforms,
             )
-            dataset = vla_dataset_single.action_dataset[0]
-
             dataloader = DataLoader(
-                dataset,
+                vla_dataset_single,
                 batch_size=batch_size,
                 shuffle=False,
                 num_workers=num_workers,
@@ -254,7 +257,8 @@ def main():
             list(stats_per_dataset_running[dataset_name].keys())
         )
 
-        for field in all_fields:
+        # Sort fields to ensure consistent ordering
+        for field in sorted(all_fields):
             merged_stat = stats_per_dataset_merged[dataset_name].get(field)
             running_stat = stats_per_dataset_running[dataset_name].get(field)
 
@@ -287,7 +291,7 @@ def main():
     share_norm_stats_dict = {}
     all_fields = set(list(stats_share_norm_merged.keys()) + list(stats_share_norm_running.keys()))
 
-    for field in all_fields:
+    for field in sorted(all_fields):
         merged_stat = stats_share_norm_merged.get(field)
         running_stat = stats_share_norm_running.get(field)
 

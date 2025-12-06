@@ -3,8 +3,8 @@ import logging
 import argparse
 from pathlib import Path
 from accelerate import PartialState
-from vla.trainer.train import train
-from vla.utils.utils import init_logging
+from src.trainer.train import train
+from src.utils.utils import init_logging
 
 def parse_args():
     parser = argparse.ArgumentParser(description="VLA Training Script")

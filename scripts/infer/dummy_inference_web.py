@@ -17,7 +17,7 @@ import os
 import torch
 from tqdm import tqdm
 import lerobot.common.datasets.lerobot_dataset_v16 as lerobot_dataset
-from serving import websocket_policy as _websocket_client_policy
+from src.serving import WebsocketClientPolicy
 
 
 PERCEPTION_ROBOT = False
@@ -26,7 +26,7 @@ PERCEPTION_ROBOT_NEW = False
 
 def load_policy(host="localhost", port=8001):
     print('try load policy')
-    policy = _websocket_client_policy.WebsocketClientPolicy(
+    policy = WebsocketClientPolicy(
         host = host,
         port = port,
     )
@@ -38,7 +38,7 @@ def load_policy(host="localhost", port=8001):
 class Args:
     # policy address
     host: str = 'localhost'
-    port: int = 8004
+    port: int = 8000
     
     # inference step
     num_steps: int = 24

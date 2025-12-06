@@ -712,8 +712,11 @@ class LeRobotDataset(torch.utils.data.Dataset):
                 for cam in image_keys:
                     item[cam] = self.image_transforms(item[cam])
 
+        import ipdb;ipdb.set_trace()
         item["prompt"] = self.meta.tasks[item["task_index"].item()]
-        
+        item["episode_length"] = torch.tensor(self.meta.episodes[current_ep_idx]['length'])
+        item["is_episode_success"] = torch.tensor(self.meta.episodes[current_ep_idx].get("is_episode_success", 1))
+        item["reward"] = item["frame_index"] - item["episode_length"]
         return item
 
     def __repr__(self):

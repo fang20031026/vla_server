@@ -1,23 +1,129 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-# -----------------------------------------------------------------------------
-# Copyright (c) 2024, Astribot, Inc.
-# All rights reserved.
-# License: BSD 3-Clause License
-# -----------------------------------------------------------------------------
-# Author: Astribot Team
-# -----------------------------------------------------------------------------
-
-import argparse
 import json
 import torch
 import yaml
+import math
+import logging
+import argparse
 import numpy as np
+import matplotlib.pyplot as plt
+from typing import Sequence, Dict
 from pathlib import Path
 from tqdm import tqdm
 from torch.utils.data import DataLoader
-from vla.datasets import VlaDataset
-from serving.policy import create_trained_policy
+from src.utils import WarningFilter
+from src.datasets import VlaDataset
+from src.serving import create_trained_policy
+
+logging.getLogger().addFilter(WarningFilter())
+
+STATE_KEY = "cartesian_so3_dict.cartesian_pose_state"
+ACTION_KEY = "cartesian_so3_dict.cartesian_pose_command"
+
+class Infer_Dataset(VlaDataset):
+    def __getitem__(self, index):
+        for idx, dataset in enumerate(self.action_dataset):
+            dataset_length = math.ceil(len(dataset) / self.dataset_skip_frames[idx])
+            if index < dataset_length:
+                data_dict = dataset[index * self.dataset_skip_frames[idx]]
+                raw_data = {
+                    "raw_state": data_dict.get(STATE_KEY).clone(),
+                    "raw_actions": data_dict.get(ACTION_KEY).clone(),
+                }
+                data_dict = {**data_dict, "dataset_name": self.dataset_names[idx]}
+                if self.per_sample_transform is not None:
+                    data_dict = self.per_sample_transform(data_dict)
+                return {**data_dict, **raw_data}
+            index -= dataset_length
+        raise IndexError("Index out of range")
+
+
+def plot_predictions_vs_ground_truth(preds: torch.Tensor, gts: torch.Tensor, mae_per_dim: torch.Tensor, output_dir: str):
+    """
+    Plot time series comparison for torso, left_arm, and right_arm dimensions.
+
+    Args:
+        preds: Predictions tensor of shape (num_samples, action_dim)
+        gts: Ground truth tensor of shape (num_samples, action_dim)
+        mae_per_dim: MAE per dimension tensor of shape (action_dim,)
+        output_dir: Directory to save the plots
+    """
+    num_dims = preds.shape[1]
+    action_dim_names = [
+        "torso_tx", "torso_ty", "torso_tz", "torso_rx_6d_1", "torso_rx_6d_2", "torso_rx_6d_3",
+        "torso_rx_6d_4", "torso_rx_6d_5", "torso_rx_6d_6",
+        "left_arm_tx", "left_arm_ty", "left_arm_tz", "left_arm_rx_6d_1", "left_arm_rx_6d_2", "left_arm_rx_6d_3",
+        "left_arm_rx_6d_4", "left_arm_rx_6d_5", "left_arm_rx_6d_6",
+        "left_gripper",
+        "right_arm_tx", "right_arm_ty", "right_arm_tz", "right_arm_rx_6d_1", "right_arm_rx_6d_2", "right_arm_rx_6d_3",
+        "right_arm_rx_6d_4", "right_arm_rx_6d_5", "right_arm_rx_6d_6",
+        "right_gripper", "head_pan", "head_tilt"
+    ]
+
+    # Create output directory
+    output_path = Path(output_dir) / "inference_plots"
+    output_path.mkdir(exist_ok=True)
+
+    # Define body parts and their dimension ranges
+    body_parts = [
+        ("torso", 0, 9),
+        ("left_arm", 9, 18),
+        ("right_arm", 18, 27)
+    ]
+
+    # Plot time series comparison for each body part
+    for part_name, start_dim, end_dim in body_parts:
+        # Adjust end_dim to not exceed actual number of dimensions
+        end_dim = min(end_dim, num_dims)
+        num_part_dims = end_dim - start_dim
+
+        # Create subplots: 3 rows x 3 cols for 9 dimensions
+        fig, axes = plt.subplots(3, 3, figsize=(18, 12))
+        fig.suptitle(f'{part_name.replace("_", " ").title()} - Time Series Comparison', fontsize=16)
+
+        time_steps = np.arange(min(500, preds.shape[0]))  # Show first 500 samples
+
+        for i in range(9):
+            row = i // 3
+            col = i % 3
+            ax = axes[row, col]
+
+            dim = start_dim + i
+            if dim < num_dims:
+                # Plot ground truth and prediction
+                ax.plot(time_steps, gts[:len(time_steps), dim].cpu().numpy(),
+                        label='Ground Truth', alpha=0.8, linewidth=1, color='blue')
+                ax.plot(time_steps, preds[:len(time_steps), dim].cpu().numpy(),
+                        label='Prediction', alpha=0.8, linewidth=1, color='orange')
+
+                dim_name = action_dim_names[dim] if dim < len(action_dim_names) else f"dim_{dim}"
+                ax.set_title(f'{dim_name} (MAE: {mae_per_dim[dim].item():.4f})', fontsize=10)
+                ax.set_xlabel('Time Step', fontsize=9)
+                ax.set_ylabel('Value', fontsize=9)
+                ax.grid(True, alpha=0.3)
+                ax.legend(fontsize=8)
+            else:
+                # Hide unused subplots
+                ax.set_visible(False)
+
+        plt.tight_layout()
+        plt.savefig(output_path / f"time_series_{part_name}.png", dpi=150, bbox_inches='tight')
+        plt.close()
+        print(f"Saved {part_name} time series plot to {output_path / f'time_series_{part_name}.png'}")
+
+
+class Collate_fn():
+    def __init__(
+        self,
+        processor,
+        ):
+        self.processor = processor
+
+    def __call__(self, instances: Sequence[Dict]):
+        raw_state = torch.stack([instance.pop("raw_state", None) for instance in instances], dim=0)
+        raw_actions = torch.stack([instance.pop("raw_actions", None) for instance in instances], dim=0)
+        dataset_name = [instance.pop("dataset_name", None) for instance in instances]
+        processed = self.processor(instances)
+        return raw_state, raw_actions, dataset_name, processed
 
 def load_policy(
     checkpoint_dir: str,
@@ -30,9 +136,22 @@ def load_policy(
         dtype = getattr(torch, torch_dtype)
     except AttributeError as exc:
         raise ValueError(f"Unsupported torch dtype: {torch_dtype}") from exc
+    
+    key_mapping = {
+        "images": {
+            "head": "images_dict.head.rgb",
+            "left_wrist": "images_dict.left.rgb",
+            "right_wrist": "images_dict.right.rgb",
+        },
+        "state": "cartesian_so3_dict.cartesian_pose_state",
+        "actions": "cartesian_so3_dict.cartesian_pose_command",
+        "prompt": "prompt",
+    }
+
     policy = create_trained_policy(
         checkpoint_dir=checkpoint_dir,
         attn_implementation=attn_implementation,
+        key_mapping=key_mapping,
         torch_dtype=dtype,
     )
     print("loaded")
@@ -104,7 +223,7 @@ def parse_args():
     parser.add_argument(
         "--dataloader-batch-size",
         type=int,
-        default=1,
+        default=10,
         help="Batch size for the inference dataloader.",
     )
     parser.add_argument(
@@ -115,30 +234,69 @@ def parse_args():
     )
     return parser.parse_args()
 
+def _to_numpy(array_like):
+    """Convert torch.Tensor or array-like to numpy.ndarray."""
+    if isinstance(array_like, torch.Tensor):
+        return array_like.detach().cpu().numpy()
+    return np.asarray(array_like)
 
-def process_batch(data):
-    batch = {}
-    # rgb
-    batch['cam_high'] = data["images_dict.head.rgb"].numpy()
-    batch['cam_left_wrist'] = data["images_dict.left.rgb"].numpy()
-    batch['cam_right_wrist'] = data["images_dict.right.rgb"].numpy()
-    batch['state'] = data["cartesian_so3_dict.cartesian_pose_state"].numpy()
-    # batch['state'] = data["joints_dict.joints_position_state"].numpy()
-    batch['prompt'] = data["prompt"]
-    actions = data["cartesian_so3_dict.cartesian_pose_command"]
-    # actions = data["joints_dict.joints_position_command"]
-    return batch, actions
 
-def _single_item_collate(batch):
-    if not batch:
-        raise ValueError("Empty batch encountered in DataLoader.")
-    return batch[0]
+robot_so3 = {
+        'toso_x': (0, 9),
+        'arm_0_x': (9, 10),
+        'arm_0_y': (10, 11),
+        'arm_0_z': (11, 12),
+        'arm_0_R': (12, 18),
+        'effector_0': (18, 19), # left arm
+        'arm_1_x': (19, 20),
+        'arm_1_y': (20, 21),
+        'arm_1_z': (21, 22),
+        'arm_1_R': (22, 28),
+        'effector_1': (28, 29), # right arm
+        'head_0': (29, 31),
+    }
+
+
+def draw_picture(pred_action_list: np.ndarray, gt_actions_list: np.ndarray, output_path: Path, joint_range: tuple, use_so3: bool):
+    sub_graph_labels = [None for _ in range(31)]
+
+    items = robot_so3
+
+    for key, value in items.items():
+        for idx, i in enumerate(range(value[0], value[1])):
+            sub_graph_labels[i] = f"{key}_{idx}"
+    
+    sub_graph_labels = sub_graph_labels[joint_range[0]:joint_range[1]]
+
+    # 创建子图
+    N = pred_action_list.shape[1]
+    fig, axs = plt.subplots(N, 1, figsize=(15, 15), sharex=True)
+    axs = np.atleast_1d(axs)  # 处理 N=1 的情况
+
+
+    # 遍历每个变量画图
+    for i in range(N):
+        axs[i].plot(pred_action_list[:, i], color='green', label='pred')
+        axs[i].plot(gt_actions_list[:, i], color='blue', linestyle='--', label='action')
+        axs[i].set_ylabel(sub_graph_labels[i])
+        axs[i].grid(True)
+
+    # 添加图例
+    axs[N-1].legend(loc='lower right')
+
+    # 调整子图之间的间距
+    plt.tight_layout()
+    plt.savefig(output_path)
+    print(f"save picture to {output_path}")
+    plt.close()
+
 
 def _to_numpy(array_like):
     """Convert torch.Tensor or array-like to numpy.ndarray."""
     if isinstance(array_like, torch.Tensor):
         return array_like.detach().cpu().numpy()
     return np.asarray(array_like)
+
 
 def main():
     np.set_printoptions(precision=3)
@@ -167,12 +325,20 @@ def main():
         attn_implementation=args.attn_implementation,
         torch_dtype=args.torch_dtype,
     )
+    # Extract camera_keys_filter from processor
+    camera_keys_filter = None
+    if hasattr(model._processor, 'key_mapping') and 'images' in model._processor.key_mapping:
+        if isinstance(model._processor.key_mapping['images'], dict):
+            camera_keys_filter = list(model._processor.key_mapping['images'].values())
+            logging.info(f"Filtering camera keys to load: {camera_keys_filter}")
 
     # Build the dataset with processor's image_transforms
-    dataset = VlaDataset(
+    dataset = Infer_Dataset(
         robot_datasets=robot_datasets_cfg,
         load_images=True,
-        image_transforms=model._processor.image_transforms,
+        seed=42,
+        per_sample_transform=model._processor.input_transforms,
+        camera_keys_filter=camera_keys_filter
     )
 
     dataset_length = len(dataset)
@@ -181,9 +347,9 @@ def main():
     dataloader = DataLoader(
         dataset,
         batch_size=args.dataloader_batch_size,
-        shuffle=True,
+        shuffle=False,
         num_workers=args.dataloader_num_workers,
-        collate_fn=_single_item_collate if args.dataloader_batch_size == 1 else None,
+        collate_fn=Collate_fn(model._processor),
     )
 
     # 执行开环推理
@@ -198,47 +364,51 @@ def main():
     for step, sample in enumerate(
         tqdm(dataloader, total=num_iterations if num_iterations > 0 else None)
     ):
+        raw_state, raw_actions, dataset_name, batch = sample
+
         if step >= num_iterations:
             break
-        gt = sample["cartesian_so3_dict.cartesian_pose_command"]
-        pred = model.infer(sample)["actions"]
+        pred = model.infer_batch(batch, raw_state, dataset_name)["actions"]
 
         # Convert to tensors and take first 31 dims
-        if not isinstance(gt, torch.Tensor):
-            gt = torch.from_numpy(_to_numpy(gt))
+        if not isinstance(raw_actions, torch.Tensor):
+            raw_actions = torch.from_numpy(_to_numpy(raw_actions))
         if not isinstance(pred, torch.Tensor):
             pred = torch.from_numpy(_to_numpy(pred))
 
-        gt = gt[..., :31]
-        pred = pred[..., :31]
-
-        print("pred action", pred)
-
         all_preds.append(pred)
-        all_gts.append(gt)
+        all_gts.append(raw_actions)
 
-    # report metrics
-    if len(all_preds) > 0:
-        # Concatenate all predictions and ground truths
-        all_preds = torch.cat([p.flatten(0, -2) for p in all_preds], dim=0)
-        all_gts = torch.cat([g.flatten(0, -2) for g in all_gts], dim=0)
+    all_preds = torch.cat([p for p in all_preds], dim=0)
+    all_gts = torch.cat([g for g in all_gts], dim=0)
+    all_preds = all_preds.reshape(-1, all_preds.shape[-1])
+    all_gts = all_gts.reshape(-1, all_gts.shape[-1])
 
-        # Compute MAE and MSE per dimension
-        mae_per_dim = torch.abs(all_preds - all_gts).mean(dim=0)
-        mse_per_dim = torch.pow(all_preds - all_gts, 2).mean(dim=0)
+    draw_picture(np.array(all_preds)[..., 9:19], np.array(all_gts)[..., 9:19], Path(f"left.png"), (9,19), use_so3=True)
 
-        # Overall metrics
-        overall_mae = mae_per_dim.mean().item()
-        overall_mse = mse_per_dim.mean().item()
-        overall_rmse = torch.sqrt(mse_per_dim.mean()).item()
 
-        print("Per-dim MAE (31):", np.round(mae_per_dim.cpu().numpy(), 6))
-        print("Per-dim MSE (31):", np.round(mse_per_dim.cpu().numpy(), 6))
-        print("Overall MAE:", round(overall_mae, 6))
-        print("Overall MSE:", round(overall_mse, 6))
-        print("Overall RMSE:", round(overall_rmse, 6))
-    else:
-        print("No steps to evaluate.")
+    # # report metrics
+    # if len(all_preds) > 0:
+    #     # Compute MAE and MSE per dimension
+    #     mae_per_dim = torch.abs(all_preds - all_gts).mean(dim=0)
+    #     mse_per_dim = torch.pow(all_preds - all_gts, 2).mean(dim=0)
+
+    #     # Overall metrics
+    #     overall_mae = mae_per_dim.mean().item()
+    #     overall_mse = mse_per_dim.mean().item()
+    #     overall_rmse = torch.sqrt(mse_per_dim.mean()).item()
+
+    #     print("Per-dim MAE (31):", np.round(mae_per_dim.cpu().numpy(), 6))
+    #     print("Per-dim MSE (31):", np.round(mse_per_dim.cpu().numpy(), 6))
+    #     print("Overall MAE:", round(overall_mae, 6))
+    #     print("Overall MSE:", round(overall_mse, 6))
+    #     print("Overall RMSE:", round(overall_rmse, 6))
+
+    #     # Plot predictions vs ground truth for each dimension
+    #     print("\nGenerating plots...")
+    #     plot_predictions_vs_ground_truth(all_preds, all_gts, mae_per_dim, output_dir=args.checkpoint_dir)
+    # else:
+    #     print("No steps to evaluate.")
 
 
 if __name__ == "__main__":

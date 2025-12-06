@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional
+import tempfile
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -166,8 +167,11 @@ def upload_selected(ks3util: Path, config_file: Path, checkpoint_dir: Path, dst_
     if not items:
         logging.warning("No selected items to upload in %s", checkpoint_dir)
         return
+
+    tmp_work_dir = Path("/tmp/ks3util_work")
+    tmp_work_dir.mkdir(parents=True, exist_ok=True)
+
     for src in items:
-        # copy file or directory
         dst = f"{dst_prefix}/{src.name}"
         if src.is_dir():
             cmd = [str(ks3util), "--config-file", str(config_file), "cp", "-r", str(src), dst]
@@ -175,7 +179,7 @@ def upload_selected(ks3util: Path, config_file: Path, checkpoint_dir: Path, dst_
             cmd = [str(ks3util), "--config-file", str(config_file), "cp", str(src), dst]
         logging.info("Running: %s", " ".join(cmd))
         try:
-            subprocess.run(cmd, check=True)
+            subprocess.run(cmd, check=True, cwd=str(tmp_work_dir))
         except subprocess.CalledProcessError as e:
             raise RuntimeError(f"ks3util cp failed (code={e.returncode}): {' '.join(cmd)}") from e
 

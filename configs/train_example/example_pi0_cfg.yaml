@@ -1,0 +1,131 @@
+### Model Arguments:
+# === Load the pretrained weights === #
+model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi0_base_bfloat16" # make sure already downloaded the pretrained weights
+attn_implementation: "eager" # only support "eager" for pi0 model
+model_kwargs:
+  max_action_dim: 32
+  chunk_size: 32
+  denoise_num_steps: 10
+  dtype: "bfloat16"
+  remove_image_padding: true  # Remove image padding (black borders) from vision embeddings (tokens 48:208)
+  cfg_use: true
+processor_kwargs:
+  key_mapping:
+    images:
+      head: "images_dict.head.rgb"
+      left_wrist: "images_dict.left.rgb"
+      right_wrist: "images_dict.right.rgb"
+    state: "cartesian_so3_dict.cartesian_pose_state"
+    actions: "cartesian_so3_dict.cartesian_pose_command"
+    prompt: "prompt"
+  image_resolution:
+    head: [224, 224]
+    left_wrist: [224, 224]
+    right_wrist: [224, 224]
+  image_augmentation:
+    head:
+      random_resized_crop:
+        scale: [0.95, 0.95]
+        ratio: [1.0, 1.0]
+      rotation:
+        degrees: [-5.0, 5.0]
+        fill: 0.0
+      color_jitter:
+        brightness: [0.7, 1.3]
+        contrast: [0.6, 1.4]
+        saturation: [0.5, 1.5]
+    left_wrist: 
+      color_jitter:
+        brightness: [0.7, 1.3]
+        contrast: [0.6, 1.4]
+        saturation: [0.5, 1.5]
+    right_wrist: 
+      color_jitter:
+        brightness: [0.7, 1.3]
+        contrast: [0.6, 1.4]
+        saturation: [0.5, 1.5]
+  action_max_dim: 32
+  action_valid_dim:
+    torso: [0, 9]
+    left_arm: [9, 18]
+    left_gripper: [18, 19]
+    right_arm: [19, 28]
+    right_gripper: [28, 29]
+    head: [29, 31]
+  action_mode: "delta_so3"
+  action_delta_mask: [9, 9, -1, 9, -1, -2]
+  state_axis: "base" # "base", "torso", "abstorso", "left_arm", "right_arm"
+  action_axis: "self" # "self", "base", "torso", "left_arm", "right_arm"
+  normalization_mode: "mean_std" # "mean_std", "quantile", "none"
+  normalization_stats_share: true # true if using the same normalization stats for all datasets
+  normalization_base_path: "/kpfs-regular/xavier/norm"
+  advantage_use: true
+  advantage_threshold: 0.0
+  advantage_dropout: 0.3
+  max_token_length: 48 # max length of the prompt tokens
+
+### Dataset Arguments:
+robot_datasets:
+  - dataset_name: "astribot"
+    lerobot_version: "v16" # v16 or v20
+    repo_id_list:
+      - ["pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz", 0.9]
+    dataset_root: "/kpfs-regular/autodeploy_dataset/popcorn"
+    delta_timestamps: 
+      cartesian_so3_dict.cartesian_pose_command: 
+        stride: 1
+        length: 32
+    local_files_only: true
+    skip_frames: 0
+
+### Training Arguments:
+# deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
+max_steps: 50_000
+dataloader_num_workers: 16
+per_device_train_batch_size: 40
+per_device_eval_batch_size: 40
+eval_strategy: "steps"
+eval_steps: 2000
+gradient_accumulation_steps: 1
+optim: "adamw_torch"
+adam_beta1: 0.9
+adam_beta2: 0.95
+adam_epsilon: !!float "1e-08"
+weight_decay: !!float "1e-10"
+max_grad_norm: 1.0
+learning_rate: !!float "5e-5"
+lr_scheduler_type: "cosine_with_min_lr"
+lr_scheduler_kwargs:
+  min_lr: !!float "3e-6"
+warmup_steps: 1_000
+save_strategy: "steps"
+save_steps: 10_000
+save_total_limit: 3
+load_best_model_at_end: true  
+metric_for_best_model: "eval_loss"  
+greater_is_better: false 
+gradient_checkpointing: false
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+fp16: false
+bf16: true
+remove_unused_columns: false
+output_dir: "/kpfs-regular/xavier/code/checkpoints"
+log_level: "info"
+logging_strategy: "steps"
+logging_steps: 100
+report_to: "none" #"none" "tensorboard" "wandb" "all"
+overwrite_output_dir: true
+save_safetensors: true
+disable_tqdm: false
+seed: 42
+bema_enabled: false # true if using BEMA to update the model weights
+bema_kwargs: 
+  update_freq: 400
+  ema_power: 0.5
+  bias_power: 0.2
+  lag: 10
+  update_after: 0
+  multiplier: 1.0
+  min_ema_multiplier: 0.0
+  device: "cpu"

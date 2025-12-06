@@ -17,11 +17,11 @@ from tqdm import tqdm
 from typing import List
 from transformers import HfArgumentParser
 
-from vla.datasets.dataset import VlaDataset, _resolve_lerobot_dataset
-from vla.utils.utils import WarningFilter
-from vla.trainer.vla_trainer import create_processor
-from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
-from vla.models.pi06_value.modeling_pi06_value import Pi06ValueModel
+from src.datasets import VlaDataset
+from src.datasets.dataset import _resolve_lerobot_dataset
+from src.utils import WarningFilter
+from src.trainer import create_processor, CustomTrainingArguments, DataArguments, ModelArguments
+from src.models.rm.pi06_value import Pi06ValueModel
 
 logging.getLogger().addFilter(WarningFilter())
 
@@ -417,7 +417,16 @@ def main(args: Args) -> None:
         logging.info(f"Processing dataset: {dataset_name}")
         logging.info(f"{'='*60}")
 
-        for repo_id in robot_dataset['repo_id_list']:
+        # Extract repo_id_list and train_ratios from nested format
+        repo_id_list = []
+        for item in robot_dataset['repo_id_list']:
+            if isinstance(item, list):
+                repo_id_list.append(item[0])
+            else:
+                repo_id_list.append(item)
+
+
+        for repo_id in repo_id_list:
             logging.info(f"\nRepository: {repo_id}")
 
             # Get random episodes
@@ -441,15 +450,15 @@ def main(args: Args) -> None:
 
             # Create dataset for this repo (without delta_timestamps)
             single_repo_dataset = robot_dataset.copy()
-            single_repo_dataset['repo_id_list'] = [repo_id]
-            single_repo_dataset['train_ratios'] = [1.0]
+            single_repo_dataset['repo_id_list'] = [[repo_id, 1.0]] 
             single_repo_dataset['skip_frames'] = 0
             single_repo_dataset['delta_timestamps'] = {}  # No multi-frame
 
             vla_dataset = VlaDataset(
                 robot_datasets=[single_repo_dataset],
                 seed=42,
-                image_transforms=processor.image_transforms,
+                per_sample_transform=processor.input_transforms,
+                camera_keys_filter=processor.key_mapping['images'].values()
             )
 
             # Get head camera key

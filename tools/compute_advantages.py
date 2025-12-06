@@ -15,11 +15,11 @@ from torch.utils.data import DataLoader
 from contextlib import nullcontext
 from transformers import HfArgumentParser
 
-from vla.datasets.dataset import VlaDataset, _resolve_lerobot_dataset
-from vla.utils.utils import WarningFilter
-from vla.trainer.vla_trainer import create_processor
-from vla.trainer.config import CustomTrainingArguments, DataArguments, ModelArguments
-from vla.models.pi06_value.modeling_pi06_value import Pi06ValueModel
+from src.datasets import VlaDataset
+from src.datasets.dataset import _resolve_lerobot_dataset
+from src.utils import WarningFilter
+from src.trainer import create_processor, CustomTrainingArguments, DataArguments, ModelArguments
+from src.models import Pi06ValueModel
 
 logging.getLogger().addFilter(WarningFilter())
 
