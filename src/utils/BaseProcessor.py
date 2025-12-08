@@ -1,9 +1,10 @@
 import logging
 import pathlib
 from dataclasses import dataclass
-import numpy as np
+from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple, TypeAlias
+
 import torch
-from typing import Tuple, Any, List, TypeAlias, Dict, Literal, Optional, Callable, Sequence
+import numpy as np
 from torchvision.transforms import v2 as T
 
 from src.utils import normalize as _normalize
@@ -42,27 +43,6 @@ _DEFAULT_IMAGE_AUGMENTATION: dict[str, dict[str, Any]] = {
             "saturation": (0.5, 1.5),
         },
     },
-}
-
-_DEFAULT_KEY_MAPPING: dict = {
-    "images": {
-        "head": "cam_high",
-        "left_wrist": "cam_left_wrist",
-        "right_wrist": "cam_right_wrist",
-    },
-    "state": "state",
-    "actions": "actions",
-    "prompt": "prompt"
-}
-
-
-_DEFAULT_action_valid_dim: dict[str, (int, int)] = {
-    "torso": (0, 9),
-    "left_arm": (9, 18),
-    "left_gripper": (18, 19),
-    "right_arm": (19, 28),
-    "right_gripper": (28, 29),
-    "head": (29, 31),
 }
 
 @dataclass(frozen=True)
@@ -515,13 +495,13 @@ class BaseProcessor:
             key = stats_path.parent.name  # dataset folder name
             raw_stats = _normalize.deserialize_json(stats_path.read_text())
             normalization_stats[key] = self._sanitize_norm_stats(raw_stats)
-            logging.info(f"Loaded normalization stats for dataset {key}:\n {_normalize.serialize_json(raw_stats)}")
+            logging.info(f"Loaded normalization stats for dataset {key}:\n {_normalize.serialize_json(normalization_stats[key])}")
 
         return normalization_stats
 
     def _sanitize_norm_stats(self, stats_map: Dict[str, NormStats]) -> Dict[str, NormStats]:
         sanitized: Dict[str, NormStats] = {}
-        eps = 1e-6
+        eps = 1e-4
         for key, stats in stats_map.items():
             std = stats.std.astype(np.float32)
             std = np.where(std == 0.0, eps, std)
@@ -567,7 +547,9 @@ class BaseProcessor:
         q99 = torch.from_numpy(stats.q99).float()
         scale = q99 - q01
         scale = torch.where(scale == 0.0, 1e-6, scale)
-        return ((x - q01) / scale) * 2.0 - 1.0
+        x_norm = ((x - q01) / scale) * 2.0 - 1.0
+        x_norm = torch.clamp(x_norm, -1.1, 1.1)
+        return x_norm
 
     def _unnormalize(self, x: torch.Tensor, stats: NormStats, mode: Literal["mean_std", "quantile"]) -> torch.Tensor:
         """Unnormalize a single sample tensor.
@@ -729,14 +711,27 @@ class BaseProcessor:
             # Compose all transforms
             transforms_dict[dataset_key] = T.Compose(transform_list)
 
-        # Pre-compute keys for faster iteration
+        # Pre-compute keys for faster iteration and build resolution lookup
         dataset_keys = list(transforms_dict.keys())
+        # Create reverse mapping from dataset_key to canonical_key for resolution lookup
+        reverse_mapping = {v: k for k, v in images_mapping.items()}
 
         def image_transform(sample: Dict[str, Any]) -> Dict[str, Any]:
             """Apply image transforms to all images in sample dict."""
             for dataset_key in dataset_keys:
+                mask_key = f"{dataset_key}_mask"
+
                 if dataset_key not in sample:
+                    # Create a masked (zero) placeholder image with correct resolution
+                    canonical_key = reverse_mapping.get(dataset_key, "default")
+                    target_h, target_w = image_resolution.get(canonical_key, (224, 224))
+                    placeholder = torch.zeros((3, target_h, target_w), dtype=torch.float32)
+                    if rescale_to_minus_one_one:
+                        placeholder = placeholder * 2.0 - 1.0  # Range: [-1, 1]
+                    sample[dataset_key] = placeholder
+                    sample[mask_key] = torch.tensor(False, dtype=torch.bool)  # Mark as masked (invalid)
                     continue
+
                 img = sample[dataset_key]
                 transform = transforms_dict[dataset_key]
 
@@ -751,6 +746,8 @@ class BaseProcessor:
                 else:
                     # Single-frame
                     sample[dataset_key] = transform(img)
+
+                sample[mask_key] = torch.tensor(True, dtype=torch.bool)  # Mark as valid (not masked)
 
             return sample
 
@@ -1033,38 +1030,6 @@ class BaseProcessor:
             return sample
 
         return advantage_prefix_transform
-
-    # def create_advantage_prompt_transform(
-    #     self,
-    #     prompt_key: str,
-    #     advantage_use: bool,
-    #     advantage_threshold: float,
-    #     advantage_dropout: float,
-    #     phase: Literal["train", "eval"],
-    # ) -> Callable:
-    #     """Create transform to add advantage-based prefix ("positive "/"negative ") to prompt."""
-
-    #     def get_advantage_prefix(sample: Dict[str, Any]) -> str:
-    #         if advantage_use and phase == "eval":
-    #             return "positive "
-    #         if not advantage_use or "advantage" not in sample or torch.rand(1).item() <= advantage_dropout:
-    #             return ""
-
-    #         advantage_value = sample["advantage"]
-    #         advantage_value = float(advantage_value.item() if torch.is_tensor(advantage_value) else advantage_value)
-    #         return "positive " if advantage_value >= advantage_threshold else "negative "
-
-    #     def advantage_prompt_transform(sample: Dict[str, Any]) -> Dict[str, Any]:
-    #         if prompt_key not in sample:
-    #             return sample
-
-    #         prefix = get_advantage_prefix(sample)
-    #         if prefix:
-    #             sample[prompt_key] = prefix + sample[prompt_key]
-
-    #         return sample
-
-    #     return advantage_prompt_transform
 
     def create_remove_padding_transform(
         self,

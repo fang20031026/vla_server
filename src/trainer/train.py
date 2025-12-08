@@ -109,6 +109,7 @@ def train(cfgs, is_main):
         seed=training_args.seed,
         per_sample_transform=input_transforms,
         camera_keys_filter=camera_keys_filter,
+        video_resolution=data_args.video_resolution,
     )
     
     if is_main:

@@ -150,6 +150,44 @@ class VlaTrainer(Trainer):
 
             return loss.detach()
 
+    def prediction_step(
+        self,
+        model: nn.Module,
+        inputs: dict[str, Union[torch.Tensor, Any]],
+        prediction_loss_only: bool,
+        ignore_keys: Optional[List[str]] = None,
+    ) -> tuple[Optional[torch.Tensor], Optional[torch.Tensor], Optional[torch.Tensor], Any]:
+        """
+        Override prediction_step to properly extract loss from custom model outputs.
+
+        The default implementation doesn't handle custom ModelOutput subclasses correctly.
+
+        Returns:
+            (loss, logits, labels, outputs)
+        """
+        has_labels = "labels" in inputs or "actions" in inputs
+        inputs = self._prepare_inputs(inputs)
+
+        with torch.no_grad():
+            outputs = model(**inputs)
+
+            # Extract loss from outputs
+            if has_labels:
+                loss = outputs.loss if hasattr(outputs, "loss") else None
+            else:
+                loss = None
+
+            # Extract logits if present
+            logits = outputs.logits if hasattr(outputs, "logits") else None
+
+        if prediction_loss_only:
+            return (loss, None, None, outputs)
+
+        # Extract labels from inputs
+        labels = inputs.get("labels") or inputs.get("actions")
+
+        return (loss, logits, labels, outputs)
+
     def compute_loss(self, model, inputs, return_outputs=True, num_items_in_batch=None):
         """
         Override compute_loss to handle extra_metrics from model outputs.
@@ -329,22 +367,19 @@ class VlaTrainer(Trainer):
                 if batch_size is None:
                     batch_size = observed_batch_size
 
-            # Prediction step
-            losses, logits, labels = self.prediction_step(model, inputs, prediction_loss_only, ignore_keys=ignore_keys)
+            # Prediction step (now returns outputs to avoid double forward)
+            losses, logits, labels, outputs = self.prediction_step(model, inputs, prediction_loss_only, ignore_keys=ignore_keys)
             main_input_name = getattr(self.model, "main_input_name", "input_ids")
             inputs_decode = (
                 self._prepare_input(inputs[main_input_name]) if "inputs" in args.include_for_metrics else None
             )
 
-            # Extract extra_metrics from model outputs
-            inputs_for_model = self._prepare_inputs(inputs)
-            with torch.no_grad():
-                outputs = model(**inputs_for_model)
-                if hasattr(outputs, 'extra_metrics') and outputs.extra_metrics is not None:
-                    for metric_key, metric_value in outputs.extra_metrics.items():
-                        if metric_value is not None and isinstance(metric_value, torch.Tensor):
-                            gathered_values = self.gather_function(metric_value.repeat(batch_size))
-                            extra_metrics_containers[metric_key].add(gathered_values.detach())
+            # Extract extra_metrics from outputs (no need for second forward pass)
+            if hasattr(outputs, 'extra_metrics') and outputs.extra_metrics is not None:
+                for metric_key, metric_value in outputs.extra_metrics.items():
+                    if metric_value is not None and isinstance(metric_value, torch.Tensor):
+                        gathered_values = self.gather_function(metric_value.repeat(batch_size))
+                        extra_metrics_containers[metric_key].add(gathered_values.detach())
 
             if is_torch_xla_available():
                 xm.mark_step()

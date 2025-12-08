@@ -48,6 +48,7 @@ def create_policy(args: Args):
         args.checkpoint,
         attn_implementation=args.attn_implementation,
         torch_dtype=args.torch_dtype,
+        warm_up_model=True,
         cfg_beta=args.cfg_beta,
         metadata=metadata,
     )

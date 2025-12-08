@@ -20,7 +20,7 @@ class NormStats:
 class RunningStats:
     """Compute running statistics of a batch of vectors."""
 
-    def __init__(self):
+    def __init__(self, num_quantile_bins=5000):
         self._count = 0
         self._mean = None
         self._mean_of_squares = None
@@ -28,7 +28,7 @@ class RunningStats:
         self._max = None
         self._histograms = None
         self._bin_edges = None
-        self._num_quantile_bins = 5000  # for computing quantiles on the fly
+        self._num_quantile_bins = num_quantile_bins  # for computing quantiles on the fly
 
     def update(self, batch: np.ndarray) -> None:
         """
@@ -44,7 +44,7 @@ class RunningStats:
             self._mean_of_squares = np.mean(batch**2, axis=0)
             self._min = np.min(batch, axis=0)
             self._max = np.max(batch, axis=0)
-            self._histograms = [np.zeros(self._num_quantile_bins) for _ in range(vector_length)]
+            self._histograms = [np.zeros(self._num_quantile_bins, dtype=np.int64) for _ in range(vector_length)]
             self._bin_edges = [
                 np.linspace(self._min[i] - 1e-10, self._max[i] + 1e-10, self._num_quantile_bins + 1)
                 for i in range(vector_length)
@@ -126,6 +126,66 @@ class RunningStats:
                 q_values.append(edges[idx])
             results.append(np.array(q_values))
         return results
+
+class PerTimestepRunningStats:
+    """
+    Maintain RunningStats per chunk position.
+    actions batch expected shape:
+        (B, T, D) or (T, D)
+    """
+    def __init__(self, chunk_size: int):
+        self.chunk_size = chunk_size
+        self.stats = [RunningStats(num_quantile_bins=2000) for _ in range(chunk_size)]
+
+    def update(self, actions: np.ndarray) -> None:
+        actions = np.asarray(actions)
+
+        # normalize to (B, T, D)
+        if actions.ndim == 2:
+            actions = actions[None, ...]
+        if actions.ndim != 3:
+            raise ValueError(f"PerChunkRunningStats expects (B,T,D) or (T,D), got {actions.shape}")
+
+        B, T, D = actions.shape
+        if T != self.chunk_size:
+            raise ValueError(f"Chunk size mismatch: init={self.chunk_size}, got T={T}")
+
+        for t in range(T):
+            self.stats[t].update(actions[:, t, :])
+
+    def get_statistics(self) -> NormStats:
+        # stack stats into (T, D)
+        means, stds, mins, maxs, q01s, q99s, counts = [], [], [], [], [], [], []
+
+        for s in self.stats:
+            ns = s.get_statistics()
+            means.append(ns.mean)
+            stds.append(ns.std)
+            mins.append(ns.min)
+            maxs.append(ns.max)
+            q01s.append(ns.q01)
+            q99s.append(ns.q99)
+            counts.append(ns.count)
+
+        mean = np.stack(means, axis=0)
+        std = np.stack(stds, axis=0)
+
+        min_v = np.stack(mins, axis=0) if all(m is not None for m in mins) else None
+        max_v = np.stack(maxs, axis=0) if all(m is not None for m in maxs) else None
+        q01 = np.stack(q01s, axis=0) if all(q is not None for q in q01s) else None
+        q99 = np.stack(q99s, axis=0) if all(q is not None for q in q99s) else None
+
+        count = int(np.min(counts)) # np.sum or np.min
+
+        return NormStats(
+            mean=mean,
+            std=std,
+            min=min_v,
+            max=max_v,
+            q01=q01,
+            q99=q99,
+            count=count
+        )
 
 
 class _NormStatsDict(pydantic.BaseModel):

@@ -77,10 +77,12 @@ class LeRobotDatasetMetadata:
         repo_id: str,
         root: str | Path | None = None,
         local_files_only: bool = False,
+        video_resolution: list[int] | None = None,
     ):
         self.repo_id = repo_id
         self.root = Path(root) if root is not None else LEROBOT_HOME / repo_id
         self.local_files_only = local_files_only
+        self.video_resolution = video_resolution
 
         # Load metadata
         (self.root / "meta").mkdir(exist_ok=True, parents=True)
@@ -135,8 +137,20 @@ class LeRobotDatasetMetadata:
 
     @property
     def video_path(self) -> str | None:
-        """Formattable string for the video files."""
-        return self.info["video_path"]
+        """Formattable string for the video files.
+
+        If video_resolution is specified, will use video_{height}_{width}_path from info.json.
+        Falls back to default video_path if the key doesn't exist or video_resolution is None.
+        """
+        if self.video_resolution is not None:
+            height, width = self.video_resolution
+            video_key = f"video_{height}_{width}_path"
+            # Check if the key exists in info.json
+            if video_key in self.info:
+                return self.info[video_key]
+
+        # Fall back to default video_path
+        return self.info.get("video_path")
 
     @property
     def robot_type(self) -> str | None:
@@ -337,6 +351,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         video_backend: str | None = None,
         load_images: bool = True,
         camera_keys_filter: list[str] | None = None,
+        video_resolution: list[int] | None = None,
     ):
         """
         2 modes are available for instantiating this class, depending on 2 different use cases:
@@ -447,6 +462,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.local_files_only = local_files_only
         self.load_images = load_images
         self.camera_keys_filter = camera_keys_filter
+        self.video_resolution = video_resolution
 
         # Unused attributes
         self.image_writer = None
@@ -455,14 +471,16 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.root.mkdir(exist_ok=True, parents=True)
 
         # Load metadata
-        self.meta = LeRobotDatasetMetadata(self.repo_id, self.root, self.local_files_only)
+        self.meta = LeRobotDatasetMetadata(self.repo_id, self.root, self.local_files_only, self.video_resolution)
 
         # Check version
         check_version_compatibility(self.repo_id, self.meta._version, CODEBASE_VERSION)
 
         # Load actual data
         self.download_episodes(download_videos)
+
         self.hf_dataset = self.load_hf_dataset()
+
         self.episode_data_index = get_episode_data_index(self.meta.episodes, self.episodes)
 
         # Check timestamps
@@ -535,6 +553,8 @@ class LeRobotDataset(torch.utils.data.Dataset):
         dataset will be downloaded. Thanks to the behavior of snapshot_download, if the files are already present
         in 'local_dir', they won't be downloaded again.
         """
+        if self.local_files_only:
+            return
         # TODO(rcadene, aliberts): implement faster transfer
         # https://huggingface.co/docs/huggingface_hub/en/guides/download#faster-downloads
         files = None
@@ -1003,6 +1023,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         video_backend: str | None = None,
         load_images: bool = True,
         camera_keys_filter: list[str] | None = None,
+        video_resolution: list[int] | None = None,
     ):
         super().__init__()
         self.repo_ids = repo_ids
@@ -1023,6 +1044,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
                 video_backend=video_backend,
                 load_images=load_images,
                 camera_keys_filter=camera_keys_filter,
+                video_resolution=video_resolution,
             )
             for repo_id in repo_ids
         ]

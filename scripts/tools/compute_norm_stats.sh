@@ -1,5 +1,5 @@
 #!/bin/bash
-export HF_HOME=/kpfs-regular/xavier/cache/hf
+export HF_HOME=/kpfs-regular/xavier/.cache/huggingface
 export https_proxy=http://10.5.0.191:6666 
 
 export CUDA_VISIBLE_DEVICES=0
@@ -15,6 +15,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
 CONFIG_NAME="$1"
+# CONFIG_PATH="configs/train_example/${CONFIG_NAME}.yaml"
 CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
 
 if [ ! -f "$CONFIG_PATH" ]; then

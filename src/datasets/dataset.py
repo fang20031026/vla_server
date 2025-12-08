@@ -6,8 +6,7 @@ import numpy as np
 import dataclasses
 from typing import Any, List, Dict, Callable
 from torch.utils.data import Dataset, ConcatDataset
-
-
+import lerobot.common.datasets.lerobot_dataset_v16
 LEROBOT_DATASET_MODULES = {
     "v16": "lerobot.common.datasets.lerobot_dataset_v16",
     "v20": "lerobot.common.datasets.lerobot_dataset",
@@ -75,11 +74,13 @@ class VlaDataset(Dataset):
         seed: int = None,
         per_sample_transform: Callable | None = None,
         camera_keys_filter: List[str] | None = None,
+        video_resolution: List[int] | None = None,
     ):
         self.load_images = load_images
         self.seed = seed
         self.per_sample_transform = per_sample_transform
         self.camera_keys_filter = camera_keys_filter
+        self.video_resolution = video_resolution
         if robot_datasets is not None:
             self.data_config = []
             for robot_dataset in robot_datasets:
@@ -149,7 +150,7 @@ class VlaDataset(Dataset):
                     eval_episodes_dict[folder] = eval_choice
                     logging.info(f"[data set {idx}]: train episodes: {len(train_choice)}, eval episodes: {len(eval_choice)}")
 
-            # 3. create multi lerobot dataset
+            # 2. create multi lerobot dataset
             delta_timestamps = {}
             for key, config in data_config.delta_timestamps.items():
                 if isinstance(config, dict):
@@ -175,6 +176,7 @@ class VlaDataset(Dataset):
                 tolerances_s={repo_id: 10.0 for repo_id in repo_id_list},
                 load_images=self.load_images,
                 camera_keys_filter=self.camera_keys_filter,
+                video_resolution=self.video_resolution,
             )
             logging.info(f"✓ Finished creating MultiLeRobotDataset for {data_config.dataset_name}")
 
@@ -191,6 +193,7 @@ class VlaDataset(Dataset):
                     tolerances_s={repo_id: 10.0 for repo_id in eval_repo_id_list},
                     load_images=self.load_images,
                     camera_keys_filter=self.camera_keys_filter,
+                    video_resolution=self.video_resolution,
                 )
                 # Wrap eval dataset to apply same processing as training data
                 wrapped_eval = EvalDatasetWrapper(eval_dataset, data_config.dataset_name, self.per_sample_transform)

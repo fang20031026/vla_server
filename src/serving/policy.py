@@ -63,6 +63,7 @@ class Policy(BasePolicy):
         model: AutoModel,
         processor: AutoProcessor,
         *,
+        warm_up_model: bool = False,
         seed: int = 0,
         cfg_beta: float = 1.0,
         metadata: dict[str, Any] | None = None,
@@ -74,7 +75,8 @@ class Policy(BasePolicy):
         self._device = next(model.parameters()).device
         model.eval()
         set_seed(seed)
-        self._warm_up_model()
+        if warm_up_model:
+            self._warm_up_model() 
 
     def move_to_device(self, value):
         if isinstance(value, torch.Tensor):
@@ -87,7 +89,7 @@ class Policy(BasePolicy):
 
     def infer(self, obs: dict) -> dict:
         state = obs["state"].copy()
-        dataset_name = self._metadata["dataset_name"] 
+        dataset_name = self._metadata.get("dataset_name", "astribot") 
         obs["dataset_name"] = dataset_name
         obs = (self._processor.input_transforms(obs),)
         batched_inputs = self._processor(obs).data
@@ -129,6 +131,7 @@ def create_trained_policy(
     attn_implementation: str = "eager",
     torch_dtype: str = "bfloat16", # "bfloat16" or "float32"
     key_mapping: Dict[str, Any] | None = None,
+    warm_up_model: bool = False,
     cfg_beta: float = 1.0,
     metadata: Dict[str, Any] | None = None,
 ):
@@ -172,6 +175,7 @@ def create_trained_policy(
     return Policy(
         model,
         processor,
+        warm_up_model=warm_up_model,
         cfg_beta=cfg_beta,
         metadata=metadata,
     )

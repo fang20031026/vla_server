@@ -97,15 +97,10 @@ class ViTEncoder(nn.Module):
             global_pool=''
         )
 
-        # config = AutoConfig.from_pretrained("timm/vit_small_r26_s32_224.augreg_in21k")
-        # self.vit = AutoModel.from_config(config)
-        if hasattr(self.vit, "num_features"):
-            self.out_channels = self.vit.num_features
-        print(self.out_channels)
-        # with torch.no_grad():
-        #     dummy = torch.zeros(1, 3, 224, 224)  # 构造一个 dummy 输入
-        #     out = self.vit.forward_features(dummy) 
-        #     self.out_channels = out.shape[-1]
+        with torch.no_grad():
+            dummy = torch.zeros(1, 3, 224, 224)  # 构造一个 dummy 输入
+            out = self.vit.forward_features(dummy) 
+            self.out_channels = out.shape[-1]
 
     def forward(self, x):
         x = (x + 1.0) / 2.0

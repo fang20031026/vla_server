@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export HF_HOME=/kpfs-regular/xavier/cache/hf
+export HF_HOME=/kpfs-regular/xavier/.cache/huggingface
 export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
 export CONDA_ENV=vla_new
 source $CONDA_PREFIX
@@ -10,8 +10,8 @@ conda activate $CONDA_ENV
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_ROOT=$(cd "${SCRIPT_DIR}/../.." && pwd)
 
-CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/example_pi0/checkpoint-100}
-CONFIG_PATH=${CONFIG_PATH:-${PROJECT_ROOT}/configs/train_ksy/example_pi0.yaml}
+CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/pi05_playblock_cfg/checkpoint-20000}
+CONFIG_PATH=${CONFIG_PATH:-${PROJECT_ROOT}/configs/train_ksy/pi05_playblock_cfg.yaml}
 ATTN_IMPL=${ATTN_IMPL:-eager}
 TORCH_DTYPE=${TORCH_DTYPE:-bfloat16}
 REQUESTED_SAMPLES=${REQUESTED_SAMPLES:-10}

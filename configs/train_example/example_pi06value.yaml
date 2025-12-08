@@ -1,7 +1,8 @@
 ### Model Arguments:
 # === Load the pretrained weights === #
-model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi06value_base_bfloat16" # make sure already downloaded the pretrained weights
+model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi06_value/pi06value_base_bfloat16" # make sure already downloaded the pretrained weights
 attn_implementation: "flash_attention_2" # "eager", "flash_attention_2"
+
 model_kwargs:
   vl_config:
     vision_config:
@@ -27,6 +28,7 @@ model_kwargs:
       vocab_size: 262144
   num_value_bins: 202
   freeze_vision_tower: true
+
 processor_kwargs:
   key_mapping:
     images:
@@ -48,39 +50,37 @@ processor_kwargs:
         brightness: [0.7, 1.3]
         contrast: [0.6, 1.4]
         saturation: [0.5, 1.5]
-  max_action_dim: 32
-  valid_action:
+  action_max_dim: 32
+  action_valid_dim:
     torso: [0, 9]
     left_arm: [9, 18]
     left_gripper: [18, 19]
     right_arm: [19, 28]
     right_gripper: [28, 29]
     head: [29, 31]
-  using_state: false
-  action_mode: "delta_so3"
-  delta_action_mask: [9, 9, -1, 9, -1, -2]
-  state_axis: "base" # "base" or "torso" or "head"
-  action_axis: "self"
+  action_mode: "delta_so3" # "delta_so3" "delta_joints" "absolute"
+  action_delta_mask: [9, 9, -1, 9, -1, -2] # - means no change for that dimension
+  state_axis: "base" # "base", "torso", "abstorso", "left_arm", "right_arm"
+  action_axis: "self" # "self", "base", "torso", "left_arm", "right_arm"
+  state_use: false
   normalization_mode: "quantile" # "mean_std", "quantile", "none"
-  normalization_dataset_names: ["open_door"] # list of dataset names to use for normalization
-  share_normalization_stats: true # true if using the same normalization stats for all datasets
-  normalization_base_path: "/kpfs-regular/xavier/norm"
-  max_token_length: 1000 # max length of the prompt tokens
+  normalization_per_timestep: false # true if using per-timestep normalization stats for actions
+  normalization_stats_share: true # true if using the same normalization stats for all datasets
+  normalization_base_path: "/kpfs-regular/xavier/norm" # path to normalization stats
+  max_token_length: 500 # max length of the prompt tokens
 
 ### Dataset Arguments:
 robot_datasets:
-  - dataset_name: "open_door"
+  # you can set multiple datasets here
+  - dataset_name: "astribot"
     lerobot_version: "v16" # v16 or v20
     repo_id_list:
-      - "pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz"
-      - "pi0_shovel_popcorn/11181227_001/lerobot_so3_data_30hz"
-      # abnormal
-      - "pi0_abnormal_popcorn/10181921_001/lerobot_so3_data_30hz"
-      - "pi0_abnormal_popcorn/11181810_001/lerobot_so3_data_30hz"
-      - "pi0_abnormal_popcorn/11192250_002/lerobot_so3_data_30hz"
-      - "pi0_abnormal_popcorn/11220619_012/lerobot_so3_data_30hz"
+      - ["pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz", 0.9]
     dataset_root: "/kpfs-regular/autodeploy_dataset/popcorn"
-    train_ratios: [0.9, 0.9, 0.9, 0.9, 0.9, 0.9]
+    delta_timestamps: 
+      cartesian_so3_dict.cartesian_pose_command: 
+        stride: 1
+        length: 32
     local_files_only: true
     skip_frames: 0
 
@@ -88,11 +88,11 @@ robot_datasets:
 # deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
 ddp_find_unused_parameters: true # true if using DDP with unused parameters
 max_steps: 30_000
-dataloader_num_workers: 64
+dataloader_num_workers: 16
 per_device_train_batch_size: 40
 per_device_eval_batch_size: 20
 eval_strategy: "steps"
-eval_steps: 1_000
+eval_steps: 100
 gradient_accumulation_steps: 1
 optim: "adamw_torch"
 adam_beta1: 0.9
@@ -117,11 +117,11 @@ gradient_checkpointing_kwargs:
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/kpfs-regular/xavier/code/checkpoints"
+output_dir: "/kpfs-regular/xavier/code/checkpoints/pi06_value"
 log_level: "info"
 logging_strategy: "steps"
-logging_steps: 100
-report_to: "wandb" #"none" "tensorboard" "wandb" "all"
+logging_steps: 10
+report_to: "none" # "none" "tensorboard" "wandb" "all"
 overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false

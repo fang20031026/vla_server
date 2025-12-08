@@ -17,11 +17,15 @@ from typing import (
 import torch
 import numpy as np
 from pathlib import Path
-from transformers import BatchFeature, GemmaTokenizer, ProcessorMixin
+from transformers import (
+    BatchFeature,
+    GemmaTokenizer,
+    ProcessorMixin
+)
 
 from src.trainer.vla_trainer import register_processor
 from src.utils.BaseProcessor import BaseProcessor
-from src.utils.normalize import save, load
+from src.utils.normalize import save
 
 @register_processor("pi0")
 class Pi0Processor(ProcessorMixin, BaseProcessor):
@@ -41,6 +45,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         action_axis: Literal["self", "base", "torso"] = "self",
         state_axis: Literal["base", "torso", "abstorso"] = "base",
         normalization_mode: Literal["mean_std", "quantile", "none"] = "none",
+        normalization_per_timestep: bool = False,
         normalization_base_path: Optional[str] = None,
         normalization_stats_share: bool = True,
         advantage_use: bool = False,
@@ -69,6 +74,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
 
         # Normalization configuration
         self.normalization_mode = normalization_mode
+        self.normalization_per_timestep = normalization_per_timestep
         self.normalization_base_path = normalization_base_path
         self.normalization_stats_share = normalization_stats_share
         self.normalization_stats = self._load_normalization_stats(
@@ -113,6 +119,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             "state_axis": self.state_axis,
             "action_axis": self.action_axis,
             "normalization_mode": self.normalization_mode,
+            "normalization_per_timestep": self.normalization_per_timestep,
             "normalization_base_path": self.normalization_base_path,
             "normalization_stats_share": self.normalization_stats_share,
             "advantage_use": self.advantage_use,
@@ -359,81 +366,55 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         if not instances:
             raise ValueError("Pi0Processor.__call__ received an empty instances list.")
 
-        batch_size = len(instances)
-        first = instances[0]
-
         state_key = self.key_mapping["state"]
         actions_key = self.key_mapping.get("actions")
         prompt_key = self.key_mapping["prompt"]
-
         # Build reversible mapping for image keys
         images_mapping = dict(self.key_mapping["images"])
         reverse_images_mapping = {v: k for k, v in images_mapping.items()}
 
         processed: Dict[str, Any] = {}
-
-        # State tensor: (B, D_state)
+        # State tensor
         processed["state"] = torch.stack([inst[state_key] for inst in instances], dim=0)
-
         # Actions tensor only in training phase
         if self.is_train and actions_key is not None:
             processed["actions"] = torch.stack([inst[actions_key] for inst in instances], dim=0)
 
         # Images and image masks
-        processed["images"], processed["image_masks"] = [], []
+        processed["images"] = [
+            torch.stack([instance[key] for instance in instances], dim=0)
+            for key in reverse_images_mapping
+            if key in instances[0]
+        ]
+        processed["image_masks"] = [
+            torch.stack([instance[f"{key}_mask"] for instance in instances], dim=0)
+            for key in reverse_images_mapping
+            if key in instances[0]
+        ]
 
-        for key in first.keys():
-            # Image fields
-            if key in reverse_images_mapping:
-                canonical_key = reverse_images_mapping[key]
-                image_batch = torch.stack([inst[key] for inst in instances], dim=0)  # (B, C, H, W)
-                processed["images"].append(image_batch)
-                processed["image_masks"].append(torch.ones(batch_size, dtype=torch.bool))
+        # Tokenized prompts
+        cleaned_texts = [
+            "Task: " + inst[prompt_key].strip().replace("_", " ").replace("\n", " ")
+            for inst in instances
+        ]
+        # Apply advantage-based prefix if enabled
+        if self.advantage_use:
+            advantage_prefixs = [inst["advantage_prefix"] for inst in instances]
+            cleaned_texts = [
+                prefix + task
+                for prefix, task in zip(advantage_prefixs, cleaned_texts)
+            ]
 
-                # Mark this view as consumed
-                images_mapping.pop(canonical_key, None)
-                reverse_images_mapping.pop(key, None)
-
-            # Prompt field
-            elif key == prompt_key:
-                cleaned_texts = [
-                    "Task: " + inst[prompt_key].strip().replace("_", " ").replace("\n", " ")
-                    for inst in instances
-                ]
-                if self.advantage_use:
-                    advantage_prefixs = [inst["advantage_prefix"] for inst in instances]
-                    cleaned_texts = [
-                        prefix + task
-                        for prefix, task in zip(advantage_prefixs, cleaned_texts)
-                    ]
-
-                inputs = self.tokenizer(
-                    cleaned_texts,
-                    add_special_tokens=True,
-                    truncation=True,
-                    max_length=self.max_token_length,
-                    padding=True if self.is_train else "max_length",
-                    return_tensors="pt",
-                )
-                processed["input_ids"] = inputs["input_ids"]
-                processed["attention_mask"] = inputs["attention_mask"].bool()
-
-        # For any image view defined in key_mapping but missing in this batch,
-        # create a placeholder tensor with proper spatial size and mask=0.
-        for canonical_key in images_mapping.keys():
-            target_h, target_w = self.image_resolution.get(
-                canonical_key,
-                self.image_resolution.get("default", (224, 224)),
-            )
-            # Start from zeros in [0, 1], then map to [-1, 1]
-            placeholder = torch.zeros(
-                (batch_size, 3, target_h, target_w),
-                dtype=torch.float32,
-            )
-            placeholder = placeholder * 2 - 1
-            processed["images"].append(placeholder)
-            processed["image_masks"].append(torch.zeros(batch_size, dtype=torch.bool))
-
+        inputs = self.tokenizer(
+            cleaned_texts,
+            add_special_tokens=True,
+            truncation=True,
+            max_length=self.max_token_length,
+            padding=True if self.is_train else "max_length",
+            return_tensors="pt",
+        )
+        processed["input_ids"] = inputs["input_ids"]
+        processed["attention_mask"] = inputs["attention_mask"].bool()
         return BatchFeature(data=processed)
 
     # ---------- Post-processing ----------
@@ -445,16 +426,12 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
     ) -> np.ndarray:
         """Restore model outputs to absolute action space and return numpy array."""
 
-        # Convert state to CPU float tensor
         if isinstance(state, np.ndarray):
-            state_tensor = torch.from_numpy(state)
-        else:
-            state_tensor = state
-        state_tensor = state_tensor.float().cpu()
+            state = torch.from_numpy(state)
 
         output = {
             "actions": actions.cpu(),
-            "state": state_tensor,
+            "state": state_tensor.float().cpu(),
             "dataset_name": dataset_name,
         }
 

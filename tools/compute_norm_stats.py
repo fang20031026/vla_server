@@ -43,6 +43,7 @@ def _prepare_processor(model_args: ModelArguments, model_config):
 
     share_norm = processor_kwargs.get("share_normalization_stats", False)
     normalization_mode_ori = processor_kwargs.get("normalization_mode", "none")
+    normalization_per_timestep = processor_kwargs.get("normalization_per_timestep", False)
     processor_kwargs.update(
         {
             "phase": "train",
@@ -51,7 +52,7 @@ def _prepare_processor(model_args: ModelArguments, model_config):
         }
     )
     processor = create_processor(model_config.model_type, **processor_kwargs)
-    return processor, Path(normalization_base), bool(share_norm), normalization_mode_ori
+    return processor, Path(normalization_base), bool(share_norm), normalization_mode_ori, bool(normalization_per_timestep)
 
 def main():
     args = parse_args()
@@ -76,7 +77,7 @@ def main():
             **model_args.to_config_kwargs(),
         )
 
-    processor, norm_base_path, _, normalization_mode = _prepare_processor(model_args, model_config)
+    processor, norm_base_path, _, normalization_mode, normalization_per_timestep = _prepare_processor(model_args, model_config)
 
     action_mode = processor.action_mode
     state_axis = processor.state_axis
@@ -114,13 +115,36 @@ def main():
 
     # 为每个 dataset_name 和 share_norm 维护两种统计信息：
     # 1. merged: 从已有 repo norm 文件加载并立即合并的 NormStats (mean_std 模式)
-    # 2. running: 通过数据计算的 RunningStats (quantile 或需要重新计算的)
+    # 2. running: 通过数据计算的 RunningStats 或 PerTimestepRunningStats (quantile 或需要重新计算的)
     stats_per_dataset_merged: dict[str, dict[str, normalize.NormStats]] = defaultdict(dict)
-    stats_per_dataset_running: dict[str, dict[str, normalize.RunningStats]] = defaultdict(
-        lambda: defaultdict(normalize.RunningStats)
-    )
+
+    # running stats 根据 normalization_per_timestep 选择不同的类型
+    if normalization_per_timestep:
+        # 获取 chunk_size
+        chunk_size = getattr(model_args.model_kwargs, 'chunk_size', 32)
+        if chunk_size is None:
+            raise ValueError("normalization_per_timestep=True requires processor to have chunk_size attribute.")
+        print(f"[compute_norm_stats] Using per-timestep normalization with chunk_size={chunk_size}")
+        stats_per_dataset_running: dict[str, dict[str, normalize.PerTimestepRunningStats]] = defaultdict(
+            lambda: {
+                "state": normalize.RunningStats(),  # state 仍然使用普通统计
+                "actions": normalize.PerTimestepRunningStats(chunk_size),
+                "episode_length": normalize.RunningStats(),
+            }
+        )
+        stats_share_norm_running: dict[str, normalize.RunningStats | normalize.PerTimestepRunningStats] = {
+            "state": normalize.RunningStats(),
+            "actions": normalize.PerTimestepRunningStats(chunk_size),
+            "episode_length": normalize.RunningStats(),
+        }
+    else:
+        print("[compute_norm_stats] Using standard (flattened) normalization")
+        stats_per_dataset_running: dict[str, dict[str, normalize.RunningStats]] = defaultdict(
+            lambda: defaultdict(normalize.RunningStats)
+        )
+        stats_share_norm_running: dict[str, normalize.RunningStats] = defaultdict(normalize.RunningStats)
+
     stats_share_norm_merged: dict[str, normalize.NormStats] = {}
-    stats_share_norm_running: dict[str, normalize.RunningStats] = defaultdict(normalize.RunningStats)
 
     # 遍历每个 robot_dataset
     for robot_dataset in data_args.robot_datasets:
@@ -138,7 +162,11 @@ def main():
         # 遍历每个 repo_id
         for repo_id in repo_id_list:
             meta_dir = dataset_root / repo_id / "meta"
-            norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}.json"
+            # 文件名包含 per-timestep 标记
+            if normalization_per_timestep:
+                norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}_per_timestep.json"
+            else:
+                norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}.json"
             repo_stats_path = meta_dir / norm_filename
 
             # 检查该 repo_id 的统计信息是否已存在
@@ -196,8 +224,15 @@ def main():
                 collate_fn=processor.compute_state_actions_normalization,
             )
 
-            # 为当前 repo_id 创建临时 RunningStats
-            repo_stats_per_field: dict[str, normalize.RunningStats] = defaultdict(normalize.RunningStats)
+            # 为当前 repo_id 创建临时 RunningStats 或 PerTimestepRunningStats
+            if normalization_per_timestep:
+                repo_stats_per_field: dict[str, normalize.RunningStats | normalize.PerTimestepRunningStats] = {
+                    "state": normalize.RunningStats(),
+                    "actions": normalize.PerTimestepRunningStats(chunk_size),
+                    "episode_length": normalize.RunningStats(),
+                }
+            else:
+                repo_stats_per_field: dict[str, normalize.RunningStats] = defaultdict(normalize.RunningStats)
 
             # 遍历数据，更新 running stats
             for batch in tqdm.tqdm(dataloader, desc=f"Computing stats [{repo_id}]"):

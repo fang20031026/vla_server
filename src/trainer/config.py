@@ -32,8 +32,15 @@ class ModelArguments:
 @dataclass
 class DataArguments:
     robot_datasets: List[Dict[str, Any]] = field(default_factory=list)
-    assets_base_dir: pathlib.Path = field(default_factory=pathlib.Path)
-    skip_norm: bool = False
+    video_resolution: Optional[List[int]] = field(
+        default=None,
+        metadata={
+            "help": "Video resolution [height, width] for loading videos. "
+                    "If specified, will use videos_{height}_{width}_path from info.json. "
+                    "Example: [224, 224] will use video_224_224_path"
+        }
+    )
+
 
 @dataclass
 class CustomTrainingArguments(TrainingArguments):

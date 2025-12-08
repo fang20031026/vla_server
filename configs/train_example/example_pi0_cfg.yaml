@@ -1,7 +1,8 @@
 ### Model Arguments:
 # === Load the pretrained weights === #
-model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi0_base_bfloat16" # make sure already downloaded the pretrained weights
+model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi0/pi0_base_bfloat16" # make sure already downloaded the pretrained weights
 attn_implementation: "eager" # only support "eager" for pi0 model
+
 model_kwargs:
   max_action_dim: 32
   chunk_size: 32
@@ -9,6 +10,7 @@ model_kwargs:
   dtype: "bfloat16"
   remove_image_padding: true  # Remove image padding (black borders) from vision embeddings (tokens 48:208)
   cfg_use: true
+
 processor_kwargs:
   key_mapping:
     images:
@@ -52,16 +54,17 @@ processor_kwargs:
     right_arm: [19, 28]
     right_gripper: [28, 29]
     head: [29, 31]
-  action_mode: "delta_so3"
-  action_delta_mask: [9, 9, -1, 9, -1, -2]
+  action_mode: "delta_so3" # "delta_so3" "delta_joints" "absolute"
+  action_delta_mask: [9, 9, -1, 9, -1, -2] # - means no change for that dimension
   state_axis: "base" # "base", "torso", "abstorso", "left_arm", "right_arm"
   action_axis: "self" # "self", "base", "torso", "left_arm", "right_arm"
   normalization_mode: "mean_std" # "mean_std", "quantile", "none"
+  normalization_per_timestep: false # true if using per-timestep normalization stats for actions
   normalization_stats_share: true # true if using the same normalization stats for all datasets
-  normalization_base_path: "/kpfs-regular/xavier/norm"
-  advantage_use: true
-  advantage_threshold: 0.0
-  advantage_dropout: 0.3
+  normalization_base_path: "/kpfs-regular/xavier/norm" # path to normalization stats
+  advantage_use: true # true to use advantage weighting
+  advantage_threshold: 0.0 # threshold to filter low-advantage samples
+  advantage_dropout: 0.3 # dropout ratio for advantage weighting
   max_token_length: 48 # max length of the prompt tokens
 
 ### Dataset Arguments:
@@ -85,7 +88,7 @@ dataloader_num_workers: 16
 per_device_train_batch_size: 40
 per_device_eval_batch_size: 40
 eval_strategy: "steps"
-eval_steps: 2000
+eval_steps: 2_000
 gradient_accumulation_steps: 1
 optim: "adamw_torch"
 adam_beta1: 0.9
@@ -110,11 +113,11 @@ gradient_checkpointing_kwargs:
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/kpfs-regular/xavier/code/checkpoints"
+output_dir: "/kpfs-regular/xavier/code/checkpoints/pi0"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100
-report_to: "none" #"none" "tensorboard" "wandb" "all"
+report_to: "none" # "none" "tensorboard" "wandb" "all"
 overwrite_output_dir: true
 save_safetensors: true
 disable_tqdm: false
