@@ -3,6 +3,7 @@ import pathlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple, TypeAlias
 
+import json
 import torch
 import numpy as np
 from torchvision.transforms import v2 as T
@@ -463,6 +464,68 @@ class BaseProcessor:
         raise NotImplementedError(
             f"{self.__class__.__name__} must implement generate_mock_observation()"
         )
+
+    def _load_advantage_threshold(
+        self,
+        advantage_use: bool,
+        normalization_base_path: str,
+        advantage_threshold_ratio: Dict[str, int]
+    ) -> Dict[str, float]:
+        """Load advantage threshold from advantage_statistics.json based on threshold ratio.
+        Args:
+            normalization_base_path: Base path where advantage_statistics.json is located
+            advantage_threshold_ratio: Dict mapping dataset_name to percentile (0-100)
+                Example: {"play_block": 50, "popcorn": 60}
+        Returns:
+            Dict mapping dataset_name to advantage threshold value
+        """
+        if not advantage_use:
+            return {}
+        if not normalization_base_path:
+            raise ValueError("normalization_base_path is required to load advantage threshold")
+
+        if not advantage_threshold_ratio:
+            raise ValueError("advantage_threshold_ratio must be provided when advantage_use is True")
+
+        advantage_stats_path = pathlib.Path(normalization_base_path) / "advantage_statistics.json"
+        if not advantage_stats_path.exists():
+            raise FileNotFoundError(
+                f"Advantage statistics not found at: {advantage_stats_path}. "
+                "Please run `tools/compute_advantages.py` first to generate the statistics."
+            )
+
+        # Load advantage statistics
+        with open(advantage_stats_path, 'r') as f:
+            advantage_stats = json.load(f)
+
+        # Extract thresholds based on ratios
+        advantage_thresholds = {}
+        for dataset_name, percentile in advantage_threshold_ratio.items():
+            if dataset_name not in advantage_stats:
+                raise KeyError(
+                    f"Dataset '{dataset_name}' not found in advantage statistics. "
+                    f"Available datasets: {list(advantage_stats.keys())}"
+                )
+
+            dataset_stats = advantage_stats[dataset_name]
+            percentiles = dataset_stats.get("percentiles", {})
+
+            # Convert percentile to string key
+            percentile_key = str(percentile)
+            if percentile_key not in percentiles:
+                raise ValueError(
+                    f"Percentile {percentile} not available for dataset '{dataset_name}'. "
+                    f"Available percentiles: {sorted([int(k) for k in percentiles.keys()])}"
+                )
+
+            advantage_thresholds[dataset_name] = float(percentiles[percentile_key])
+
+            logging.info(
+                f"Loaded advantage threshold for '{dataset_name}': "
+                f"{advantage_thresholds[dataset_name]:.6f} (percentile {percentile})"
+            )
+
+        return advantage_thresholds
 
     def _load_normalization_stats(
         self,
@@ -1004,11 +1067,18 @@ class BaseProcessor:
     def create_advantage_prefix_transform(
         self,
         advantage_use: bool,
-        advantage_threshold: float,
+        advantage_threshold: Dict[str, float],
         advantage_dropout: float,
         phase: Literal["train", "eval"],
     ) -> Callable:
-        """Create transform to add advantage-based prefix ("positive "/"negative ") to prompt."""
+        """Create transform to add advantage-based prefix ("positive "/"negative ") to prompt.
+
+        Args:
+            advantage_use: Whether to use advantage-based filtering
+            advantage_threshold: Dict mapping dataset_name to threshold value
+            advantage_dropout: Probability of dropping advantage prefix during training
+            phase: Training or evaluation phase
+        """
 
         def get_advantage_prefix(sample: Dict[str, Any]) -> str:
             if phase == "eval":
@@ -1016,9 +1086,12 @@ class BaseProcessor:
             if "advantage" not in sample or torch.rand(1).item() <= advantage_dropout:
                 return ""
 
+            # Get dataset-specific threshold
+            dataset_name = sample.get("dataset_name", None)
+            threshold = advantage_threshold[dataset_name]
             advantage_value = sample["advantage"]
             advantage_value = float(advantage_value.item() if torch.is_tensor(advantage_value) else advantage_value)
-            return "positive" if advantage_value >= advantage_threshold else "negative"
+            return "positive" if advantage_value >= threshold else "negative"
 
         def advantage_prefix_transform(sample: Dict[str, Any]) -> Dict[str, Any]:
             if not advantage_use:

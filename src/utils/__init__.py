@@ -5,6 +5,7 @@ from .utils import (
 )
 from .BaseProcessor import BaseProcessor
 from . import normalize
+from . import constant
 
 __all__ = [
     "init_logging",
@@ -12,4 +13,5 @@ __all__ = [
     "WarningFilter",
     "BaseProcessor",
     "normalize",
+    "constant",
 ]

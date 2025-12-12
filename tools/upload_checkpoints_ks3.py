@@ -132,6 +132,7 @@ def _selected_paths(checkpoint_dir: Path) -> list[Path]:
     # exact files
     for name in [
         "config.json",
+        "processor",
         "model.safetensors.index.json",
         "pytorch_model.bin.index.json",
     ]:

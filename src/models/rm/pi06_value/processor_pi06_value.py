@@ -227,8 +227,8 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
             init_config["action_delta_mask"] = tuple(init_config["action_delta_mask"])
 
         # Load vl_processor unless explicitly provided
-        vl_processor = kwargs.pop("vl_processor_class", None)
-        if vl_processor_class is None:
+        vl_processor = kwargs.pop("vl_processor", None)
+        if vl_processor is None:
             vl_processor = Gemma3Processor.from_pretrained(processor_directory)
 
         # Force normalization_base_path to the internal saved location
@@ -360,7 +360,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
                 for instance in instances
             ], dtype=np.float32)
             # Add episode end reward
-            values = values + (1 - is_episode_successes) * max_episode_lengths
+            values = values + (is_episode_successes - 1) * max_episode_lengths
 
             # Normalize values using max_episode_length
             normalized_values = values / max_episode_lengths

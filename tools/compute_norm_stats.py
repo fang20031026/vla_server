@@ -49,6 +49,7 @@ def _prepare_processor(model_args: ModelArguments, model_config):
             "phase": "train",
             "normalization_mode": "none",
             "normalization_base_path": None,
+            "advantage_use": False,
         }
     )
     processor = create_processor(model_config.model_type, **processor_kwargs)
@@ -162,11 +163,14 @@ def main():
         # 遍历每个 repo_id
         for repo_id in repo_id_list:
             meta_dir = dataset_root / repo_id / "meta"
+            norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}"
             # 文件名包含 per-timestep 标记
             if normalization_per_timestep:
-                norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}_per_timestep.json"
-            else:
-                norm_filename = f"norm_stats_{action_mode}_{state_axis}_{action_axis}.json"
+                norm_filename = norm_filename + "_per_timestep"
+            if robot_dataset.get('use_coarse_task', False):
+                norm_filename = norm_filename + "_coarse"
+
+            norm_filename = norm_filename + ".json"
             repo_stats_path = meta_dir / norm_filename
 
             # 检查该 repo_id 的统计信息是否已存在

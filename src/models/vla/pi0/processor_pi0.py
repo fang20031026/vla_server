@@ -49,7 +49,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         normalization_base_path: Optional[str] = None,
         normalization_stats_share: bool = True,
         advantage_use: bool = False,
-        advantage_threshold: float = 0.0,
+        advantage_threshold_ratio: Optional[Dict[str, int]] = None,
         advantage_dropout: float = 0.3,
         max_token_length: int = 48,
         tokenizer: Optional[GemmaTokenizer] = None,
@@ -84,8 +84,13 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
 
         # Advantage-based filtering for prompts
         self.advantage_use = advantage_use
-        self.advantage_threshold = advantage_threshold
+        self.advantage_threshold_ratio = advantage_threshold_ratio
         self.advantage_dropout = advantage_dropout
+        self.advantage_threshold = self._load_advantage_threshold(
+            advantage_use=self.advantage_use,
+            normalization_base_path=self.normalization_base_path,
+            advantage_threshold_ratio=self.advantage_threshold_ratio,
+        )
 
         # Text tokenization
         self.max_token_length = max_token_length
@@ -123,7 +128,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             "normalization_base_path": self.normalization_base_path,
             "normalization_stats_share": self.normalization_stats_share,
             "advantage_use": self.advantage_use,
-            "advantage_threshold": self.advantage_threshold,
+            "advantage_threshold_ratio": self.advantage_threshold_ratio,
             "advantage_dropout": self.advantage_dropout,
             "max_token_length": self.max_token_length,
         }
@@ -431,7 +436,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
 
         output = {
             "actions": actions.cpu(),
-            "state": state_tensor.float().cpu(),
+            "state": state.float().cpu(),
             "dataset_name": dataset_name,
         }
 

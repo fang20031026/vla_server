@@ -302,7 +302,6 @@ class LeRobotDatasetMetadata:
         obj = cls.__new__(cls)
         obj.repo_id = repo_id
         obj.root = Path(root) if root is not None else LEROBOT_HOME / repo_id
-
         obj.root.mkdir(parents=True, exist_ok=False)
 
         if robot is not None:
@@ -478,9 +477,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
 
         # Load actual data
         self.download_episodes(download_videos)
-
         self.hf_dataset = self.load_hf_dataset()
-
         self.episode_data_index = get_episode_data_index(self.meta.episodes, self.episodes)
 
         # Check timestamps
@@ -676,7 +673,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
     def __getitem__(self, idx) -> dict:
         item = self.hf_dataset[idx]
         ep_idx = item["episode_index"].item()
-
+        
         query_indices = None
         if self.delta_indices is not None:
             current_ep_idx = self.episodes.index(ep_idx) if self.episodes is not None else ep_idx
@@ -685,7 +682,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
             item = {**item, **padding}
             for key, val in query_result.items():
                 item[key] = val
-
+                
         if self.load_images:
             if len(self.meta.video_keys) > 0:
                 current_ts = item["timestamp"].item()
@@ -708,7 +705,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         item["prompt"] = self.meta.tasks[item["task_index"].item()]
         item["episode_length"] = torch.tensor(self.meta.episodes[current_ep_idx]['length'])
         item["is_episode_success"] = torch.tensor(self.meta.episodes[current_ep_idx].get("is_episode_success", 1))
-        item["reward"] = item["frame_index"] - item["episode_length"]
+        item["reward"] = item["frame_index"] - item["episode_length"] + 1
         return item
 
     def __repr__(self):
@@ -1021,6 +1018,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         download_videos: bool = True,
         local_files_only: bool = False,
         video_backend: str | None = None,
+        use_coarse_task: bool = False,
         load_images: bool = True,
         camera_keys_filter: list[str] | None = None,
         video_resolution: list[int] | None = None,

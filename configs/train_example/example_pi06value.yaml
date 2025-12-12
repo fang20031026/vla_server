@@ -92,7 +92,7 @@ dataloader_num_workers: 16
 per_device_train_batch_size: 40
 per_device_eval_batch_size: 20
 eval_strategy: "steps"
-eval_steps: 100
+eval_steps: 1
 gradient_accumulation_steps: 1
 optim: "adamw_torch"
 adam_beta1: 0.9
@@ -106,7 +106,7 @@ lr_scheduler_kwargs:
   min_lr: !!float "5e-6"
 warmup_steps: 2_000
 save_strategy: "steps"
-save_steps: 2_000  
+save_steps: 1  
 save_total_limit: 2 
 load_best_model_at_end: true  
 metric_for_best_model: "eval_loss"  

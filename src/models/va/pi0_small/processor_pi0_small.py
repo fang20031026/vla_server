@@ -359,7 +359,7 @@ class Pi0SmallProcessor(ProcessorMixin, BaseProcessor):
 
         output = {
             "actions": actions.cpu(),
-            "state": state_tensor.float().cpu(),
+            "state": state.float().cpu(),
             "dataset_name": dataset_name,
         }
 

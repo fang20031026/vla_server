@@ -13,13 +13,13 @@ from tqdm import tqdm
 from typing import List
 from torch.utils.data import DataLoader
 from contextlib import nullcontext
-from transformers import HfArgumentParser
+from transformers import HfArgumentParser, AutoProcessor
 
 from src.datasets import VlaDataset
 from src.datasets.dataset import _resolve_lerobot_dataset
 from src.utils import WarningFilter
-from src.trainer import create_processor, CustomTrainingArguments, DataArguments, ModelArguments
-from src.models import Pi06ValueModel
+from src.trainer import CustomTrainingArguments, DataArguments, ModelArguments
+from src.models.rm.pi06_value import Pi06ValueModel
 
 logging.getLogger().addFilter(WarningFilter())
 
@@ -35,15 +35,17 @@ class Args:
     attn_implementation: str = "flash_attention_2"
     # Batch size for inference
     batch_size: int = 32
+    # Number of DataLoader workers
+    num_workers: int = 32
     # N-step for advantage calculation
     n_step: int = 32
     # List of keys in images_dict to apply delta_timestamps for future frames
     delta_timestamps_key: List[str] = dataclasses.field(
         default_factory=lambda: [
             "images_dict.head.rgb",
-            "images_dict.left.rgb",
-            "images_dict.right.rgb",
-            "cartesian_so3_dict.cartesian_pose_state",
+            # "images_dict.left.rgb",
+            # "images_dict.right.rgb",
+            # "cartesian_so3_dict.cartesian_pose_state",
             "frame_index",
         ]
     )
@@ -58,7 +60,7 @@ def compute_advantages_with_values(
     dataset_name,
     max_episode_length,
     batch_size=16,
-    num_workers=32,
+    num_workers=0,
     torch_dtype=torch.float32
     ):
     """
@@ -80,7 +82,6 @@ def compute_advantages_with_values(
     Returns:
         Tuple of (advantages, values_t, values_t_plus_n): Three numpy arrays
     """
-
     model.eval()
     advantages = []
     values_t = []
@@ -95,7 +96,6 @@ def compute_advantages_with_values(
     def collate_fn(batch):
         batch_current = []
         batch_future = []
-
         for instance in batch:
             current_instance = {'dataset_name': dataset_name}
             future_instance = {'dataset_name': dataset_name}
@@ -133,7 +133,7 @@ def compute_advantages_with_values(
         shuffle=False,
         num_workers=num_workers,
         pin_memory=True,
-        persistent_workers=True,
+        # persistent_workers=True,
         collate_fn=collate_fn,
     )
 
@@ -313,14 +313,14 @@ def main(args: Args) -> None:
         attn_implementation=args.attn_implementation,
     )
 
-    with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
-        extra_args = json.load(f)
-        processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
-
     logging.info(f"Creating processor...")
+    processor_args: Dict[str, Any] = {}
     processor_args["phase"] = "eval"
-    processor_args["normalization_base_path"] = Path(checkpoint_dir) / "extra_args" / "assets"
-    processor = create_processor(model_type=model.config.model_type, **processor_args)
+    processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
+    camera_keys_filter = None
+    if hasattr(processor, 'key_mapping') and 'images' in processor.key_mapping:
+        if isinstance(processor.key_mapping['images'], dict):
+            camera_keys_filter = list(processor.key_mapping['images'].values())
 
     with open(config_path, "r") as f:
         cfgs = yaml.safe_load(f)
@@ -329,20 +329,14 @@ def main(args: Args) -> None:
     parser = HfArgumentParser((DataArguments, ModelArguments, CustomTrainingArguments))
     data_args, _, _ = parser.parse_dict(cfgs)
 
-    # Get task name from config file name (e.g., "pi06_value_popcorn_opendoor.yaml" -> "pi06_value_popcorn_opendoor")
-    task_name = config_path.stem
-
-    # Get normalization_base_path from config and prepare output directory
-    normalization_base_path = cfgs.get('processor_kwargs', {}).get('normalization_base_path', None)
-    if not normalization_base_path:
-        raise ValueError("normalization_base_path not found in config processor_kwargs. Please specify it in the YAML file.")
-
-    output_dir = Path(normalization_base_path) / task_name
+    output_dir = Path(processor.normalization_base_path)
     output_dir.mkdir(parents=True, exist_ok=True)
     output_json_path = output_dir / "advantage_statistics.json"
+    per_repo_json_path = output_dir / "per_repo_advantage_statistics.json"
 
     # Dictionary to store statistics for all robot_datasets
     all_statistics = {}
+    per_repo_statistics = {}
 
     # Compute advantages for each robot dataset and each repo_id
     for robot_dataset in data_args.robot_datasets:
@@ -355,14 +349,21 @@ def main(args: Args) -> None:
         # Collect all advantages for this robot_dataset
         all_advantages_for_dataset = []
 
-        for repo_id in robot_dataset['repo_id_list']:
+        # Extract repo_id_list and train_ratios from nested format
+        repo_id_list = []
+        for item in robot_dataset['repo_id_list']:
+            if isinstance(item, list):
+                repo_id_list.append(item[0])
+            else:
+                repo_id_list.append(item)
+
+        for repo_id in repo_id_list:
             logging.info(f"\n{'='*60}")
             logging.info(f"Processing: {dataset_name} / {repo_id}")
             logging.info(f"{'='*60}")
 
             single_repo_dataset = robot_dataset.copy()
-            single_repo_dataset['repo_id_list'] = [repo_id]
-            single_repo_dataset['train_ratios'] = [1.0]
+            single_repo_dataset['repo_id_list'] = [[repo_id, 1.0]] # Use only this repo_id
             single_repo_dataset['skip_frames'] = 0  # No skipping
             single_repo_dataset['delta_timestamps'] = {
                 key: [0, args.n_step] for key in args.delta_timestamps_key
@@ -373,8 +374,9 @@ def main(args: Args) -> None:
             vla_dataset_single = VlaDataset(
                 robot_datasets=[single_repo_dataset],
                 seed=42,
-                # image_transforms=None,
-                image_transforms = processor.image_transforms,
+                per_sample_transform=processor.input_transforms,
+                camera_keys_filter=camera_keys_filter,
+                video_resolution=data_args.video_resolution,
             )
 
             # Compute advantages directly
@@ -387,6 +389,7 @@ def main(args: Args) -> None:
                 dataset_name=dataset_name,
                 max_episode_length=max_episode_length,
                 batch_size=args.batch_size,
+                num_workers=args.num_workers,
                 torch_dtype=torch_dtype,
             )
 
@@ -400,6 +403,49 @@ def main(args: Args) -> None:
 
             # Collect advantages for dataset-level statistics
             all_advantages_for_dataset.extend(advantages.tolist())
+
+            # Compute and store per-repo statistics
+            percentiles_to_compute = list(range(0, 101, 5))  # 0, 5, 10, 15, ..., 95, 100
+            repo_percentile_values = np.percentile(advantages, percentiles_to_compute)
+
+            repo_key = f"{dataset_name}/{repo_id}"
+            repo_stats = {
+                "dataset_name": dataset_name,
+                "repo_id": repo_id,
+                "total_frames": int(len(advantages)),
+                "mean": float(advantages.mean()),
+                "std": float(advantages.std()),
+                "percentiles": {
+                    f"{p}": float(v)
+                    for p, v in zip(percentiles_to_compute, repo_percentile_values)
+                }
+            }
+            per_repo_statistics[repo_key] = repo_stats
+
+            # Save per-repo statistics immediately after computing
+            if per_repo_json_path.exists():
+                with open(per_repo_json_path, 'r') as f:
+                    existing_stats = json.load(f)
+            else:
+                existing_stats = {}
+
+            existing_stats[repo_key] = repo_stats
+
+            with open(per_repo_json_path, 'w') as f:
+                json.dump(existing_stats, f, indent=4)
+
+            logging.info(f"Saved per-repo statistics to {per_repo_json_path}")
+
+            # Log per-repo statistics
+            logging.info(f"\nPer-repo advantage statistics for {repo_id}:")
+            logging.info(f"  Total frames: {len(advantages)}")
+            logging.info(f"  Mean: {advantages.mean():.6f}")
+            logging.info(f"  Std:  {advantages.std():.6f}")
+            logging.info(f"  Percentiles: Min={repo_percentile_values[0]:.6f}, "
+                        f"25%={np.percentile(advantages, 25):.6f}, "
+                        f"50%={np.percentile(advantages, 50):.6f}, "
+                        f"75%={np.percentile(advantages, 75):.6f}, "
+                        f"Max={repo_percentile_values[-1]:.6f}")
 
             logging.info(f"Completed processing {repo_id}")
 

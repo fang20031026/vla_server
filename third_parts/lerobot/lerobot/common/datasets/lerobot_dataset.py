@@ -78,14 +78,17 @@ class LeRobotDatasetMetadata:
         repo_id: str,
         root: str | Path | None = None,
         local_files_only: bool = False,
+        video_resolution: list[int] | None = None,
     ):
         self.repo_id = repo_id
         self.root = Path(root) if root is not None else LEROBOT_HOME / repo_id
         self.local_files_only = local_files_only
+        self.video_resolution = video_resolution
 
         # Load metadata
         (self.root / "meta").mkdir(exist_ok=True, parents=True)
-        self.pull_from_repo(allow_patterns="meta/")
+        if not local_files_only:
+            self.pull_from_repo(allow_patterns="meta/")
         self.info = load_info(self.root)
         # self.stats = load_stats(self.root)
         self.tasks = load_tasks(self.root)
@@ -135,8 +138,20 @@ class LeRobotDatasetMetadata:
 
     @property
     def video_path(self) -> str | None:
-        """Formattable string for the video files."""
-        return self.info["video_path"]
+        """Formattable string for the video files.
+
+        If video_resolution is specified, will use video_{height}_{width}_path from info.json.
+        Falls back to default video_path if the key doesn't exist or video_resolution is None.
+        """
+        if self.video_resolution is not None:
+            height, width = self.video_resolution
+            video_key = f"video_{height}_{width}_path"
+            # Check if the key exists in info.json
+            if video_key in self.info:
+                return self.info[video_key]
+
+        # Fall back to default video_path
+        return self.info.get("video_path")
 
     @property
     def robot_type(self) -> str | None:
@@ -215,7 +230,7 @@ class LeRobotDatasetMetadata:
         task_index = self.task_to_task_index.get(task, None)
         return task_index if task_index is not None else self.total_tasks
 
-    def save_episode(self, episode_index: int, episode_length: int, task: str, task_index: int, object: list[dict] | None = None) -> None:
+    def save_episode(self, episode_index: int, episode_length: int, task: str, task_index: int) -> None:
         self.info["total_episodes"] += 1
         self.info["total_frames"] += episode_length
 
@@ -239,12 +254,11 @@ class LeRobotDatasetMetadata:
         episode_dict = {
             "episode_index": episode_index,
             "tasks": [task],
-            "objects": object,
             "length": episode_length,
         }
         self.episodes.append(episode_dict)
         append_jsonlines(episode_dict, self.root / EPISODES_PATH)
-            
+
         # TODO(aliberts): refactor stats in save_episodes
         # image_sampling = int(self.fps / 2)  # sample 2 img/s for the stats
         # ep_stats = compute_episode_stats(episode_buffer, self.features, episode_length, image_sampling=image_sampling)
@@ -336,9 +350,10 @@ class LeRobotDataset(torch.utils.data.Dataset):
         download_videos: bool = True,
         local_files_only: bool = False,
         use_coarse_task: bool = False,
-        replace_state_with_action: bool = False,
         video_backend: str | None = None,
         load_images: bool = True,
+        camera_keys_filter: list[str] | None = None,
+        video_resolution: list[int] | None = None,
     ):
         """
         2 modes are available for instantiating this class, depending on 2 different use cases:
@@ -448,8 +463,10 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.delta_indices = None
         self.local_files_only = local_files_only
         self.use_coarse_task = use_coarse_task
-        self.replace_state_with_action = replace_state_with_action
         self.load_images = load_images
+        self.camera_keys_filter = camera_keys_filter
+        self.video_resolution = video_resolution
+
         # Unused attributes
         self.image_writer = None
         self.episode_buffer = None
@@ -457,7 +474,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.root.mkdir(exist_ok=True, parents=True)
 
         # Load metadata
-        self.meta = LeRobotDatasetMetadata(self.repo_id, self.root, self.local_files_only)
+        self.meta = LeRobotDatasetMetadata(self.repo_id, self.root, self.local_files_only, self.video_resolution)
 
         # Check version
         check_version_compatibility(self.repo_id, self.meta._version, CODEBASE_VERSION)
@@ -537,6 +554,8 @@ class LeRobotDataset(torch.utils.data.Dataset):
         dataset will be downloaded. Thanks to the behavior of snapshot_download, if the files are already present
         in 'local_dir', they won't be downloaded again.
         """
+        if self.local_files_only:
+            return
         # TODO(rcadene, aliberts): implement faster transfer
         # https://huggingface.co/docs/huggingface_hub/en/guides/download#faster-downloads
         files = None
@@ -680,31 +699,34 @@ class LeRobotDataset(torch.utils.data.Dataset):
         if self.delta_indices is not None:
             current_ep_idx = self.episodes.index(ep_idx) if self.episodes is not None else ep_idx
             if self.use_coarse_task:
-                if self.replace_state_with_action:
-                    for key in item:
-                        if key.endswith("state") and item['index'] != 0:
-                            item[key] = self.hf_dataset[idx - 1][key.replace("state", "command")]
                 item["task_index"] = item["task_index"][0]
+                item["episode_length"] = torch.tensor(self.meta.episodes[current_ep_idx]['length'])
+                item["reward"] = item["frame_index"] - item["episode_length"] + 1
                 query_indices, padding = self._get_query_indices_coarse(idx, current_ep_idx)
             else:
-                if self.replace_state_with_action:
-                    for key in item:
-                        if key.endswith("state") and item['sub_task_index'][0] != 0:
-                            item[key] = self.hf_dataset[idx - 1][key.replace("state", "command")]
                 item["task_index"] = item["task_index"][1]
                 sub_task_index = item["sub_task_index"]
                 frame_index = item["frame_index"]
+                item["episode_length"] = sub_task_index[0] + sub_task_index[1] + 1
+                item["reward"] = -sub_task_index[1]
                 query_indices, padding = self._get_query_indices_fine(idx, current_ep_idx, sub_task_index, frame_index)
             query_result = self._query_hf_dataset(query_indices)
             item = {**item, **padding}
             for key, val in query_result.items():
                 item[key] = val
-                
+
         if self.load_images:
             if len(self.meta.video_keys) > 0:
                 current_ts = item["timestamp"].item()
                 query_timestamps = self._get_query_timestamps(current_ts, query_indices)
-                video_frames = self._query_videos(query_timestamps, ep_idx)
+                if self.camera_keys_filter is not None:
+                    filtered_timestamps = {
+                        k: v for k, v in query_timestamps.items()
+                        if k in self.camera_keys_filter
+                    }
+                else:
+                    filtered_timestamps = query_timestamps
+                video_frames = self._query_videos(filtered_timestamps, ep_idx)
                 item = {**video_frames, **item}
 
             if self.image_transforms is not None:
@@ -712,11 +734,8 @@ class LeRobotDataset(torch.utils.data.Dataset):
                 for cam in image_keys:
                     item[cam] = self.image_transforms(item[cam])
 
-        import ipdb;ipdb.set_trace()
         item["prompt"] = self.meta.tasks[item["task_index"].item()]
-        item["episode_length"] = torch.tensor(self.meta.episodes[current_ep_idx]['length'])
         item["is_episode_success"] = torch.tensor(self.meta.episodes[current_ep_idx].get("is_episode_success", 1))
-        item["reward"] = item["frame_index"] - item["episode_length"]
         return item
 
     def __repr__(self):
@@ -1173,7 +1192,6 @@ class LeRobotDataset(torch.utils.data.Dataset):
         image_writer_threads: int = 0,
         video_backend: str | None = None,
         use_coarse_task: bool = False,
-        replace_state_with_action: bool = False,
     ) -> "LeRobotDataset":
         """Create a LeRobot Dataset from scratch in order to record data."""
         obj = cls.__new__(cls)
@@ -1192,7 +1210,6 @@ class LeRobotDataset(torch.utils.data.Dataset):
         obj.tolerance_s = tolerance_s
         obj.image_writer = None
         obj.use_coarse_task = use_coarse_task
-        obj.replace_state_with_action = replace_state_with_action
         if image_writer_processes or image_writer_threads:
             obj.start_image_writer(image_writer_processes, image_writer_threads)
 
@@ -1212,7 +1229,6 @@ class LeRobotDataset(torch.utils.data.Dataset):
         obj.delta_indices = None
         obj.episode_data_index = None
         obj.video_backend = video_backend if video_backend is not None else "pyav"
-        
         return obj
 
 
@@ -1235,8 +1251,9 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         local_files_only: bool = False,
         video_backend: str | None = None,
         use_coarse_task: bool = False,
-        replace_state_with_action: bool = False,
         load_images: bool = True,
+        camera_keys_filter: list[str] | None = None,
+        video_resolution: list[int] | None = None,
     ):
         super().__init__()
         self.repo_ids = repo_ids
@@ -1246,7 +1263,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         # are handled by this class.
         self._datasets = [
             LeRobotDataset(
-                repo_id,
+                "/".join(repo_id.split("/")[-2:]),
                 root=self.root / repo_id,
                 episodes=episodes[repo_id] if episodes else None,
                 image_transforms=image_transforms,
@@ -1256,8 +1273,9 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
                 local_files_only=local_files_only,
                 video_backend=video_backend,
                 use_coarse_task=use_coarse_task,
-                replace_state_with_action=replace_state_with_action,
                 load_images=load_images,
+                camera_keys_filter=camera_keys_filter,
+                video_resolution=video_resolution,
             )
             for repo_id in repo_ids
         ]

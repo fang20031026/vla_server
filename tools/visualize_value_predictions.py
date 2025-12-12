@@ -14,13 +14,13 @@ import dataclasses
 import cv2
 from pathlib import Path
 from tqdm import tqdm
-from typing import List
-from transformers import HfArgumentParser
+from typing import Dict, Any
+from transformers import HfArgumentParser, AutoProcessor
 
 from src.datasets import VlaDataset
 from src.datasets.dataset import _resolve_lerobot_dataset
 from src.utils import WarningFilter
-from src.trainer import create_processor, CustomTrainingArguments, DataArguments, ModelArguments
+from src.trainer import CustomTrainingArguments, DataArguments, ModelArguments
 from src.models.rm.pi06_value import Pi06ValueModel
 
 logging.getLogger().addFilter(WarningFilter())
@@ -256,15 +256,37 @@ def create_video_with_values(images, values, output_path, fps=10):
     max_val = max(values)
     val_range = max_val - min_val if max_val != min_val else 1.0
 
-    # Plot configuration
-    plot_height = 300  # Height of the plot area
-    plot_margin_bottom = 50  # Margin from bottom
-    plot_margin_lr = 80  # Left/right margin
+    # Adaptive scaling based on image height (reference: 480p)
+    scale = h / 480.0
+
+    # Plot configuration - scaled based on image size
+    plot_height = int(300 * scale)  # Height of the plot area
+    plot_margin_bottom = int(50 * scale)  # Margin from bottom
+    plot_margin_lr = int(80 * scale)  # Left/right margin
     plot_y_start = h - plot_margin_bottom - plot_height
     plot_y_end = h - plot_margin_bottom
     plot_x_start = plot_margin_lr
     plot_x_end = w - plot_margin_lr
     plot_width = plot_x_end - plot_x_start
+
+    # Font sizes scaled
+    font_scale_small = 0.5 * scale
+    font_scale_medium = 0.7 * scale
+    font_scale_large = 1.0 * scale
+
+    # Line and shape sizes scaled
+    border_thickness = max(1, int(2 * scale))
+    line_thickness = max(1, int(2 * scale))
+    line_thickness_thin = max(1, int(1 * scale))
+    circle_outer = max(4, int(8 * scale))
+    circle_inner = max(3, int(5 * scale))
+    text_thickness = max(1, int(2 * scale))
+    text_thickness_thin = max(1, int(1 * scale))
+
+    # Margins and paddings scaled
+    overlay_padding = max(10, int(20 * scale))
+    text_padding = max(5, int(10 * scale))
+    label_offset = max(40, int(75 * scale))
 
     # Prepare normalized values and plot points
     num_frames = len(values)
@@ -284,8 +306,8 @@ def create_video_with_values(images, values, output_path, fps=10):
         # Create semi-transparent overlay for plot area
         overlay = frame.copy()
         cv2.rectangle(overlay,
-                     (plot_x_start - 20, plot_y_start - 20),
-                     (plot_x_end + 20, plot_y_end + 20),
+                     (plot_x_start - overlay_padding, plot_y_start - overlay_padding),
+                     (plot_x_end + overlay_padding, plot_y_end + overlay_padding),
                      (0, 0, 0), -1)
         cv2.addWeighted(overlay, 0.3, frame, 0.7, 0, frame)
 
@@ -293,7 +315,7 @@ def create_video_with_values(images, values, output_path, fps=10):
         cv2.rectangle(frame,
                      (plot_x_start, plot_y_start),
                      (plot_x_end, plot_y_end),
-                     (255, 255, 255), 2)
+                     (255, 255, 255), border_thickness)
 
         # Draw the complete value line (past + future)
         for i in range(len(plot_points) - 1):
@@ -301,15 +323,15 @@ def create_video_with_values(images, values, output_path, fps=10):
             if i < idx:
                 # Past: white line
                 color = (255, 255, 255)
-                thickness = 2
+                thickness = line_thickness
             elif i == idx:
                 # Current transition: gradient
                 color = (255, 255, 255)
-                thickness = 2
+                thickness = line_thickness
             else:
                 # Future: gray dashed-like (thinner, dimmer)
                 color = (150, 150, 150)
-                thickness = 1
+                thickness = line_thickness_thin
 
             cv2.line(frame, plot_points[i], plot_points[i + 1], color, thickness, cv2.LINE_AA)
 
@@ -317,46 +339,47 @@ def create_video_with_values(images, values, output_path, fps=10):
         if idx < len(plot_points):
             current_point = plot_points[idx]
             # Draw outer glow
-            cv2.circle(frame, current_point, 8, (0, 255, 255), -1)  # Yellow glow
+            cv2.circle(frame, current_point, circle_outer, (0, 255, 255), -1)  # Yellow glow
             # Draw inner point
-            cv2.circle(frame, current_point, 5, (0, 0, 255), -1)  # Red center
+            cv2.circle(frame, current_point, circle_inner, (0, 0, 255), -1)  # Red center
             # Draw vertical line to show current position
             cv2.line(frame, (current_point[0], plot_y_start),
-                    (current_point[0], plot_y_end), (0, 255, 255), 1, cv2.LINE_AA)
+                    (current_point[0], plot_y_end), (0, 255, 255), line_thickness_thin, cv2.LINE_AA)
 
         # Draw Y-axis labels
         font = cv2.FONT_HERSHEY_SIMPLEX
-        font_scale = 0.5
         # Max value (top)
         cv2.putText(frame, f"{max_val:.3f}",
-                   (plot_x_start - 75, plot_y_start + 5),
-                   font, font_scale, (255, 255, 255), 1, cv2.LINE_AA)
+                   (plot_x_start - label_offset, plot_y_start + int(5 * scale)),
+                   font, font_scale_small, (255, 255, 255), text_thickness_thin, cv2.LINE_AA)
         # Min value (bottom)
         cv2.putText(frame, f"{min_val:.3f}",
-                   (plot_x_start - 75, plot_y_end),
-                   font, font_scale, (255, 255, 255), 1, cv2.LINE_AA)
+                   (plot_x_start - label_offset, plot_y_end),
+                   font, font_scale_small, (255, 255, 255), text_thickness_thin, cv2.LINE_AA)
         # Mid value
         mid_val = (max_val + min_val) / 2
         mid_y = (plot_y_start + plot_y_end) // 2
         cv2.putText(frame, f"{mid_val:.3f}",
-                   (plot_x_start - 75, mid_y),
-                   font, font_scale, (255, 255, 255), 1, cv2.LINE_AA)
+                   (plot_x_start - label_offset, mid_y),
+                   font, font_scale_small, (255, 255, 255), text_thickness_thin, cv2.LINE_AA)
 
         # Draw current value text (top-left corner)
         text = f"Value: {value:.4f}"
-        font_scale_large = 1.0
-        thickness = 2
-        (text_w, text_h), baseline = cv2.getTextSize(text, font, font_scale_large, thickness)
+        (text_w, text_h), baseline = cv2.getTextSize(text, font, font_scale_large, text_thickness)
         # Background
-        cv2.rectangle(frame, (10, 10), (20 + text_w, 20 + text_h + baseline), (0, 0, 0), -1)
+        cv2.rectangle(frame, (text_padding, text_padding),
+                     (text_padding * 2 + text_w, text_padding * 2 + text_h + baseline), (0, 0, 0), -1)
         # Text in cyan
-        cv2.putText(frame, text, (15, 15 + text_h), font, font_scale_large, (255, 255, 0), thickness, cv2.LINE_AA)
+        cv2.putText(frame, text, (text_padding + int(5 * scale), text_padding + int(5 * scale) + text_h),
+                   font, font_scale_large, (255, 255, 0), text_thickness, cv2.LINE_AA)
 
         # Draw frame counter (top-right corner)
         frame_text = f"Frame: {idx + 1}/{num_frames}"
-        (text_w2, text_h2), baseline2 = cv2.getTextSize(frame_text, font, 0.7, 1)
-        cv2.rectangle(frame, (w - text_w2 - 20, 10), (w - 10, 20 + text_h2 + baseline2), (0, 0, 0), -1)
-        cv2.putText(frame, frame_text, (w - text_w2 - 15, 15 + text_h2), font, 0.7, (255, 255, 255), 1, cv2.LINE_AA)
+        (text_w2, text_h2), baseline2 = cv2.getTextSize(frame_text, font, font_scale_medium, text_thickness_thin)
+        cv2.rectangle(frame, (w - text_w2 - text_padding * 2, text_padding),
+                     (w - text_padding, text_padding * 2 + text_h2 + baseline2), (0, 0, 0), -1)
+        cv2.putText(frame, frame_text, (w - text_w2 - text_padding - int(5 * scale), text_padding + int(5 * scale) + text_h2),
+                   font, font_scale_medium, (255, 255, 255), text_thickness_thin, cv2.LINE_AA)
 
         out.write(frame)
 
@@ -391,14 +414,10 @@ def main(args: Args) -> None:
     )
 
     # Load processor
-    with open(Path(checkpoint_dir) / "extra_args" / "config.json", "r") as f:
-        extra_args = json.load(f)
-        processor_args = extra_args["processor_args"] if extra_args["processor_args"] is not None else {}
-
-    logging.info("Creating processor...")
+    logging.info(f"Creating processor...")
+    processor_args: Dict[str, Any] = {}
     processor_args["phase"] = "eval"
-    processor_args["normalization_base_path"] = Path(checkpoint_dir) / "extra_args" / "assets"
-    processor = create_processor(model_type=model.config.model_type, **processor_args)
+    processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
 
     # Load dataset config
     with open(config_path, "r") as f:

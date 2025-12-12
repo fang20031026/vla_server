@@ -59,6 +59,8 @@ class DataConfig:
     delta_timestamps: dict[str, dict | list] = dataclasses.field(default_factory=dict)
     # Optional skip frames to reduce redundancy
     skip_frames: int = dataclasses.field(default=0)
+    # Whether to use coarse task representation
+    use_coarse_task: bool = dataclasses.field(default=False)
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -174,6 +176,7 @@ class VlaDataset(Dataset):
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
                 tolerances_s={repo_id: 10.0 for repo_id in repo_id_list},
+                use_coarse_task=data_config.use_coarse_task if hasattr(data_config, 'use_coarse_task') else False,
                 load_images=self.load_images,
                 camera_keys_filter=self.camera_keys_filter,
                 video_resolution=self.video_resolution,
@@ -191,6 +194,7 @@ class VlaDataset(Dataset):
                     root=data_config.dataset_root,
                     episodes=eval_episodes_dict,
                     tolerances_s={repo_id: 10.0 for repo_id in eval_repo_id_list},
+                    use_coarse_task=data_config.use_coarse_task if hasattr(data_config, 'use_coarse_task') else False,
                     load_images=self.load_images,
                     camera_keys_filter=self.camera_keys_filter,
                     video_resolution=self.video_resolution,

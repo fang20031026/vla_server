@@ -6,9 +6,15 @@ export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
 export CONDA_ENV=vla_new
 export HF_TOKEN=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
 
-BASE_DIR=/kpfs-regular/xavier/code/checkpoints
+BASE_DIR=/kpfs-regular/xavier/code/checkpoints/pi06_value
 JOB_NAME=pi06value_jinma_resume
-MODEL_DIR=checkpoint-100000
+MODEL_DIR=checkpoint-250000
+CONFIG_NAME="$1"
+CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
+OUTPUT_DIR="/kpfs-regular/xavier/code/value_videos/jinma_corn" 
+NUM_TRAJECTORIES=2
+FPS=30
+
 
 source $CONDA_PREFIX
 conda activate $CONDA_ENV
@@ -24,10 +30,10 @@ cd "$REPO_ROOT"
 
 python tools/visualize_value_predictions.py \
     --checkpoint_dir="${CHECKPOINT_DIR}" \
-    --config_path="configs/train_ksy/pi06value_jinma_resume.yaml" \
-    --output_dir="/kpfs-regular/xavier/code/value_videos/jinma_abnorm" \
-    --num_trajectories=2 \
-    --fps=30 \
+    --config_path="${CONFIG_PATH}" \
+    --output_dir="${OUTPUT_DIR}" \
+    --num_trajectories=${NUM_TRAJECTORIES} \
+    --fps=${FPS} \
     --use-expectation
 
 echo "Done! Videos saved to /kpfs-regular/xavier/code/value_video"
