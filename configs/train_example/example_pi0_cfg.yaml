@@ -63,7 +63,8 @@ processor_kwargs:
   normalization_stats_share: true # true if using the same normalization stats for all datasets
   normalization_base_path: "/kpfs-regular/xavier/norm" # path to normalization stats
   advantage_use: true # true to use advantage weighting
-  advantage_threshold: 0.0 # threshold to filter low-advantage samples
+  advantage_threshold_ratio: # threshold to filter low-advantage samples
+    astribot: 70
   advantage_dropout: 0.3 # dropout ratio for advantage weighting
   max_token_length: 48 # max length of the prompt tokens
 

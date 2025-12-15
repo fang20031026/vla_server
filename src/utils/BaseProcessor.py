@@ -1087,11 +1087,15 @@ class BaseProcessor:
                 return ""
 
             # Get dataset-specific threshold
-            dataset_name = sample.get("dataset_name", None)
-            threshold = advantage_threshold[dataset_name]
-            advantage_value = sample["advantage"]
-            advantage_value = float(advantage_value.item() if torch.is_tensor(advantage_value) else advantage_value)
-            return "positive" if advantage_value >= threshold else "negative"
+            # dataset_name = sample.get("dataset_name", None)
+            # threshold = advantage_threshold[dataset_name]
+            # advantage_value = sample["advantage"]
+            # advantage_value = float(advantage_value.item() if torch.is_tensor(advantage_value) else advantage_value)
+            # return "positive" if advantage_value >= threshold else "negative"
+
+            # Temp for pnp_block
+            success_flag = sample.get("success_flag", 1)
+            return "positive" if success_flag == 1 else "negative"
 
         def advantage_prefix_transform(sample: Dict[str, Any]) -> Dict[str, Any]:
             if not advantage_use:
