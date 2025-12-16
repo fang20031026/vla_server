@@ -112,9 +112,8 @@ def resize_video(input_path, output_path, target_width, target_height, maintain_
             '-vf', vf_filter,
             '-c:v', 'libx264',        # H.264 codec (matches original)
             '-pix_fmt', 'yuv420p',    # Pixel format (matches original)
-            '-preset', 'veryfast',  # Encoding speed
-            '-g', '30',                # GOP size = 30 
-            '-crf', '25',             # CRF = 25
+            '-g', '2',                # GOP size = 2
+            '-crf', '22',             # CRF = 22
             '-an',                    # Disable audio explicitly
             '-y',                     # Overwrite output file if exists
             str(output_path)
