@@ -12,7 +12,7 @@ outputs/
 wandb/
 
 #debug
-*debug*/
+*debug*
 
 # h100 debug
 *h100*

@@ -87,3 +87,10 @@ def save_image_cv2(image: torch.Tensor, filename: str) -> None:
     img = (img * 255).astype("uint8")
     img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
     cv2.imwrite(filename, img)
+
+
+def xyz_quat_to_so3(xyz_quat):
+    x, y, z, qx, qy, qz, qw = xyz_quat
+    R = quaternion_to_rotation_matrix([qx, qy, qz, qw])
+
+    return np.hstack([xyz_quat[:3], R[:2].flatten()]) 
