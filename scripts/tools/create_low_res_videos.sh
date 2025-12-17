@@ -30,6 +30,8 @@ export CUDA_HOME=/usr/local/cuda-12.4
 export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
 export CONDA_ENV=vla_new
 
+apt install ffmpeg -y
+
 source $CONDA_PREFIX
 conda activate $CONDA_ENV
 
@@ -57,7 +59,7 @@ HEIGHT="${2:-224}"
 WIDTH="${3:-224}"
 
 # Optional: Parallel workers (default: auto-detect)
-WORKERS="${4:-}"
+WORKERS="${4:-16}"
 # Optional: FFmpeg threads per worker (default: 2)
 FFMPEG_THREADS="${5:-2}"
 

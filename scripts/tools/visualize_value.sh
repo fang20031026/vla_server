@@ -6,12 +6,12 @@ export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
 export CONDA_ENV=vla_new
 export HF_TOKEN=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
 
-BASE_DIR=/kpfs-regular/xavier/code/checkpoints/pi06_value
-JOB_NAME=pi06value_jinma_resume
-MODEL_DIR=checkpoint-250000
+BASE_DIR=/kpfs-regular/xavier/code/checkpoints
+JOB_NAME=pi06value_fold_clothes_both_1216
+MODEL_DIR=checkpoint-30000
 CONFIG_NAME="$1"
 CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-OUTPUT_DIR="/kpfs-regular/xavier/code/value_videos/jinma_corn" 
+OUTPUT_DIR="/kpfs-regular/xavier/code/value_videos/fold_clothes" 
 NUM_TRAJECTORIES=2
 FPS=30
 

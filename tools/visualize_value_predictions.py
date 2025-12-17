@@ -45,8 +45,25 @@ class Args:
     fps: int = 10
 
 
-def get_random_episodes(dataset_path, repo_id, num_episodes, lerobot_version='v16'):
-    """Get random episode indices from a dataset."""
+def get_train_eval_episodes(dataset_path, repo_id, train_ratio, num_train_episodes, seed, lerobot_version='v16'):
+    """Get train and eval episode indices from a dataset.
+
+    This function replicates the exact train/eval split logic from src/datasets/dataset.py
+    to ensure consistency with the training data split.
+
+    Args:
+        dataset_path: Path to the dataset
+        repo_id: Repository ID
+        train_ratio: Ratio of episodes to use for training (e.g., 0.95)
+        num_train_episodes: Number of training episodes to sample for visualization
+        seed: Random seed for reproducible splits (must match training seed)
+        lerobot_version: LeRobot version
+
+    Returns:
+        Tuple of (train_episodes, eval_episodes) where:
+        - train_episodes: sampled training episodes (up to num_train_episodes)
+        - eval_episodes: all evaluation episodes
+    """
     lerobot_module = _resolve_lerobot_dataset(lerobot_version)
     dataset_meta = lerobot_module.LeRobotDatasetMetadata(
         "lerobot_dataset",
@@ -54,13 +71,28 @@ def get_random_episodes(dataset_path, repo_id, num_episodes, lerobot_version='v1
         local_files_only=True
     )
 
-    total_episodes = dataset_meta.total_episodes
-    if num_episodes >= total_episodes:
-        return list(range(total_episodes))
+    epi_num = dataset_meta.total_episodes
 
-    # Random sample
-    rng = np.random.RandomState(42)
-    return rng.choice(total_episodes, size=num_episodes, replace=False).tolist()
+    # Replicate the exact split logic from dataset.py
+    rng = np.random.RandomState(seed)
+    total_result = np.arange(epi_num)
+    train_choice_idx = rng.choice(epi_num, int(epi_num * train_ratio), replace=False)
+    eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
+    train_choice = np.sort(total_result[train_choice_idx]).tolist()
+    eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
+
+    # Sample training episodes for visualization
+    if num_train_episodes >= len(train_choice):
+        train_episodes = train_choice
+    else:
+        # Use a different seed for sampling visualization episodes to avoid correlation
+        vis_rng = np.random.RandomState(seed + 1000)
+        train_episodes = vis_rng.choice(train_choice, size=num_train_episodes, replace=False).tolist()
+
+    # Use all eval episodes for visualization
+    eval_episodes = eval_choice
+
+    return train_episodes, eval_episodes
 
 
 def get_episode_frames(dataset, episode_idx, dataset_meta):
@@ -427,6 +459,10 @@ def main(args: Args) -> None:
     parser = HfArgumentParser((DataArguments, ModelArguments, CustomTrainingArguments))
     data_args, _, _ = parser.parse_dict(cfgs)
 
+    # Extract seed from config (default to 42 if not specified)
+    seed = cfgs.get('seed', 42)
+    logging.info(f"Using seed {seed} for train/eval split (must match training seed)")
+
     # Process each dataset
     for robot_dataset in data_args.robot_datasets:
         dataset_name = robot_dataset['dataset_name']
@@ -438,26 +474,32 @@ def main(args: Args) -> None:
 
         # Extract repo_id_list and train_ratios from nested format
         repo_id_list = []
+        train_ratios = []
         for item in robot_dataset['repo_id_list']:
             if isinstance(item, list):
                 repo_id_list.append(item[0])
+                train_ratios.append(item[1])
             else:
                 repo_id_list.append(item)
+                train_ratios.append(1.0)
 
-
-        for repo_id in repo_id_list:
+        for idx, repo_id in enumerate(repo_id_list):
             logging.info(f"\nRepository: {repo_id}")
+            train_ratio = train_ratios[idx]
 
-            # Get random episodes
+            # Get train and eval episodes using the same split as training
             dataset_path = dataset_root
-            episode_indices = get_random_episodes(
+            train_episodes, eval_episodes = get_train_eval_episodes(
                 dataset_path,
                 repo_id,
+                train_ratio,
                 args.num_trajectories,
+                seed,
                 robot_dataset['lerobot_version']
             )
 
-            logging.info(f"Selected episodes: {episode_indices}")
+            logging.info(f"Train episodes: {len(train_episodes)} total, visualizing {len(train_episodes)} episodes")
+            logging.info(f"Eval episodes: {len(eval_episodes)} total, visualizing ALL episodes")
 
             # Load dataset metadata
             lerobot_module = _resolve_lerobot_dataset(robot_dataset['lerobot_version'])
@@ -469,13 +511,13 @@ def main(args: Args) -> None:
 
             # Create dataset for this repo (without delta_timestamps)
             single_repo_dataset = robot_dataset.copy()
-            single_repo_dataset['repo_id_list'] = [[repo_id, 1.0]] 
+            single_repo_dataset['repo_id_list'] = [[repo_id, 1.0]]
             single_repo_dataset['skip_frames'] = 0
             single_repo_dataset['delta_timestamps'] = {}  # No multi-frame
 
             vla_dataset = VlaDataset(
                 robot_datasets=[single_repo_dataset],
-                seed=42,
+                seed=seed,
                 per_sample_transform=processor.input_transforms,
                 camera_keys_filter=processor.key_mapping['images'].values()
             )
@@ -487,50 +529,84 @@ def main(args: Args) -> None:
                 continue
 
             # Create subfolder for this repo_id
-            # Extract first two parts: "pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz" -> "pi0_shovel_popcorn_11192250_001"
+            # Extract first two parts: "0827_Fold_clothes_s1_19/lerobot_so3_data_30hz" -> "0827_Fold_clothes_s1_19"
             repo_parts = repo_id.split('/')
-            if len(repo_parts) >= 2:
-                repo_folder_name = '_'.join(repo_parts[:2])
+            if len(repo_parts) >= 1:
+                repo_folder_name = repo_parts[0]
             else:
                 repo_folder_name = repo_id.replace('/', '_')
 
-            repo_output_dir = output_dir / repo_folder_name
-            repo_output_dir.mkdir(parents=True, exist_ok=True)
-            logging.info(f"Saving videos to: {repo_output_dir}")
+            # Process train episodes
+            if len(train_episodes) > 0:
+                train_output_dir = output_dir / dataset_name / repo_folder_name / "train"
+                train_output_dir.mkdir(parents=True, exist_ok=True)
+                logging.info(f"\nProcessing TRAIN episodes, saving to: {train_output_dir}")
 
-            # Process each episode
-            for episode_idx in episode_indices:
-                logging.info(f"\nProcessing episode {episode_idx}...")
+                for episode_idx in train_episodes:
+                    logging.info(f"  Processing train episode {episode_idx}...")
 
-                # Get frame indices for this episode
-                frame_indices = get_episode_frames(vla_dataset, episode_idx, dataset_meta)
+                    # Get frame indices for this episode
+                    frame_indices = get_episode_frames(vla_dataset, episode_idx, dataset_meta)
 
-                # Predict values for all frames (uses resized images internally)
-                values = predict_values_for_trajectory(
-                    model, processor, vla_dataset, frame_indices, args.use_expectation
-                )
+                    # Predict values for all frames (uses resized images internally)
+                    values = predict_values_for_trajectory(
+                        model, processor, vla_dataset, frame_indices, args.use_expectation
+                    )
 
-                # Load ORIGINAL high-resolution images for visualization
-                images = load_original_images(
-                    repo_id=repo_id,
-                    dataset_path=dataset_path,
-                    episode_idx=episode_idx,
-                    dataset_meta=dataset_meta,
-                    head_camera_key=head_camera_key,
-                    lerobot_version=robot_dataset['lerobot_version']
-                )
+                    # Load ORIGINAL high-resolution images for visualization
+                    images = load_original_images(
+                        repo_id=repo_id,
+                        dataset_path=dataset_path,
+                        episode_idx=episode_idx,
+                        dataset_meta=dataset_meta,
+                        head_camera_key=head_camera_key,
+                        lerobot_version=robot_dataset['lerobot_version']
+                    )
 
-                # Create video in repo subfolder
-                video_filename = f"episode_{episode_idx:04d}.mp4"
-                video_path = repo_output_dir / video_filename
+                    # Create video
+                    video_filename = f"episode_{episode_idx:04d}.mp4"
+                    video_path = train_output_dir / video_filename
 
-                create_video_with_values(images, values, video_path, fps=args.fps)
+                    create_video_with_values(images, values, video_path, fps=args.fps)
 
-                # Log statistics
-                logging.info(f"Episode {episode_idx} statistics:")
-                logging.info(f"  Frames: {len(values)}")
-                logging.info(f"  Value range: [{min(values):.4f}, {max(values):.4f}]")
-                logging.info(f"  Mean value: {np.mean(values):.4f}")
+                    # Log statistics
+                    logging.info(f"    Frames: {len(values)}, Value range: [{min(values):.4f}, {max(values):.4f}], Mean: {np.mean(values):.4f}")
+
+            # Process eval episodes
+            if len(eval_episodes) > 0:
+                eval_output_dir = output_dir / dataset_name / repo_folder_name / "eval"
+                eval_output_dir.mkdir(parents=True, exist_ok=True)
+                logging.info(f"\nProcessing EVAL episodes (ALL {len(eval_episodes)} episodes), saving to: {eval_output_dir}")
+
+                for episode_idx in eval_episodes:
+                    logging.info(f"  Processing eval episode {episode_idx}...")
+
+                    # Get frame indices for this episode
+                    frame_indices = get_episode_frames(vla_dataset, episode_idx, dataset_meta)
+
+                    # Predict values for all frames (uses resized images internally)
+                    values = predict_values_for_trajectory(
+                        model, processor, vla_dataset, frame_indices, args.use_expectation
+                    )
+
+                    # Load ORIGINAL high-resolution images for visualization
+                    images = load_original_images(
+                        repo_id=repo_id,
+                        dataset_path=dataset_path,
+                        episode_idx=episode_idx,
+                        dataset_meta=dataset_meta,
+                        head_camera_key=head_camera_key,
+                        lerobot_version=robot_dataset['lerobot_version']
+                    )
+
+                    # Create video
+                    video_filename = f"episode_{episode_idx:04d}.mp4"
+                    video_path = eval_output_dir / video_filename
+
+                    create_video_with_values(images, values, video_path, fps=args.fps)
+
+                    # Log statistics
+                    logging.info(f"    Frames: {len(values)}, Value range: [{min(values):.4f}, {max(values):.4f}], Mean: {np.mean(values):.4f}")
 
     logging.info(f"\nAll videos saved to {output_dir}")
 
