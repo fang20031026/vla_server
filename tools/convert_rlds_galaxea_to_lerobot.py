@@ -14,6 +14,7 @@ import logging
 import traceback
 import torch
 import numpy as np
+import cv2
 from pathlib import Path
 from typing import List, Dict, Tuple, Optional
 from tqdm import tqdm
@@ -65,23 +66,54 @@ def define_galaxea_features():
     """Define LeRobot features for Galaxea R1 robot"""
     features = {}
 
-    # RGB cameras
+    # RGB cameras - use actual RLDS image dimensions (HWC format: 224x224x3)
+    # Note: Original RLDS images are 720x1280, but using 224x224 for model compatibility
     features["images_dict.head.rgb"] = {
         "dtype": "video",
-        "shape": (3, 224, 224),
-        "names": ["channel", "height", "width"],
+        "shape": (224, 224, 3),
+        "names": ["height", "width", "channel"],
+        "info": {
+            "video.height": 224,
+            "video.width": 224,
+            "video.codec": "libx264",
+            "video.pix_fmt": "yuv420p",
+            "video.is_depth_map": False,
+            "video.fps": 15,
+            "video.channels": 3,
+            "has_audio": False,
+        }
     }
 
     features["images_dict.left_wrist.rgb"] = {
         "dtype": "video",
-        "shape": (3, 224, 224),
-        "names": ["channel", "height", "width"],
+        "shape": (224, 224, 3),
+        "names": ["height", "width", "channel"],
+        "info": {
+            "video.height": 224,
+            "video.width": 224,
+            "video.codec": "libx264",
+            "video.pix_fmt": "yuv420p",
+            "video.is_depth_map": False,
+            "video.fps": 15,
+            "video.channels": 3,
+            "has_audio": False,
+        }
     }
 
     features["images_dict.right_wrist.rgb"] = {
         "dtype": "video",
-        "shape": (3, 224, 224),
-        "names": ["channel", "height", "width"],
+        "shape": (224, 224, 3),
+        "names": ["height", "width", "channel"],
+        "info": {
+            "video.height": 224,
+            "video.width": 224,
+            "video.codec": "libx264",
+            "video.pix_fmt": "yuv420p",
+            "video.is_depth_map": False,
+            "video.fps": 15,
+            "video.channels": 3,
+            "has_audio": False,
+        }
     }
 
     # Joint positions state (26 dimensions total)
@@ -102,7 +134,7 @@ def define_galaxea_features():
         ] + [
             f"base_state_{i}" for i in range(3)
         ] + [
-            f"padding_{i}" for i in range(6)  # Last 6 dimensions unused
+            f"padding_{i}" for i in range(5)  # Last 5 dimensions padding
         ],
     }
 
@@ -123,7 +155,7 @@ def define_galaxea_features():
         ] + [
             f"base_action_{i}" for i in range(3)
         ] + [
-            f"padding_{i}" for i in range(6)  # Last 6 dimensions unused
+            f"padding_{i}" for i in range(5)  # Last 5 dimensions padding
         ],
     }
 
@@ -240,35 +272,41 @@ def convert_rlds_to_lerobot_frame(rlds_step: Dict, features: Dict) -> Dict:
     """
     frame = {}
 
-    # Images (RGB) - convert from HWC to CHW and uint8
+    # Images (RGB) - keep as HWC format for LeRobot
+    # RLDS images are (720, 1280, 3) uint8, LeRobot expects HWC (height, width, channel)
     obs = rlds_step['observation']
 
-    # Head camera
-    head_img = obs['image_camera_head']  # (224, 224, 3) uint8
-    frame['images_dict.head.rgb'] = np.transpose(head_img, (2, 0, 1))  # -> (3, 224, 224)
+    # Head camera - keep as HWC
+    head_img = obs['image_camera_head']  # (720, 1280, 3) uint8
+    print(head_img.shape)
+    frame['images_dict.head.rgb'] = head_img
 
     # Left wrist camera
     left_img = obs['image_camera_wrist_left']
-    frame['images_dict.left_wrist.rgb'] = np.transpose(left_img, (2, 0, 1))
+    frame['images_dict.left_wrist.rgb'] = left_img
 
     # Right wrist camera
     right_img = obs['image_camera_wrist_right']
-    frame['images_dict.right_wrist.rgb'] = np.transpose(right_img, (2, 0, 1))
+    frame['images_dict.right_wrist.rgb'] = right_img
 
     # Joint positions state
-    # Concatenate: left_arm(6) + left_gripper(1) + right_arm(6) + right_gripper(1) + torso(4) + base(3) + padding(6)
+    # Concatenate: left_arm(6) + left_gripper(1) + right_arm(6) + right_gripper(1) + torso(4) + base(3) + padding(5)
     # Note: RLDS base_velocity is velocity, we need position. For now use last_action's base component
-    left_arm = obs['joint_position_arm_left']  # (6,)
-    left_gripper = obs['gripper_state_left']  # (1,)
-    right_arm = obs['joint_position_arm_right']  # (6,)
-    right_gripper = obs['gripper_state_right']  # (1,)
-    torso = obs['joint_position_torso']  # (4,)
+    # Total should be 26 dimensions to match action
+    # Ensure all arrays are proper numpy arrays with float32 dtype
+    left_arm = np.array(obs['joint_position_arm_left'], dtype=np.float32).reshape(6)
+    left_gripper = np.array(obs['gripper_state_left'], dtype=np.float32).reshape(1)
+    right_arm = np.array(obs['joint_position_arm_right'], dtype=np.float32).reshape(6)
+    right_gripper = np.array(obs['gripper_state_right'], dtype=np.float32).reshape(1)
+    torso = np.array(obs['joint_position_torso'], dtype=np.float32).reshape(4)
 
     # Use last_action for base state (since RLDS only has base_velocity in observation)
     last_action = obs.get('last_action', np.zeros(26, dtype=np.float32))
+    last_action = np.array(last_action, dtype=np.float32).reshape(26)
     base_from_last_action = last_action[14:17]  # Extract base part from last action
 
-    # Create state vector
+    # Create state vector with explicit dtype - adjust padding to get exactly 26 dimensions
+    # Current: 6+1+6+1+4+3 = 21, need 26, so padding = 5
     state = np.concatenate([
         left_arm,
         left_gripper,
@@ -276,13 +314,16 @@ def convert_rlds_to_lerobot_frame(rlds_step: Dict, features: Dict) -> Dict:
         right_gripper,
         torso,
         base_from_last_action,
-        np.zeros(6, dtype=np.float32)  # Padding
-    ])
+        np.zeros(5, dtype=np.float32)  # Padding (5 instead of 6 to get 26 total)
+    ]).astype(np.float32)
 
+    # Verify shape
+    assert state.shape == (26,), f"State shape mismatch: expected (26,), got {state.shape}"
     frame['joints_dict.joints_position_state'] = torch.from_numpy(state)
 
-    # Action
-    action = rlds_step['action']  # (26,) float32
+    # Action - ensure proper numpy array with fixed shape
+    action = np.array(rlds_step['action'], dtype=np.float32).reshape(26)
+    assert action.shape == (26,), f"Action shape mismatch: expected (26,), got {action.shape}"
     frame['joints_dict.joints_position_command'] = torch.from_numpy(action)
 
     return frame
@@ -421,6 +462,11 @@ class RLDSToLeRobotConverter:
             except Exception as e:
                 self.logger.error(f"Failed to process episode {idx}: {e}")
                 traceback.print_exc()
+                # Reset episode buffer if save failed to avoid KeyError in next episode
+                try:
+                    dataset.reset_episode_buffer()
+                except Exception as reset_error:
+                    self.logger.warning(f"Failed to reset episode buffer: {reset_error}")
 
         # Consolidate dataset
         self.logger.info("Consolidating dataset...")
@@ -429,37 +475,73 @@ class RLDSToLeRobotConverter:
         self.logger.info("✓ Conversion completed!")
 
     def load_rlds_episodes(self) -> List[List[Dict]]:
-        """Load RLDS episodes from TFRecord files
+        """Load RLDS episodes from TFRecord files using tensorflow_datasets
 
         Returns:
             List of episodes, where each episode is a list of steps
         """
-        # This is a placeholder implementation
-        # You need to adapt this based on how the RLDS data is actually serialized
+        import tensorflow_datasets as tfds
 
-        self.logger.error("=" * 60)
-        self.logger.error("ERROR: load_rlds_episodes() not implemented!")
-        self.logger.error("=" * 60)
-        self.logger.error("To complete this converter, you need to:")
-        self.logger.error("1. Install tensorflow and tensorflow-datasets")
-        self.logger.error("2. Register the Galaxea RLDS dataset with tfds")
-        self.logger.error("3. Or implement custom TFRecord parsing")
-        self.logger.error("")
-        self.logger.error("Example code:")
-        self.logger.error("")
-        self.logger.error("import tensorflow_datasets as tfds")
-        self.logger.error("builder = tfds.builder_from_directory(str(self.config.rlds_path.parent))")
-        self.logger.error("ds = builder.as_dataset(split='train')")
-        self.logger.error("")
-        self.logger.error("For more info, see:")
-        self.logger.error("https://www.tensorflow.org/datasets/overview")
-        self.logger.error("=" * 60)
+        self.logger.info("Loading RLDS dataset with tensorflow_datasets...")
 
-        raise NotImplementedError(
-            "RLDS data loading not implemented. "
-            "Please implement load_rlds_episodes() function "
-            "or use tensorflow_datasets to load the data."
-        )
+        # The RLDS path structure is: .../sample_r1_lite/1.0.0/
+        # We need to extract the dataset name from the path
+        dataset_name = self.config.rlds_path.parent.name  # e.g., "sample_r1_lite"
+        data_dir = str(self.config.rlds_path.parent.parent)  # e.g., ".../rlds"
+
+        self.logger.info(f"Dataset name: {dataset_name}")
+        self.logger.info(f"Data directory: {data_dir}")
+
+        try:
+            # Load dataset using tfds
+            ds = tfds.load(dataset_name, split='train', data_dir=data_dir)
+            self.logger.info("✓ Successfully loaded RLDS dataset")
+        except Exception as e:
+            self.logger.error(f"Failed to load RLDS dataset: {e}")
+            self.logger.error("Make sure tensorflow-datasets is installed and the dataset is properly formatted")
+            raise
+
+        # Convert TensorFlow dataset to list of episodes
+        episodes = []
+        episode_count = 0
+
+        self.logger.info("Converting episodes...")
+
+        for episode in tqdm(ds, desc="Loading episodes"):
+            steps = []
+
+            # Extract each step in the episode
+            for step in episode['steps']:
+                step_dict = {
+                    'observation': {
+                        'image_camera_head': step['observation']['image_camera_head'].numpy(),
+                        'image_camera_wrist_left': step['observation']['image_camera_wrist_left'].numpy(),
+                        'image_camera_wrist_right': step['observation']['image_camera_wrist_right'].numpy(),
+                        'joint_position_arm_left': step['observation']['joint_position_arm_left'].numpy(),
+                        'joint_position_arm_right': step['observation']['joint_position_arm_right'].numpy(),
+                        'joint_position_torso': step['observation']['joint_position_torso'].numpy(),
+                        'gripper_state_left': step['observation']['gripper_state_left'].numpy(),
+                        'gripper_state_right': step['observation']['gripper_state_right'].numpy(),
+                        'base_velocity': step['observation']['base_velocity'].numpy(),
+                        'last_action': step['observation']['last_action'].numpy(),
+                    },
+                    'action': step['action'].numpy(),
+                    'language_instruction': step['language_instruction'].numpy().decode('utf-8'),
+                    'is_first': step['is_first'].numpy(),
+                    'is_last': step['is_last'].numpy(),
+                }
+                steps.append(step_dict)
+
+            episodes.append(steps)
+            episode_count += 1
+
+            # Limit number of episodes if specified
+            if self.config.max_episodes and episode_count >= self.config.max_episodes:
+                self.logger.info(f"Reached max episodes limit: {self.config.max_episodes}")
+                break
+
+        self.logger.info(f"Loaded {len(episodes)} episodes")
+        return episodes
 
 
 # ============================================================================
@@ -481,6 +563,8 @@ def parse_args():
                        help="Robot type identifier (default: Galaxea-R1)")
     parser.add_argument("--video-encoding", action="store_true", default=True,
                        help="Enable video encoding (default: True)")
+    parser.add_argument("--no-video-encoding", dest="video_encoding", action="store_false",
+                       help="Disable video encoding")
     parser.add_argument("--nproc", type=int, default=2,
                        help="Number of processes for video encoding (default: 2)")
     parser.add_argument("--nthreads", type=int, default=2,

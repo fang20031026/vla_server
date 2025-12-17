@@ -1062,7 +1062,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
                 if video_path.is_file():
                     # Skip if video is already encoded. Could be the case when resuming data recording.
                     continue
-                encode_video_frames_no_save(episode_buffer[key], video_path, self.fps, overwrite=True, vcodec='hevc_nvenc')
+                encode_video_frames_no_save(episode_buffer[key], video_path, self.fps, overwrite=True, vcodec='libx264')
 
             for key in self.meta.video_keys:
                 episode_buffer[key] = video_paths[key]
