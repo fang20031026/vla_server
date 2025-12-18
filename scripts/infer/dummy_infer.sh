@@ -10,8 +10,8 @@ conda activate $CONDA_ENV
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_ROOT=$(cd "${SCRIPT_DIR}/../.." && pwd)
 
-CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/pi05_base_bfloat16_debug}
-CONFIG_PATH=${CONFIG_PATH:-${PROJECT_ROOT}/configs/train_ksy/pi05_playblock_cfg.yaml}
+CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/pi05/pi05_fold_clothes_coarse_1216/checkpoint-20000}
+CONFIG_PATH=${CONFIG_PATH:-${PROJECT_ROOT}/configs/train_ksy/pi05_fold_clothes_coarse_1216.yaml}
 ATTN_IMPL=${ATTN_IMPL:-eager}
 TORCH_DTYPE=${TORCH_DTYPE:-bfloat16}
 REQUESTED_SAMPLES=${REQUESTED_SAMPLES:-10}

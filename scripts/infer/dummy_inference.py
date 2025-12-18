@@ -366,9 +366,6 @@ def main():
     ):
         raw_state, raw_actions, dataset_name, batch = sample
 
-        import ipdb;ipdb.set_trace()
-        
-
         if step >= num_iterations:
             break
         pred = model.infer_batch(batch, raw_state, dataset_name)["actions"]

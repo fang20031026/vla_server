@@ -151,6 +151,7 @@ class VlaDataset(Dataset):
                     eval_repo_id_list.append(folder)
                     eval_episodes_dict[folder] = eval_choice
                     logging.info(f"[data set {idx}]: train episodes: {len(train_choice)}, eval episodes: {len(eval_choice)}")
+                    logging.info(f"[data set {idx}]: eval episode ids: {eval_choice}")
 
             # 2. create multi lerobot dataset
             delta_timestamps = {}

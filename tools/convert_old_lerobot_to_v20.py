@@ -359,18 +359,13 @@ class OldToV20Converter:
         # Check if output already exists
         if output_dataset_path.exists():
             self.logger.warning(f"Output dataset already exists: {output_dataset_path}")
-            user_input = input("Delete existing dataset? (y/n): ")
-            if user_input.lower() == 'y':
-                self.logger.info("Deleting existing dataset...")
-                shutil.rmtree(output_dataset_path)
-            else:
-                self.logger.error("Conversion aborted by user")
-                sys.exit(1)
+            self.logger.info("Deleting existing dataset...")
+            shutil.rmtree(output_dataset_path)
 
         dataset = LeRobotDataset.create(
             repo_id=self.config.dataset_name,
             fps=self.config.fps,
-            root=self.config.output_path,
+            root=output_dataset_path,  # Pass full dataset path, not parent directory
             robot_type=self.config.robot_type,
             features=features,
         )
