@@ -9,6 +9,7 @@ model_kwargs:
   chunk_size: 32
   denoise_num_steps: 10
   num_image_inputs: 3
+  vit_spatial_downsample: true
   dtype: "bfloat16"
 
 processor_kwargs:

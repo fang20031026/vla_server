@@ -53,7 +53,15 @@ def create_processor(model_type: str, **kwargs):
 if is_torch_xla_available():
     import torch_xla.core.xla_model as xm
 
-class VlaTrainer(Trainer):
+class RobotTrainer(Trainer):
+    """Custom trainer for robot learning models.
+
+    Extends HuggingFace Trainer to support:
+    - Extra metrics tracking and logging from model outputs
+    - Custom loss computation with metric accumulation
+    - Enhanced evaluation loop with additional metrics
+    - Support for VA, VLA, RM, and RL model types
+    """
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Initialize dict to accumulate extra_metrics during training

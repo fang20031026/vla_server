@@ -558,7 +558,7 @@ class BaseProcessor:
             key = stats_path.parent.name  # dataset folder name
             raw_stats = _normalize.deserialize_json(stats_path.read_text())
             normalization_stats[key] = self._sanitize_norm_stats(raw_stats)
-            logging.info(f"Loaded normalization stats for dataset {key}:\n {_normalize.serialize_json(normalization_stats[key])}")
+            # logging.info(f"Loaded normalization stats for dataset {key}:\n {_normalize.serialize_json(normalization_stats[key])}")
 
         return normalization_stats
 

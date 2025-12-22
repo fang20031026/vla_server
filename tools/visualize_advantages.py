@@ -39,8 +39,25 @@ class Args:
     episode_indices: List[int] = dataclasses.field(default_factory=list)
 
 
-def get_random_episodes(dataset_path, repo_id, num_episodes, lerobot_version='v16'):
-    """Get random episode indices from a dataset."""
+def get_train_eval_episodes(dataset_path, repo_id, train_ratio, num_train_episodes, seed, lerobot_version='v16'):
+    """Get train and eval episode indices from a dataset.
+
+    This function replicates the exact train/eval split logic from src/datasets/dataset.py
+    to ensure consistency with the training data split.
+
+    Args:
+        dataset_path: Path to the dataset
+        repo_id: Repository ID
+        train_ratio: Ratio of episodes to use for training (e.g., 0.95)
+        num_train_episodes: Number of training episodes to sample for visualization
+        seed: Random seed for reproducible splits (must match training seed)
+        lerobot_version: LeRobot version
+
+    Returns:
+        Tuple of (train_episodes, eval_episodes) where:
+        - train_episodes: sampled training episodes (up to num_train_episodes)
+        - eval_episodes: all evaluation episodes
+    """
     lerobot_module = _resolve_lerobot_dataset(lerobot_version)
     dataset_meta = lerobot_module.LeRobotDatasetMetadata(
         "lerobot_dataset",
@@ -48,13 +65,28 @@ def get_random_episodes(dataset_path, repo_id, num_episodes, lerobot_version='v1
         local_files_only=True
     )
 
-    total_episodes = dataset_meta.total_episodes
-    if num_episodes >= total_episodes:
-        return list(range(total_episodes))
+    epi_num = dataset_meta.total_episodes
 
-    # Random sample
-    rng = np.random.RandomState(42)
-    return rng.choice(total_episodes, size=num_episodes, replace=False).tolist()
+    # Replicate the exact split logic from dataset.py
+    rng = np.random.RandomState(seed)
+    total_result = np.arange(epi_num)
+    train_choice_idx = rng.choice(epi_num, int(epi_num * train_ratio), replace=False)
+    eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
+    train_choice = np.sort(total_result[train_choice_idx]).tolist()
+    eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
+
+    # Sample training episodes for visualization
+    if num_train_episodes >= len(train_choice):
+        train_episodes = train_choice
+    else:
+        # Use a different seed for sampling visualization episodes to avoid correlation
+        vis_rng = np.random.RandomState(seed + 1000)
+        train_episodes = vis_rng.choice(train_choice, size=num_train_episodes, replace=False).tolist()
+
+    # Use all eval episodes for visualization
+    eval_episodes = eval_choice
+
+    return train_episodes, eval_episodes
 
 
 def load_advantages_from_parquet(dataset_path, repo_id, episode_idx, chunks_size=1000):
@@ -332,6 +364,10 @@ def main(args: Args) -> None:
     parser = HfArgumentParser((DataArguments, ModelArguments, CustomTrainingArguments))
     data_args, _, _ = parser.parse_dict(cfgs)
 
+    # Extract seed from config (default to 42 if not specified)
+    seed = cfgs.get('seed', 42)
+    logging.info(f"Using seed {seed} for train/eval split (must match training seed)")
+
     # Process each dataset
     for robot_dataset in data_args.robot_datasets:
         dataset_name = robot_dataset['dataset_name']
@@ -341,30 +377,40 @@ def main(args: Args) -> None:
         logging.info(f"Processing dataset: {dataset_name}")
         logging.info(f"{'='*60}")
 
-        # Extract repo_id_list from nested format
+        # Extract repo_id_list and train_ratios from nested format
         repo_id_list = []
+        train_ratios = []
         for item in robot_dataset['repo_id_list']:
             if isinstance(item, list):
                 repo_id_list.append(item[0])
+                train_ratios.append(item[1])
             else:
                 repo_id_list.append(item)
+                train_ratios.append(1.0)
 
-        for repo_id in repo_id_list:
+        for idx, repo_id in enumerate(repo_id_list):
             logging.info(f"\nRepository: {repo_id}")
+            train_ratio = train_ratios[idx]
 
             # Get episode indices
             dataset_path = dataset_root
             if args.episode_indices:
-                episode_indices = args.episode_indices
-                logging.info(f"Using specified episodes: {episode_indices}")
+                # If user specified episodes, use them for both train and eval
+                train_episodes = args.episode_indices
+                eval_episodes = []
+                logging.info(f"Using specified episodes: {train_episodes}")
             else:
-                episode_indices = get_random_episodes(
+                # Get train and eval episodes using the same split as training
+                train_episodes, eval_episodes = get_train_eval_episodes(
                     dataset_path,
                     repo_id,
+                    train_ratio,
                     args.num_trajectories,
+                    seed,
                     robot_dataset['lerobot_version']
                 )
-                logging.info(f"Randomly selected episodes: {episode_indices}")
+                logging.info(f"Train episodes: {len(train_episodes)} total, visualizing {len(train_episodes)} episodes")
+                logging.info(f"Eval episodes: {len(eval_episodes)} total, visualizing ALL episodes")
 
             # Load dataset metadata
             lerobot_module = _resolve_lerobot_dataset(robot_dataset['lerobot_version'])
@@ -401,57 +447,110 @@ def main(args: Args) -> None:
             logging.info(f"Using camera key: {head_camera_key}")
 
             # Create subfolder for this repo_id
-            repo_output_dir = output_dir / dataset_name / repo_id.replace('/', '_')
-            repo_output_dir.mkdir(parents=True, exist_ok=True)
+            # Extract first two parts: "0827_Fold_clothes_s1_19/lerobot_so3_data_30hz" -> "0827_Fold_clothes_s1_19"
+            repo_parts = repo_id.split('/')
+            if len(repo_parts) >= 1:
+                repo_folder_name = repo_parts[0]
+            else:
+                repo_folder_name = repo_id.replace('/', '_')
 
-            logging.info(f"Saving videos to: {repo_output_dir}")
+            # Process train episodes
+            if len(train_episodes) > 0:
+                train_output_dir = output_dir / dataset_name / repo_folder_name / "train"
+                train_output_dir.mkdir(parents=True, exist_ok=True)
+                logging.info(f"\nProcessing TRAIN episodes, saving to: {train_output_dir}")
 
-            # Process each episode
-            for episode_idx in episode_indices:
-                try:
-                    logging.info(f"\nProcessing episode {episode_idx}...")
+                for episode_idx in train_episodes:
+                    try:
+                        logging.info(f"  Processing train episode {episode_idx}...")
 
-                    # Load advantages from parquet
-                    advantages = load_advantages_from_parquet(
-                        dataset_path,
-                        repo_id,
-                        episode_idx,
-                        chunks_size=1000
-                    )
-
-                    # Load images from video
-                    images = load_images_from_video(
-                        dataset_path,
-                        repo_id,
-                        episode_idx,
-                        head_camera_key,
-                        chunks_size=1000
-                    )
-
-                    if images is None:
-                        logging.warning(f"Skipping episode {episode_idx}: no video found")
-                        continue
-
-                    if len(images) != len(advantages):
-                        logging.warning(
-                            f"Skipping episode {episode_idx}: "
-                            f"frame count mismatch (images: {len(images)}, advantages: {len(advantages)})"
+                        # Load advantages from parquet
+                        advantages = load_advantages_from_parquet(
+                            dataset_path,
+                            repo_id,
+                            episode_idx,
+                            chunks_size=1000
                         )
+
+                        # Load images from video
+                        images = load_images_from_video(
+                            dataset_path,
+                            repo_id,
+                            episode_idx,
+                            head_camera_key,
+                            chunks_size=1000
+                        )
+
+                        if images is None:
+                            logging.warning(f"Skipping episode {episode_idx}: no video found")
+                            continue
+
+                        if len(images) != len(advantages):
+                            logging.warning(
+                                f"Skipping episode {episode_idx}: "
+                                f"frame count mismatch (images: {len(images)}, advantages: {len(advantages)})"
+                            )
+                            continue
+
+                        # Create output video
+                        output_video_path = train_output_dir / f"episode_{episode_idx:04d}.mp4"
+                        create_video_with_advantages(images, advantages, output_video_path, fps=args.fps)
+
+                        # Log statistics
+                        logging.info(f"    Frames: {len(images)}, Advantage range: [{min(advantages):.4f}, {max(advantages):.4f}], Mean: {np.mean(advantages):.4f}")
+
+                    except Exception as e:
+                        logging.error(f"Error processing train episode {episode_idx}: {e}")
                         continue
 
-                    # Create output video
-                    output_video_path = repo_output_dir / f"episode_{episode_idx:04d}.mp4"
-                    create_video_with_advantages(images, advantages, output_video_path, fps=args.fps)
+            # Process eval episodes
+            if len(eval_episodes) > 0:
+                eval_output_dir = output_dir / dataset_name / repo_folder_name / "eval"
+                eval_output_dir.mkdir(parents=True, exist_ok=True)
+                logging.info(f"\nProcessing EVAL episodes (ALL {len(eval_episodes)} episodes), saving to: {eval_output_dir}")
 
-                    # Log statistics
-                    logging.info(f"Episode {episode_idx} statistics:")
-                    logging.info(f"  Frames: {len(images)}")
-                    logging.info(f"  Advantage range: [{min(advantages):.4f}, {max(advantages):.4f}]")
-                    logging.info(f"  Mean advantage: {np.mean(advantages):.4f}")
+                for episode_idx in eval_episodes:
+                    try:
+                        logging.info(f"  Processing eval episode {episode_idx}...")
 
-                except Exception as e:
-                    logging.error(f"Error processing episode {episode_idx}: {e}")
-                    continue
+                        # Load advantages from parquet
+                        advantages = load_advantages_from_parquet(
+                            dataset_path,
+                            repo_id,
+                            episode_idx,
+                            chunks_size=1000
+                        )
+
+                        # Load images from video
+                        images = load_images_from_video(
+                            dataset_path,
+                            repo_id,
+                            episode_idx,
+                            head_camera_key,
+                            chunks_size=1000
+                        )
+
+                        if images is None:
+                            logging.warning(f"Skipping episode {episode_idx}: no video found")
+                            continue
+
+                        if len(images) != len(advantages):
+                            logging.warning(
+                                f"Skipping episode {episode_idx}: "
+                                f"frame count mismatch (images: {len(images)}, advantages: {len(advantages)})"
+                            )
+                            continue
+
+                        # Create output video
+                        output_video_path = eval_output_dir / f"episode_{episode_idx:04d}.mp4"
+                        create_video_with_advantages(images, advantages, output_video_path, fps=args.fps)
+
+                        # Log statistics
+                        logging.info(f"    Frames: {len(images)}, Advantage range: [{min(advantages):.4f}, {max(advantages):.4f}], Mean: {np.mean(advantages):.4f}")
+
+                    except Exception as e:
+                        logging.error(f"Error processing eval episode {episode_idx}: {e}")
+                        continue
 
     logging.info(f"\nAll videos saved to {output_dir}")
     logging.info("Done! Videos saved to " + str(output_dir))

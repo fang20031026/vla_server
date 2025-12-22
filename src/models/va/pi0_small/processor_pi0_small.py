@@ -22,7 +22,7 @@ from transformers import (
     ProcessorMixin
 )
 
-from src.trainer.vla_trainer import register_processor
+from src.trainer.trainer import register_processor
 from src.utils.BaseProcessor import BaseProcessor
 from src.utils.normalize import save
 
@@ -199,7 +199,7 @@ class Pi0SmallProcessor(ProcessorMixin, BaseProcessor):
         user_overrides = {k: v for k, v in kwargs.items() if k in allowed_override_keys}
         init_config.update(user_overrides)
 
-        return cls(tokenizer=tokenizer, **init_config)
+        return cls(**init_config)
 
     # ---------- Transform pipelines ----------
     def build_input_transforms(self) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
@@ -318,7 +318,6 @@ class Pi0SmallProcessor(ProcessorMixin, BaseProcessor):
         """Pack a list of raw instances into a BatchFeature for the model."""
         if not instances:
             raise ValueError("Pi0SmallProcessor.__call__ received an empty instances list.")
-        import ipdb; ipdb.set_trace()
         state_key = self.key_mapping["state"]
         actions_key = self.key_mapping.get("actions")
         # Build reversible mapping for image keys

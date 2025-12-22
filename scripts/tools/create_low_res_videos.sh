@@ -59,9 +59,9 @@ HEIGHT="${2:-224}"
 WIDTH="${3:-224}"
 
 # Optional: Parallel workers (default: auto-detect)
-WORKERS="${4:-16}"
+WORKERS="${4:-32}"
 # Optional: FFmpeg threads per worker (default: 2)
-FFMPEG_THREADS="${5:-2}"
+FFMPEG_THREADS="${5:-10}"
 
 echo "Processing datasets from config: $CONFIG_PATH"
 echo "Target resolution: ${HEIGHT}x${WIDTH}"

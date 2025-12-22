@@ -1,5 +1,4 @@
 import math
-import timm
 import einops
 import torch
 import torch.nn as nn
@@ -83,32 +82,71 @@ def lecun_normal_(tensor: torch.Tensor):
 
 
 class ViTEncoder(nn.Module):
-    def __init__(self, drop_rate: float, attn_drop_rate: float, remove_cls_token: bool = True):
+    def __init__(
+        self,
+        drop_rate: float,
+        attn_drop_rate: float,
+        vit_model_name: str = "facebook/dinov2-small",
+        vit_use_pretrained: bool = True,
+        remove_cls_token: bool = True,
+        spatial_downsample: bool = False,
+        downsample_factor: int = 2,
+    ):
         super().__init__()
         self.remove_cls_token = remove_cls_token
-        self.vit = timm.create_model(
-            # 'vit_small_r26_s32_224.augreg_in21k_ft_in1k',
-            'vit_small_r26_s32_224.augreg_in21k',
-            drop_rate=drop_rate,       # 全连接层
-            attn_drop_rate=attn_drop_rate,  # Attention 
-            # drop_path_rate=0.1   # Stochastic depth
-            pretrained=False,
-            num_classes=0,
-            global_pool=''
-        )
+        self.spatial_downsample = spatial_downsample
+        self.downsample_factor = downsample_factor
 
-        with torch.no_grad():
-            dummy = torch.zeros(1, 3, 224, 224)  # 构造一个 dummy 输入
-            out = self.vit.forward_features(dummy) 
-            self.out_channels = out.shape[-1]
+        # Use HuggingFace Transformers instead of timm
+        if vit_use_pretrained:
+            self.vit = AutoModel.from_pretrained(
+                vit_model_name,
+                hidden_dropout_prob=drop_rate,
+                attention_probs_dropout_prob=attn_drop_rate,
+            )
+        else:
+            # Load without pretrained weights
+            config = AutoConfig.from_pretrained(vit_model_name)
+            config.hidden_dropout_prob = drop_rate
+            config.attention_probs_dropout_prob = attn_drop_rate
+            self.vit = AutoModel.from_config(config)
+
+        self.out_channels = self.vit.config.hidden_size
+
+        # Optional spatial downsampling to reduce sequence length
+        if self.spatial_downsample:
+            self.downsample_pool = nn.AvgPool2d(
+                kernel_size=downsample_factor,
+                stride=downsample_factor
+            )
 
     def forward(self, x):
+        # HuggingFace ViT expects input in [0, 1] range
         x = (x + 1.0) / 2.0
-        tokens = self.vit.forward_features(x)  # [B, 1+N, E]
+
+        outputs = self.vit(pixel_values=x)
+        tokens = outputs.last_hidden_state  # [B, 1+N, E]
+
         if self.remove_cls_token:
-            tokens = tokens[:, 1:]
-        
-        return tokens   # [B, N, E]
+            tokens = tokens[:, 1:]  # Remove CLS token, [B, N, E]
+
+        # Apply spatial downsampling if enabled
+        if self.spatial_downsample:
+            B, N, E = tokens.shape
+            # Calculate spatial dimensions from number of tokens
+            H = W = int(N ** 0.5)
+
+            # Reshape to spatial grid: [B, N, E] -> [B, E, H, W]
+            tokens = tokens.reshape(B, H, W, E).permute(0, 3, 1, 2)
+
+            # Apply pooling: [B, E, H, W] -> [B, E, H//factor, W//factor]
+            tokens = self.downsample_pool(tokens)
+
+            # Reshape back to sequence: [B, E, H', W'] -> [B, N', E]
+            _, _, H_new, W_new = tokens.shape
+            tokens = tokens.permute(0, 2, 3, 1).reshape(B, H_new * W_new, E)
+
+        return tokens   # [B, N, E] or [B, N', E] if downsampled
 
 
 
@@ -116,7 +154,7 @@ class ViTEncoder(nn.Module):
 class TokenSequence:
     tokens: torch.Tensor   # (b, seq, emb)
     pos: torch.Tensor      # (b, seq, emb) or (seq, emb)
-    mask: torch.Tensor | None = None  # (b, seq) or None
+    mask: Optional[torch.Tensor] = None  # (b, seq) or None
 
     def __len__(self):
         return self.tokens.shape[1]
@@ -206,15 +244,6 @@ class AttentionBlock(nn.Module):
         if self.normalize_qk:
             q = F.layer_norm(q, (q.size(-1),), weight=self.qn_weight, bias=None) 
             k = F.layer_norm(k, (k.size(-1),), weight=self.kn_weight, bias=None) 
-
-            # def rms_norm(x, weight, eps=LN_EPS):
-            #     # x: (..., d)
-            #     var = x.pow(2).mean(dim=-1, keepdim=True)
-            #     x = x * torch.rsqrt(var + eps)
-            #     return weight * x
-
-            # q = rms_norm(q, self.qn_weight)
-            # k = rms_norm(k, self.kn_weight)
 
         # ---- 计算注意力 logits ----
         logits = torch.matmul(q, k.transpose(-2, -1)) / self.scale
@@ -617,8 +646,6 @@ class TransformerDecoder(nn.Module):
         b, seq, _ = x.tokens.shape
         orig_pos = x.pos.clone()
 
-        mid_feature = []
-
         # ------------------ Self-Attention PosEmb ------------------
         if self.self_attn_posemb_strategy == "ADD_AT_BEGINNING":
             x.tokens = x.tokens + x.pos
@@ -640,7 +667,6 @@ class TransformerDecoder(nn.Module):
                 xattn_cond=xattn_cond,
                 adaln_cond=adaln_cond,
             )
-            mid_feature.append(tokens)
 
         # ---------------- Final AdaLN ----------------
         tokens = self.final_norm(tokens, cond=adaln_cond)
@@ -648,30 +674,33 @@ class TransformerDecoder(nn.Module):
         # ---------------- Restore orig pos ----------------
         out = TokenSequence(tokens=tokens, pos=orig_pos, mask=mask)
 
-        return out, mid_feature
+        return out
 
 # ------------------------------------------------------------------- DIT ----------------------------------------------------------------------  
 class Encoder(nn.Module):
     def __init__(
-        self, 
-        variant: str, 
-        state_dim: int, 
-        state_split_dims: tuple, 
+        self,
+        variant: str,
+        state_dim: int,
+        state_split_dims: tuple,
         state_split: bool,
         drop_rate: float,
         attn_drop_rate: float,
         num_image_inputs: int,
+        vit_model_name: str = "facebook/dinov2-small",
+        vit_use_pretrained: bool = True,
+        vit_spatial_downsample: bool = False,
+        vit_downsample_factor: int = 2,
     ):
         super().__init__()
-        
-        # TODO get from config
+
         self.state_dim = state_dim
         self.state_split_dims = state_split_dims
         self.state_split= state_split
         self.num_image_inputs = num_image_inputs
         self.transformer, self.embed_dim = get_variant(variant, encoder=True)
-        
-        # img 
+
+        # Image encoders
         self.backbones = nn.ModuleDict()
         self.projs = nn.ModuleDict()
         self.posembs = nn.ParameterDict()
@@ -680,9 +709,13 @@ class Encoder(nn.Module):
         for i in range(self.num_image_inputs):
             key = f"image_{i}"
             self.backbones[key] = ViTEncoder(
-                drop_rate=drop_rate, 
-                attn_drop_rate=attn_drop_rate
-            )  
+                drop_rate=drop_rate,
+                attn_drop_rate=attn_drop_rate,
+                vit_model_name=vit_model_name,
+                vit_use_pretrained=vit_use_pretrained,
+                spatial_downsample=vit_spatial_downsample,
+                downsample_factor=vit_downsample_factor,
+            )
 
             backbone_dim = self.backbones[key].out_channels
             self.projs[key] = nn.Linear(backbone_dim, self.embed_dim)
@@ -691,10 +724,15 @@ class Encoder(nn.Module):
             lecun_normal_(self.projs[key].weight)
             nn.init.zeros_(self.projs[key].bias)
 
-        # 状态投影
+        # State projection
         if self.state_split:
-            self.state_proj = nn.ModuleList([nn.Linear(d, self.embed_dim) for d in self.state_dims])
-            self.state_pos = nn.ParameterList([nn.Parameter(torch.randn(self.embed_dim)) for _ in self.state_dims])
+            self.state_proj = nn.ModuleList([nn.Linear(d, self.embed_dim) for d in self.state_split_dims])
+            self.state_pos = nn.ParameterList([nn.Parameter(torch.randn(self.embed_dim) * 0.02) for _ in self.state_split_dims])
+
+            # Initialize weights for each projection
+            for proj in self.state_proj:
+                lecun_normal_(proj.weight)
+                nn.init.zeros_(proj.bias)
         else:
             self.state_proj = nn.Linear(self.state_dim, self.embed_dim)
             self.state_pos = nn.Parameter(torch.randn(self.embed_dim) * 0.02)
@@ -728,7 +766,7 @@ class Encoder(nn.Module):
 
         if self.state_split:
             start = 0
-            for idx, d in enumerate(self.state_dims):
+            for idx, d in enumerate(self.state_split_dims):
                 end = start + d
                 s = state[:, start:end]
                 st = self.state_proj[idx](s).unsqueeze(1)  # (B,1,D)
@@ -805,11 +843,11 @@ class Decoder(nn.Module):
         time_emb = self.time_mlp_out(time_emb)              # [B, D]
 
         # infer
-        output_tokens, mid_feature = self.transformer(tokens, xattn_cond=cond_tokens, adaln_cond=time_emb)
+        output_tokens = self.transformer(tokens, xattn_cond=cond_tokens, adaln_cond=time_emb)
 
         pred = self.out_proj(output_tokens.tokens)
 
-        return pred, mid_feature
+        return pred
 
 
 def sample_beta(alpha, beta, bsize, device):
@@ -843,12 +881,16 @@ class Pi0SmallModel(PreTrainedModel):
 
         self.encoder = Encoder(
             variant=config.variant,
-            state_dim=config.max_state_dim, 
-            state_split_dims=config.state_split_dims, 
+            state_dim=config.max_state_dim,
+            state_split_dims=config.state_split_dims,
             state_split=config.state_split,
-            drop_rate=config.drop_rate, 
+            drop_rate=config.drop_rate,
             attn_drop_rate=config.attn_drop_rate,
             num_image_inputs=config.num_image_inputs,
+            vit_model_name=config.vit_model_name,
+            vit_use_pretrained=config.vit_use_pretrained,
+            vit_spatial_downsample=config.vit_spatial_downsample,
+            vit_downsample_factor=config.vit_downsample_factor,
         )
 
         self.decoder = Decoder(
@@ -897,7 +939,7 @@ class Pi0SmallModel(PreTrainedModel):
 
         cond_tokens = self.encoder(images, image_masks, state)
 
-        v_t, mid_feature = self.decoder(x_t, time, cond_tokens=cond_tokens)
+        v_t = self.decoder(x_t, time, cond_tokens=cond_tokens)
 
         loss = F.mse_loss(u_t, v_t, reduction="mean")
 
@@ -923,14 +965,14 @@ class Pi0SmallModel(PreTrainedModel):
 
         cond_tokens = self.encoder(images, image_masks, state)
 
-        dt = -1.0 / self.config.denoising_num_steps
+        dt = -1.0 / self.config.denoise_num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise
         time = torch.tensor(1.0, dtype=torch.float32, device=device)
         while time >= -dt / 2:
             expanded_time = time.expand(bsize)
-            v_t, mid_feature = self.decoder(x_t, expanded_time, cond_tokens)
+            v_t = self.decoder(x_t, expanded_time, cond_tokens)
 
             # Euler step
             x_t += dt * v_t

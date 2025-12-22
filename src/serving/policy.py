@@ -1,18 +1,15 @@
-import json
 import os
 import logging
 import random
 import numpy as np
 import torch
-import time
 import abc
-import safetensors.torch
+from peft import PeftModel
 from src.models import ensure_model_registered
 from pathlib import Path
 from typing import Any, Dict
 
-from transformers import AutoModel, AutoProcessor, AutoConfig
-from src.trainer.vla_trainer import create_processor
+from transformers import AutoModel, AutoProcessor
 
 _DEFAULT_KEY_MAPPING: dict = {
     "images": {
@@ -137,7 +134,47 @@ def create_trained_policy(
 ):
     logging.info("Loading model...")
     ensure_model_registered(checkpoint_dir)
-    try:
+
+    # Check if this is a LoRA checkpoint
+    checkpoint_path = Path(checkpoint_dir)
+    adapter_config_path = checkpoint_path / "adapter_config.json"
+
+    if adapter_config_path.exists():
+        # This is a LoRA checkpoint - load with PEFT
+        logging.info("Detected LoRA checkpoint, loading with PEFT...")
+
+        # Load base model from ../base_model (relative to checkpoint)
+        base_model_path = checkpoint_path.parent / "base_model"
+        if not base_model_path.exists():
+            raise FileNotFoundError(
+                f"Base model not found at: {base_model_path}\n"
+                f"When using LoRA checkpoints, base model should be saved at output_dir/base_model"
+            )
+        ensure_model_registered(base_model_path)
+        logging.info(f"Loading base model from: {base_model_path}")
+        base_model = AutoModel.from_pretrained(
+            str(base_model_path),
+            trust_remote_code=True,
+            attn_implementation=attn_implementation,
+            torch_dtype=torch_dtype,
+            local_files_only=True,
+            device_map="auto",
+        )
+
+        # Load LoRA adapter
+        logging.info(f"Loading LoRA adapter from: {checkpoint_dir}")
+        model = PeftModel.from_pretrained(
+            base_model,
+            checkpoint_dir,
+            is_trainable=False  # Inference mode
+        )
+
+        # Merge LoRA weights into base model for faster inference
+        logging.info("Merging LoRA weights into base model...")
+        model = model.merge_and_unload()
+        logging.info("LoRA checkpoint loaded and merged successfully")
+    else:
+        # Regular full model checkpoint
         model = AutoModel.from_pretrained(
             checkpoint_dir,
             trust_remote_code=True,
@@ -146,19 +183,8 @@ def create_trained_policy(
             local_files_only=True, # only load the model from the local files
             device_map="auto",
         )
-    except Exception:
-        config = AutoConfig.from_pretrained(
-            checkpoint_dir,
-            trust_remote_code=True,
-        )
-        model = AutoModel.from_config(
-            config,
-            attn_implementation=attn_implementation,
-        ).cuda()
-        safetensors.torch.load_model(model, os.path.join(checkpoint_dir, "model.safetensors"), strict=True,device ='cuda')
-        model.to(getattr(torch, torch_dtype))
 
-    logging.info(f"Creating processor...")
+    logging.info(f"Loading processor...")
     processor_args: Dict[str, Any] = {}
     processor_args["phase"] = "eval"
     # Override key_mapping if provided as parameter
@@ -166,12 +192,9 @@ def create_trained_policy(
         processor_args["key_mapping"] = key_mapping
     else:
         processor_args["key_mapping"] = _DEFAULT_KEY_MAPPING
-
     logging.info(f"Using key_mapping: {processor_args['key_mapping']}")
-    
     processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
 
-    # processor = create_processor(model_type=model.config.model_type, **processor_args)
     return Policy(
         model,
         processor,

@@ -7,7 +7,7 @@ import numpy as np
 import dataclasses
 import pyarrow as pa
 import pyarrow.parquet as pq
-
+from peft import PeftModel
 from pathlib import Path
 from tqdm import tqdm
 from typing import List
@@ -326,14 +326,52 @@ def main(args: Args) -> None:
         torch_dtype = torch.float32
         logging.info("Using float32 for non-flash attention")
 
-    model = Pi06ValueModel.from_pretrained(
-        checkpoint_dir,
-        device_map="auto",
-        torch_dtype=torch_dtype,
-        attn_implementation=args.attn_implementation,
-    )
+    # Check if checkpoint is LoRA
+    checkpoint_path = Path(checkpoint_dir)
+    adapter_config_path = checkpoint_path / "adapter_config.json"
 
-    logging.info(f"Creating processor...")
+    if adapter_config_path.exists():
+        logging.info("Detected LoRA checkpoint for value model")
+
+        # Load base model from ../base_model (relative to checkpoint)
+        base_model_path = checkpoint_path.parent / "base_model"
+
+        if not base_model_path.exists():
+            raise FileNotFoundError(
+                f"Base model not found at: {base_model_path}\n"
+                f"When using LoRA checkpoints, base model should be saved at output_dir/base_model"
+            )
+
+        logging.info(f"Loading base value model from {base_model_path}")
+        model = Pi06ValueModel.from_pretrained(
+            str(base_model_path),
+            device_map="auto",
+            torch_dtype=torch_dtype,
+            attn_implementation=args.attn_implementation,
+        )
+
+        # Load LoRA adapter
+        logging.info(f"Loading LoRA adapter from {checkpoint_path}")
+        model = PeftModel.from_pretrained(
+            model,
+            str(checkpoint_path),
+            is_trainable=False
+        )
+
+        # Merge for inference
+        logging.info("Merging LoRA weights...")
+        model = model.merge_and_unload()
+        logging.info("LoRA value model loaded and merged")
+    else:
+        # Regular checkpoint
+        model = Pi06ValueModel.from_pretrained(
+            checkpoint_dir,
+            device_map="auto",
+            torch_dtype=torch_dtype,
+            attn_implementation=args.attn_implementation,
+        )
+
+    logging.info(f"Loading processor...")
     processor_args: Dict[str, Any] = {}
     processor_args["phase"] = "eval"
     processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)

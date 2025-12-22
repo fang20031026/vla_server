@@ -23,7 +23,7 @@ from transformers import (
     ProcessorMixin
 )
 
-from src.trainer.vla_trainer import register_processor
+from src.trainer.trainer import register_processor
 from src.utils.BaseProcessor import BaseProcessor
 from src.utils.normalize import save
 
