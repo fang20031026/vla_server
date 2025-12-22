@@ -7,12 +7,54 @@ from pathlib import Path
 from tqdm import tqdm
 from concurrent.futures import ThreadPoolExecutor
 import jsonlines
+from datetime import datetime
+
+def collect_source_datasets(dataset_dir):
+    """
+    Recursively collect source dataset names.
+    If a dataset has a merge_info.json, extract its source datasets.
+    Otherwise, use the dataset directory name.
+    """
+    dataset_path = Path(dataset_dir)
+    merge_info_path = dataset_path / "meta" / "merge_info.json"
+
+    if merge_info_path.exists():
+        # This is a merged dataset, get its source datasets
+        with open(merge_info_path, 'r', encoding='utf-8') as f:
+            merge_info = json.load(f)
+            return merge_info.get("source_datasets", [dataset_path.name])
+    else:
+        # Original dataset, use directory name
+        return [dataset_path.name]
 
 def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_workers=8):
     output_dir = Path(output_dir)
     (output_dir / "data").mkdir(parents=True, exist_ok=True)
     (output_dir / "videos").mkdir(parents=True, exist_ok=True)
     (output_dir / "meta").mkdir(parents=True, exist_ok=True)
+
+    # Collect all source datasets recursively
+    all_source_datasets = []
+    dataset_details = []
+
+    for dataset_dir in dataset_dirs:
+        dataset_path = Path(dataset_dir)
+        source_datasets = collect_source_datasets(dataset_dir)
+        all_source_datasets.extend(source_datasets)
+
+        # Collect dataset details for logging
+        info_path = dataset_path / "meta/info.json"
+        if info_path.exists():
+            with open(info_path, 'r', encoding='utf-8') as f:
+                info = json.load(f)
+                dataset_details.append({
+                    "name": dataset_path.name,
+                    "path": str(dataset_path),
+                    "episodes": info.get("total_episodes", 0),
+                    "frames": info.get("total_frames", 0),
+                    "is_merged": (dataset_path / "meta" / "merge_info.json").exists(),
+                    "source_datasets": source_datasets
+                })
 
     merged_info = {
         "codebase_version": "v2.0",
@@ -158,7 +200,28 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
             for ep in merged_episodes:
                 f.write(json.dumps(ep, ensure_ascii=False) + "\n")
 
-    print(f"\n✅ 合并完成，共 {episode_counter} 个 episode，输出路径: {output_dir}\n")
+    # --------- 5. Generate merge_info.json with source dataset tracking ---------
+    merge_metadata = {
+        "merge_timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "num_input_datasets": len(dataset_dirs),
+        "input_datasets": [str(Path(d).name) for d in dataset_dirs],
+        "source_datasets": sorted(list(set(all_source_datasets))),  # Deduplicated original sources
+        "dataset_details": dataset_details,
+        "merged_statistics": {
+            "total_episodes": episode_counter,
+            "total_frames": merged_info["total_frames"],
+            "total_tasks": len(all_tasks),
+            "total_videos": merged_info["total_videos"],
+            "total_chunks": merged_info["total_chunks"],
+            "chunk_size": chunk_size
+        }
+    }
+
+    with open(output_dir / "meta/merge_info.json", "w", encoding="utf-8") as f:
+        json.dump(merge_metadata, f, indent=2, ensure_ascii=False)
+
+    print(f"\n✅ 合并完成，共 {episode_counter} 个 episode，输出路径: {output_dir}")
+    print(f"📋 合并元数据已保存到: {output_dir / 'meta/merge_info.json'}\n")
 
 def fix_lerobot_index(dataset_dir):
     dataset_dir = Path(dataset_dir)

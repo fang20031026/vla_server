@@ -229,258 +229,161 @@ def preprocess_object(obj: str) -> str:
     """Preprocess object names"""
     return OBJECT_DICT.get(obj, obj.replace("_", " "))
 
+# ============================================================================
+# Optimized Unified Prompt Processing  
+# ============================================================================
 
-def transform_annotation_to_instruction(
-    json_path: Path,
-    hdf5_dir: Path,
-    fps: int = 30,
-    custom_coarse_prompt: Optional[str] = None
-) -> Tuple[Dict[Path, List[Dict]], Dict[Path, List[Dict]]]:
-    """Transform JSON annotations to instruction dictionaries
-
-    Args:
-        json_path: Path to JSON annotation file
-        hdf5_dir: Directory containing HDF5 files
-        fps: Frames per second
-        custom_coarse_prompt: Custom coarse prompt to override JSON extraction. If provided,
-                             this will be used instead of extracting from textTool annotations.
-    """
-    fine_label_dict = {}
-    coarse_label_dict = {}
-
-    try:
-        with open(json_path, 'r', encoding='utf-8') as f:
-            annotations = json.load(f)
-    except Exception as e:
-        logging.error(f"Failed to read JSON {json_path}: {e}")
-        return fine_label_dict, coarse_label_dict
-
-    for labels in annotations:
-        fine_frames = []
-
-        video_name = labels.get('fileName', '')
-        hdf5_name = video_name.replace('.mp4', '.hdf5').replace('label_video_', '')
-        hdf5_path = hdf5_dir / hdf5_name
-
-        try:
-            result = labels.get('result', {})
-            if isinstance(result, str):
-                result = json.loads(result)
-
-            # Get annotations list from result (needed for both coarse_prompt extraction and fine-grained labels)
-            result_annotations = result.get('annotations', [])
-
-            # Extract coarse_prompt from textTool annotations or use custom prompt
-            if custom_coarse_prompt is not None:
-                # Use custom coarse prompt if provided
-                coarse_prompt = custom_coarse_prompt
-            else:
-                # Extract from JSON annotations
-                coarse_prompt = 'Complete the robotic manipulation task'  # default
-                for annotation in result_annotations:
-                    if annotation.get('toolName') == 'textTool':
-                        text_result = annotation.get('result', [])
-                        if text_result and len(text_result) > 0:
-                            value = text_result[0].get('value', {})
-                            if 'coarse_prompt' in value:
-                                coarse_prompt = value['coarse_prompt'].replace('_', ' ')
-                                break
-
-            # Extract fine-grained annotations from videoFrameTool
-            annotation_list = []
-            for annotation in result_annotations:
-                if annotation.get('toolName') == 'videoFrameTool':
-                    annotation_list = annotation.get('result', [])
-                    break
-
-            for label in annotation_list:
-                if 'attributes' not in label:
-                    fine_frames.append({
-                        'frame': int(label.get('time', 0) * fps),
-                        'prompt': 'None',
-                        'valid': False
-                    })
-                    continue
-
-                attributes = label['attributes']
-
-                data_validity = attributes.get('Data_Validity', ['valid_data'])
-                if isinstance(data_validity, list):
-                    data_validity = data_validity[0] if len(data_validity) > 0 else 'valid_data'
-
-                if data_validity == 'invalid_data':
-                    fine_frames.append({
-                        'frame': int(label.get('time', 0) * fps),
-                        'prompt': 'None',
-                        'valid': False
-                    })
-                    continue
-
-                # Extract and flatten nested lists
-                arm = attributes.get('Arm', [''])
-                while isinstance(arm, list) and len(arm) > 0:
-                    arm = arm[0]
-                arm = arm if isinstance(arm, str) else ''
-
-                obj = attributes.get('Object', [''])
-                while isinstance(obj, list) and len(obj) > 0:
-                    obj = obj[0]
-                obj = obj if isinstance(obj, str) else ''
-
-                action = attributes.get('Action', [''])
-                while isinstance(action, list) and len(action) > 0:
-                    action = action[0]
-                action = action if isinstance(action, str) else ''
-
-                # Build prompt
-                try:
-                    if action in ACTION_DICT:
-                        if "{}" in ACTION_DICT[action]:
-                            prompt = ACTION_DICT[action].format(preprocess_object(obj))
-                        else:
-                            prompt = ACTION_DICT[action]
-                    else:
-                        if obj:
-                            prompt = f"{action} {preprocess_object(obj)}"
-                        else:
-                            prompt = action
-
-                    if arm:
-                        prompt = f"the {arm.replace('_', ' ')} {prompt}"
-
-                    prompt = prompt.replace('_', ' ')
-
-                    fine_frames.append({
-                        'frame': int(label.get('time', 0) * fps),
-                        'prompt': prompt,
-                        'valid': True
-                    })
-                except Exception as e:
-                    fine_frames.append({
-                        'frame': int(label.get('time', 0) * fps),
-                        'prompt': 'None',
-                        'valid': False
-                    })
-
-            fine_label_dict[hdf5_path] = fine_frames
-
-            # Build coarse prompts using the extracted coarse_prompt
-            coarse_frames = []
-            for frame in fine_frames:
-                if not frame['valid']:
-                    coarse_frames.append({
-                        'frame': frame['frame'],
-                        'prompt': 'None',
-                        'valid': False
-                    })
-                else:
-                    coarse_frames.append({
-                        'frame': frame['frame'],
-                        'prompt': coarse_prompt,  # Use the coarse_prompt extracted from textTool
-                        'valid': True
-                    })
-
-            coarse_label_dict[hdf5_path] = coarse_frames
-
-        except Exception as e:
-            logging.error(f"Failed to process {hdf5_path}: {e}")
-            traceback.print_exc()
-
-    return fine_label_dict, coarse_label_dict
-
-
-def add_prompts_to_hdf5(
-    hdf5_path: Path,
-    fine_labels: List[Dict],
-    coarse_labels: List[Dict],
-    max_retries: int = 3,
-    retry_delay: float = 0.5
-) -> bool:
-    """Add prompt datasets to HDF5 file with retry mechanism for file locking issues"""
+def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3):
+    """统一的prompt写入函数（List[str]版本）"""
     if not hdf5_path.exists():
+        logging.error(f"HDF5 file not found: {hdf5_path}")
         return False
-
     import time
-
     for attempt in range(max_retries):
         try:
             with h5py.File(hdf5_path, 'r+') as f:
-                length = f['time'].shape[0] if 'time' in f else len(f['joints_dict/joints_position_command'])
-
-                # Build fine prompts
-                fine_prompts = []
-                last_frame = 0
-                for label in fine_labels:
-                    prompt = label['prompt'] if label['valid'] else 'None'
-                    fine_prompts += [prompt] * (label['frame'] - last_frame)
-                    last_frame = label['frame']
-                fine_prompts += ['None'] * (length - last_frame)
-
-                # Build coarse prompts
-                coarse_prompts = []
-                last_frame = 0
-                for label in coarse_labels:
-                    prompt = label['prompt'] if label['valid'] else 'None'
-                    coarse_prompts += [prompt] * (label['frame'] - last_frame)
-                    last_frame = label['frame']
-                coarse_prompts += ['None'] * (length - last_frame)
-
                 dt = h5py.string_dtype(encoding="utf-8")
-
-                # Add fine_prompt (frame-level detailed instructions)
-                if 'fine_prompt' in f:
-                    del f['fine_prompt']
+                if 'fine_prompt' in f: del f['fine_prompt']
                 f.create_dataset('fine_prompt', data=fine_prompts, dtype=dt)
-
-                # Add coarse_prompt (frame-level coarse instructions)
-                if 'coarse_prompt' in f:
-                    del f['coarse_prompt']
+                if 'coarse_prompt' in f: del f['coarse_prompt']
                 f.create_dataset('coarse_prompt', data=coarse_prompts, dtype=dt)
-
             return True
-
         except OSError as e:
-            if 'unable to lock file' in str(e) or 'Resource temporarily unavailable' in str(e):
-                if attempt < max_retries - 1:
-                    logging.warning(f"File locked, retrying in {retry_delay}s... (attempt {attempt + 1}/{max_retries}): {hdf5_path.name}")
-                    time.sleep(retry_delay)
-                    continue
-                else:
-                    logging.error(f"Failed to add prompts after {max_retries} attempts: {hdf5_path}")
-                    return False
-            else:
-                raise
-        except Exception as e:
-            logging.error(f"Failed to add prompts to {hdf5_path}: {e}")
+            if 'unable to lock file' in str(e) and attempt < max_retries - 1:
+                time.sleep(0.5)
+                continue
+            logging.error(f"Failed to write prompts: {e}")
             return False
-
-    # Should not reach here
     return False
 
 
-def process_single_json(args: Tuple[Path, Path, int, Optional[str]]) -> Dict:
-    """Process single JSON file (for multiprocessing)"""
-    json_path, hdf5_dir, fps, custom_coarse_prompt = args
+def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=30):
+    """统一处理所有HDF5文件的prompts"""
+    hdf5_files = list(hdf5_dir.glob("*.hdf5"))
+    if not hdf5_files:
+        return 0
+    
+    # 无JSON场景
+    if not json_dir or not json_dir.exists():
+        if not custom_coarse_prompt:
+            logging.error("No JSON and no custom_coarse_prompt")
+            return 0
+        logging.info(f"Using custom prompt: {custom_coarse_prompt}")
+        success_count = 0
+        for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
+            with h5py.File(hdf5_path, 'r') as f:
+                num_frames = f['joints_dict/joints_position_command'].shape[0]
+            prompts = [custom_coarse_prompt] * num_frames
+            if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
+                success_count += 1
+        return success_count
+    
+    # 有JSON场景
+    json_files = list(json_dir.rglob('*.json'))
+    if not json_files:
+        if not custom_coarse_prompt:
+            return 0
+        success_count = 0
+        for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
+            with h5py.File(hdf5_path, 'r') as f:
+                num_frames = f['joints_dict/joints_position_command'].shape[0]
+            prompts = [custom_coarse_prompt] * num_frames
+            if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
+                success_count += 1
+        return success_count
+    
+    logging.info(f"Found {len(json_files)} JSON files")
+    success_count = 0
+    for json_path in tqdm(json_files, desc="Processing JSON"):
+        try:
+            with open(json_path, 'r') as f:
+                annotations = json.load(f)   # list of labels items
+        except Exception as e:
+            logging.warning(f"Failed to load {json_path}: {e}")
+            continue
 
-    try:
-        fine_dict, coarse_dict = transform_annotation_to_instruction(
-            json_path, hdf5_dir, fps, custom_coarse_prompt
-        )
-        return {
-            'success': True,
-            'fine_dict': fine_dict,
-            'coarse_dict': coarse_dict
-        }
-    except Exception as e:
-        return {
-            'success': False,
-            'error': str(e)
-        }
+        if not isinstance(annotations, list) or len(annotations) == 0:
+            continue
 
+        for labels in annotations:
+            # 1) 取每个 item 自己的 fileName（不要只取 [0]）
+            video_name = labels.get("fileName", "")
+            if not video_name:
+                continue
 
-# ============================================================================
-# Step 2: HDF5 Feature Extraction
-# ============================================================================
+            hdf5_name = video_name.replace(".mp4", ".hdf5").replace("label_video_", "")
+            hdf5_path = hdf5_dir / hdf5_name
+            if not hdf5_path.exists():
+                continue
+
+            result = labels.get("result", {})
+            if isinstance(result, str):
+                try:
+                    result = json.loads(result)
+                except:
+                    result = {}
+
+            result_annotations = result.get("annotations", [])
+
+            # coarse
+            coarse_prompt = custom_coarse_prompt if custom_coarse_prompt else "Complete the task"
+            if not custom_coarse_prompt:
+                for ann in result_annotations:
+                    if ann.get("toolName") == "textTool":
+                        value = ann.get("result", [{}])[0].get("value", {})
+                        if "coarse_prompt" in value:
+                            coarse_prompt = value["coarse_prompt"].replace("_", " ")
+                            break
+            # fine
+            fine_list = []
+            for ann in result_annotations:
+                if ann.get("toolName") == "videoFrameTool":
+                    for label in ann.get("result", []):
+                        frame_idx = int(label.get("time", 0) * fps)
+                        if "attributes" not in label or label["attributes"].get("Data_Validity", ["valid_data"])[0] == "invalid_data":
+                            fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
+                            continue
+
+                        attrs = label["attributes"]
+                        arm = attrs.get("Arm", [""])
+                        while isinstance(arm, list) and arm: arm = arm[0]
+                        obj = attrs.get("Object", [""])
+                        while isinstance(obj, list) and obj: obj = obj[0]
+                        action = attrs.get("Action", [""])
+                        while isinstance(action, list) and action: action = action[0]
+
+                        try:
+                            if action in ACTION_DICT:
+                                prompt = ACTION_DICT[action].format(preprocess_object(obj)) if "{}" in ACTION_DICT[action] else ACTION_DICT[action]
+                            else:
+                                prompt = f"{action} {preprocess_object(obj)}" if obj else action
+                            if arm:
+                                prompt = f"the {arm.replace('_', ' ')} {prompt}"
+                            fine_list.append({"frame": frame_idx, "prompt": prompt.replace("_", " "), "valid": True})
+                        except:
+                            fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
+                    break
+
+            if not fine_list:
+                continue
+
+            # 3) 按你要求的“旧版一致”填充方式展开到 num_frames
+            with h5py.File(hdf5_path, "r") as f:
+                num_frames = f["joints_dict/joints_position_command"].shape[0]
+
+            coarse_list = []
+            for item in fine_list:
+                if item.get("valid", False):
+                    coarse_list.append({"frame": int(item["frame"]), "prompt": coarse_prompt, "valid": True})
+                else:
+                    coarse_list.append({"frame": int(item["frame"]), "prompt": "None", "valid": False})
+
+            fine_full = expand_labels_to_prompts(fine_list, num_frames)
+            coarse_full = expand_labels_to_prompts(coarse_list, num_frames)
+
+            if write_prompts_to_hdf5(hdf5_path, fine_full, coarse_full):
+                success_count += 1    
+    return success_count
 
 def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_encoding: bool, small_image_size: int = 224) -> Dict:
     """Extract feature definitions from HDF5 file
@@ -513,13 +416,14 @@ def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_enco
                     "names": ["channel", "height", "width"],
                 }
 
-                # Add 224x224 resolution feature
-                small_key = topic.replace("/", ".") + f"_{small_image_size}"
-                features[small_key] = {
-                    "dtype": "video" if video_encoding else "image",
-                    "shape": (3, small_image_size, small_image_size),
-                    "names": ["channel", "height", "width"],
-                }
+                # Add small resolution feature (only if small_image_size is specified and > 0)
+                if small_image_size is not None and small_image_size > 0:
+                    small_key = topic.replace("/", ".") + f"_{small_image_size}"
+                    features[small_key] = {
+                        "dtype": "video" if video_encoding else "image",
+                        "shape": (3, small_image_size, small_image_size),
+                        "names": ["channel", "height", "width"],
+                    }
 
             elif "compress_len" in topic.split("/") or "timestamp" in topic:
                 continue
@@ -558,8 +462,8 @@ def extract_episode_frames(
     hdf5_compressed: bool,
     small_image_size: int = 224,
     replace_state_with_action: bool = False
-) -> Tuple[List[Dict], List[List[str]], List[str]]:
-    """Extract frames from a single HDF5 episode
+):
+    """Extract frames from a single HDF5 episode (Generator版本 - 流式处理)
 
     Args:
         episode_path: Path to episode HDF5 file
@@ -567,14 +471,18 @@ def extract_episode_frames(
         hdf5_compressed: Whether HDF5 contains compressed images
         small_image_size: Size for small resolution images (default: 224)
         replace_state_with_action: Replace state with previous action (except frame 0)
+
+    Yields:
+        Tuple[Dict, List[str], str]: (frame, tasks, coarse_task) for each frame
     """
 
     with h5py.File(episode_path, "r") as file:
         # Extract compressed images (only for original resolution features)
+        # 优化：如果small_image_size为None或0，不需要解码所有帧用于resize
         total_mp4_frames = {}
         for feature_id in features:
             # Skip small resolution features here - they'll be generated from originals
-            if f"_{small_image_size}" in feature_id:
+            if small_image_size and f"_{small_image_size}" in feature_id:
                 continue
 
             feature_name_hd5 = feature_id.replace(".", "/")
@@ -585,13 +493,9 @@ def extract_episode_frames(
                     mp4_frames = np.array(file[feature_name_hd5])
                 total_mp4_frames[feature_name_hd5] = mp4_frames
 
-        # Extract frames
-        frames = []
-        tasks_list = []
-        coarse_tasks_list = []
-
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
+        # 流式生成每一帧
         for frame_idx in range(num_frames):
             frame = {}
 
@@ -601,7 +505,7 @@ def extract_episode_frames(
                 # Handle RGB images
                 if "rgb" in feature_name_hd5 or "rgb_" in feature_id:
                     # Check if this is a small resolution feature
-                    if f"_{small_image_size}" in feature_id:
+                    if small_image_size and f"_{small_image_size}" in feature_id:
                         # Get the original feature name
                         original_feature_id = feature_id.replace(f"_{small_image_size}", "")
                         original_feature_hd5 = original_feature_id.replace(".", "/")
@@ -667,21 +571,20 @@ def extract_episode_frames(
                 elif feature_name_hd5 in file.keys():
                     frame[feature_id] = torch.from_numpy(file[feature_name_hd5][frame_idx])
 
-            frames.append(frame)
-
             # Read fine_prompt for detailed frame-level instructions
             if 'fine_prompt' in file.keys():
-                tasks_list.append([file['fine_prompt'][frame_idx].decode('utf-8')])
+                tasks = [file['fine_prompt'][frame_idx].decode('utf-8')]
             else:
-                tasks_list.append(['None'])
+                tasks = ['None']
 
             # Read coarse_prompt for coarse frame-level instructions
             if 'coarse_prompt' in file.keys():
-                coarse_tasks_list.append(file['coarse_prompt'][frame_idx].decode('utf-8'))
+                coarse_task = file['coarse_prompt'][frame_idx].decode('utf-8')
             else:
-                coarse_tasks_list.append('None')
+                coarse_task = 'None'
 
-    return frames, tasks_list, coarse_tasks_list
+            # 流式yield每一帧，而不是append到列表
+            yield frame, tasks, coarse_task
 
 
 # ============================================================================
@@ -707,53 +610,12 @@ class CompleteHDF5Converter:
         self.logger = logging.getLogger(__name__)
 
     def process_json_annotations(self):
-        """Step 1: Process JSON annotations and add to HDF5"""
-        self.logger.info("=" * 60)
-        self.logger.info("Step 1: Processing JSON Annotations")
-        self.logger.info("=" * 60)
-
-        json_files = list(self.config.raw_path.rglob('Labels/*.json'))
+        """Step 1: Process JSON annotations (优化版)"""
+        self.logger.info(f"\n{'='*60}\nStep 1: Processing JSON Annotations\n{'='*60}")
         hdf5_dir = self.config.raw_path / 'hdf5'
-
-        if not json_files:
-            self.logger.warning("No JSON files found, skipping annotation processing")
-            return
-
-        args_list = [(json_path, hdf5_dir, self.config.fps, self.config.coarse_prompt) for json_path in json_files]
-
-        combined_fine_dict = {}
-        combined_coarse_dict = {}
-
-        num_workers = min(self.config.num_workers, len(json_files))
-
-        if num_workers > 1:
-            with Pool(num_workers) as pool:
-                results = list(tqdm(
-                    pool.imap(process_single_json, args_list),
-                    total=len(args_list),
-                    desc="Processing JSONs"
-                ))
-        else:
-            results = [process_single_json(args) for args in tqdm(args_list)]
-
-        for result in results:
-            if result['success']:
-                combined_fine_dict.update(result['fine_dict'])
-                combined_coarse_dict.update(result['coarse_dict'])
-
-        self.logger.info(f"Processed {len(combined_fine_dict)} episodes")
-
-        # Add prompts to HDF5
-        success_count = 0
-        for hdf5_path in tqdm(combined_fine_dict.keys(), desc="Adding prompts"):
-            if add_prompts_to_hdf5(
-                hdf5_path,
-                combined_fine_dict[hdf5_path],
-                combined_coarse_dict[hdf5_path]
-            ):
-                success_count += 1
-
-        self.logger.info(f"Added prompts to {success_count} HDF5 files")
+        json_dir = self.config.raw_path / 'Labels' if (self.config.raw_path / 'Labels').exists() else None
+        success_count = process_all_prompts(hdf5_dir, json_dir, self.config.coarse_prompt, self.config.fps)
+        self.logger.info(f"Successfully processed {success_count} HDF5 files")
 
     def convert_to_lerobot(self):
         """Step 2: Convert HDF5 to LeRobot format"""
@@ -798,23 +660,22 @@ class CompleteHDF5Converter:
             try:
                 self.logger.info(f"Processing {idx+1}/{len(episode_list)}: {episode_path.name}")
 
-                frames, tasks_list, coarse_tasks_list = extract_episode_frames(
+                # 流式处理：直接从生成器中读取并写入，无需构建完整frames列表
+                coarse_task = "None"
+                valid_frame_num = 0
+
+                for frame, tasks, coarse_task_frame in extract_episode_frames(
                     episode_path,
                     features,
                     self.config.hdf5_compressed,
                     self.config.small_image_size,
                     self.config.replace_state_with_action
-                )
-
-                coarse_task = coarse_tasks_list[0] if coarse_tasks_list else "None"
-                valid_frame_num = 0
-
-                for frame, task, coarse_task_frame in zip(frames, tasks_list, coarse_tasks_list):
-                    if task[0] == 'None':
+                ):
+                    if tasks[0] == 'None':
                         continue
                     coarse_task = coarse_task_frame
                     valid_frame_num += 1
-                    dataset.add_frame_no_save(frame, task, coarse_task=coarse_task_frame)
+                    dataset.add_frame_no_save(frame, tasks, coarse_task=coarse_task_frame)
 
                 if valid_frame_num == 0:
                     self.logger.warning(f"Episode {episode_path.name} has no valid frames")
@@ -973,6 +834,11 @@ def main():
 
     if args.num_workers is None:
         args.num_workers = max(1, cpu_count() - 1)
+
+    # 优化：将 small_image_size=0 转换为 None，跳过小分辨率处理
+    if args.small_image_size == 0:
+        args.small_image_size = None
+        logging.info("small_image_size=0 detected, skipping small resolution processing for faster conversion")
 
     config = ConverterConfig(
         raw_path=args.raw_path,
