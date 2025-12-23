@@ -597,6 +597,9 @@ class CompleteHDF5Converter:
             image_writer_processes=self.config.nproc,
         )
 
+        # Track successfully converted episodes for video copying
+        successful_episodes = []
+
         # Process episodes
         for idx, episode_path in enumerate(tqdm(episode_list, desc="Converting episodes")):
             try:
@@ -611,7 +614,7 @@ class CompleteHDF5Converter:
                     features,
                     self.config.hdf5_compressed,
                     self.config.replace_state_with_action
-                ):  
+                ):
                     if tasks[0] == 'None':
                         continue
                     coarse_task = coarse_task_frame
@@ -623,19 +626,23 @@ class CompleteHDF5Converter:
                     continue
 
                 dataset.save_episode_no_save(task=coarse_task, encode_videos=True)
+                # Track this episode as successfully converted
+                successful_episodes.append(episode_path)
 
             except Exception as e:
                 self.logger.error(f"Failed to process {episode_path}: {e}")
                 traceback.print_exc()
 
+        self.logger.info(f"Successfully converted {len(successful_episodes)}/{len(episode_list)} episodes")
+
         # Consolidate dataset
         dataset.consolidate(run_compute_stats=False)
 
-        # Copy videos directly from HDF5
-        self.copy_videos_from_hdf5(episode_list, output_dir)
+        # Copy videos only for successfully converted episodes
+        self.copy_videos_from_hdf5(successful_episodes, output_dir)
 
-        # Update info.json with video features
-        self.update_info_json_with_videos(output_dir, episode_list)
+        # Update info.json with video features (using successful episodes count)
+        self.update_info_json_with_videos(output_dir, successful_episodes)
 
         self.logger.info("✓ Conversion completed!")
 

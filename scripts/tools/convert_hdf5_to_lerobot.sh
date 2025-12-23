@@ -26,7 +26,7 @@ fi
 # ============================================================================
 
 # Base directories
-BASE_RAW_DIR="/home/xavierzeng/workspace/mnt/nas_data/temp-data/S1_data/Pretraining/diversity/Fold_clothes"
+BASE_RAW_DIR="/home/xavierzeng/workspace/mnt/nas_data/temp-data/S1_data/processed_data/RL_clothes_Fold_clothes"
 BASE_OUTPUT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
 
 # Conversion settings
@@ -49,8 +49,8 @@ MAX_PARALLEL_JOBS=5  # Number of datasets to process in parallel
 # Format: "subdirectory:dataset_repo_id[:coarse_prompt]"
 # The third field (coarse_prompt) is optional. If provided, it will override the prompt from JSON.
 DATASETS=(
-    # "0827_Fold_clothes_s1_19:0827_Fold_clothes_s1_19/lerobot_so3_data_30hz:Orient the garment with the neckline facing up, then fold it."
-    # "0828_Fold_clothes_s1_19:0828_Fold_clothes_s1_19_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
+    # "hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_1:20251223_RL_clothes_Fold_clothes_S1_19_left_1/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
+    "hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_2:20251223_RL_clothes_Fold_clothes_S1_19_left_2_left/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
     # "20250916_fold_clothes_s1_26:20250916_fold_clothes_s1_26_up/lerobot_so3_data_30hz:Orient the garment with the neckline facing up, then fold it."
     # "20250917_fold_clothes_s1_26:20250917_fold_clothes_s1_26_up/lerobot_so3_data_30hz:Orient the garment with the neckline facing up, then fold it."
     # "20250917_fold_clothes_second_s1_26:20250917_fold_clothes_second_s1_26_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
@@ -58,10 +58,10 @@ DATASETS=(
     # "hdf5_output_20251126_Diversity_Folding_clothes_S1_42_horizon_paved_2:20251126_Diversity_Folding_clothes_S1_42_horizon_paved_2_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
     # "hdf5_output_20251127_Diversity_Folding_clothes_S1_42_horizon_paved_1:20251127_Diversity_Folding_clothes_S1_42_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
     # "hdf5_output_20251201_Diversity_Folding_clothes_S1_5_horizon_paved_1:20251201_Diversity_Folding_clothes_S1_5_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1:20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1:20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251204_Diversity_Folding_clothes_S1_30_horizon_paved_1:20251204_Diversity_Folding_clothes_S1_30_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2:20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
+    # "hdf5_output_20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1:20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
+    # "hdf5_output_20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1:20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
+    # "hdf5_output_20251204_Diversity_Folding_clothes_S1_30_horizon_paved_1:20251204_Diversity_Folding_clothes_S1_30_horizon_paved_1_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
+    # "hdf5_output_20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2:20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
 )
 
 # ============================================================================
