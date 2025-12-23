@@ -7,11 +7,11 @@ export CONDA_ENV=vla_new
 export HF_TOKEN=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
 
 BASE_DIR=/kpfs-regular/xavier/code/checkpoints/pi06_value
-JOB_NAME=pi06value_fold_clothes_1217
-MODEL_DIR=checkpoint-10000
+JOB_NAME=pi06value_base
+MODEL_DIR=checkpoint-75000
 CONFIG_NAME="$1"
 CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-OUTPUT_DIR="/kpfs-regular/xavier/code/value_videos/fold_clothes_1217_10000" 
+OUTPUT_DIR="/kpfs-regular/xavier/code/value_videos/fold_clothes_1217_750000" 
 NUM_TRAJECTORIES=2
 FPS=30
 

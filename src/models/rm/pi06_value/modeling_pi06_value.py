@@ -115,7 +115,6 @@ class Pi06ValueModel(PreTrainedModel):
             correct = (predictions == labels)
             accuracy = correct.float().mean()
             extra_metrics['value_accuracy'] = accuracy
-
         return PI06_ValueOutput(
             loss=loss,
             extra_metrics=extra_metrics if extra_metrics else None,

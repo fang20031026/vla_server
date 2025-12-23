@@ -438,11 +438,12 @@ def main(args: Args) -> None:
     else:
         torch_dtype = torch.float32
 
+    adapter_config_path = checkpoint_dir / "adapter_config.json"
     if adapter_config_path.exists():
         logging.info("Detected LoRA checkpoint for value model")
 
         # Load base model from ../base_model (relative to checkpoint)
-        base_model_path = checkpoint_path.parent / "base_model"
+        base_model_path = checkpoint_dir.parent / "base_model"
 
         if not base_model_path.exists():
             raise FileNotFoundError(
@@ -459,10 +460,10 @@ def main(args: Args) -> None:
         )
 
         # Load LoRA adapter
-        logging.info(f"Loading LoRA adapter from {checkpoint_path}")
+        logging.info(f"Loading LoRA adapter from {checkpoint_dir}")
         model = PeftModel.from_pretrained(
             model,
-            str(checkpoint_path),
+            str(checkpoint_dir),
             is_trainable=False
         )
 

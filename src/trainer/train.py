@@ -197,6 +197,7 @@ def train(cfgs: Dict[str, Any], is_main: bool) -> None:
         robot_datasets=data_args.robot_datasets,
         seed=training_args.seed,
         per_sample_transform=getattr(processor, 'input_transforms', None),
+        per_sample_transform_eval=getattr(processor, 'eval_transforms', None),
         camera_keys_filter=camera_keys_filter,
         video_resolution=data_args.video_resolution,
     )

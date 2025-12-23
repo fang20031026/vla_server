@@ -695,22 +695,22 @@ class LeRobotDataset(torch.utils.data.Dataset):
         item = self.hf_dataset[idx]
         item["repo_id"] = self.repo_id
         ep_idx = item["episode_index"].item()
+        selected_ep_idx = self.episodes.index(ep_idx) if self.episodes is not None else ep_idx
 
         query_indices = None
         if self.delta_indices is not None:
-            current_ep_idx = self.episodes.index(ep_idx) if self.episodes is not None else ep_idx
             if self.use_coarse_task:
                 item["task_index"] = item["task_index"][0]
-                item["episode_length"] = torch.tensor(self.meta.episodes[current_ep_idx]['length'])
+                item["episode_length"] = torch.tensor(self.meta.episodes[ep_idx]["length"])
                 item["reward"] = item["frame_index"] - item["episode_length"] + 1
-                query_indices, padding = self._get_query_indices_coarse(idx, current_ep_idx)
+                query_indices, padding = self._get_query_indices_coarse(idx, selected_ep_idx)
             else:
                 item["task_index"] = item["task_index"][1]
                 sub_task_index = item["sub_task_index"]
                 frame_index = item["frame_index"]
                 item["episode_length"] = sub_task_index[0] + sub_task_index[1] + 1
                 item["reward"] = -sub_task_index[1]
-                query_indices, padding = self._get_query_indices_fine(idx, current_ep_idx, sub_task_index, frame_index)
+                query_indices, padding = self._get_query_indices_fine(idx, selected_ep_idx, sub_task_index, frame_index)
             query_result = self._query_hf_dataset(query_indices)
             item = {**item, **padding}
             for key, val in query_result.items():
@@ -736,7 +736,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
                     item[cam] = self.image_transforms(item[cam])
 
         item["prompt"] = self.meta.tasks[item["task_index"].item()]
-        item["is_episode_success"] = torch.tensor(self.meta.episodes[current_ep_idx].get("is_episode_success", 1))
+        item["is_episode_success"] = torch.tensor(self.meta.episodes[ep_idx].get("is_episode_success", 1))
         return item
 
     def __repr__(self):

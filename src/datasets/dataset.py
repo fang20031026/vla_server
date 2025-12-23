@@ -28,12 +28,14 @@ class EvalDatasetWrapper(Dataset):
     def __getitem__(self, index):
         data_dict = self.dataset[index]
 
+        # Add dataset_name (keep ordering consistent with VlaDataset.__getitem__)
+        data_dict = {**data_dict, "dataset_name": self.dataset_name}
+
         # Apply per_sample_transform if provided
         if self.per_sample_transform is not None:
             data_dict = self.per_sample_transform(data_dict)
 
-        # Add dataset_name
-        return {**data_dict, "dataset_name": self.dataset_name}
+        return data_dict
 
 
 def _resolve_lerobot_dataset(version: str):
@@ -75,12 +77,14 @@ class VlaDataset(Dataset):
         load_images: bool = True,
         seed: int = None,
         per_sample_transform: Callable | None = None,
+        per_sample_transform_eval: Callable | None = None,
         camera_keys_filter: List[str] | None = None,
         video_resolution: List[int] | None = None,
     ):
         self.load_images = load_images
         self.seed = seed
         self.per_sample_transform = per_sample_transform
+        self.per_sample_transform_eval = per_sample_transform_eval
         self.camera_keys_filter = camera_keys_filter
         self.video_resolution = video_resolution
         if robot_datasets is not None:
@@ -201,7 +205,8 @@ class VlaDataset(Dataset):
                     video_resolution=self.video_resolution,
                 )
                 # Wrap eval dataset to apply same processing as training data
-                wrapped_eval = EvalDatasetWrapper(eval_dataset, data_config.dataset_name, self.per_sample_transform)
+                eval_transform = self.per_sample_transform_eval or self.per_sample_transform
+                wrapped_eval = EvalDatasetWrapper(eval_dataset, data_config.dataset_name, eval_transform)
                 eval_datasets.append(wrapped_eval)
 
             dataset_skip_frames.append(data_config.skip_frames + 1)
@@ -239,4 +244,3 @@ class VlaDataset(Dataset):
                 return data_dict
             index -= dataset_length
         raise IndexError("Index out of range")
-

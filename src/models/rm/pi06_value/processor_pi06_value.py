@@ -25,7 +25,7 @@ from transformers import (
     Gemma3Processor,
 )
 
-from src.trainer.vla_trainer import register_processor
+from src.trainer.trainer import register_processor
 from src.utils.BaseProcessor import BaseProcessor
 from src.utils.normalize import save
 
@@ -107,6 +107,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
 
         # Build transform pipelines
         self.input_transforms = self.build_input_transforms()
+        self.eval_transforms = self.build_eval_transforms()
         self.output_transforms = self.build_output_transforms()
 
         # Initialize ProcessorMixin / BaseProcessor
@@ -284,6 +285,52 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
             )
 
             # Normalization
+            normalize_transform = self.create_normalize_transform(
+                field_mapping={"state": state_key},
+                normalization_stats=self.normalization_stats,
+                normalization_stats_share=self.normalization_stats_share,
+                mode=self.normalization_mode,
+            )
+
+            transforms.extend([
+                select_pad_transform,
+                action_mode_transform,
+                normalize_transform,
+            ])
+
+        return self.compose_transforms(transforms)
+
+    def build_eval_transforms(self) -> Callable:
+        """Build eval-time per-sample transforms (no random image augmentation)."""
+        # Image transform (resize only; augmentation disabled in eval)
+        image_transform = self.create_image_transform(
+            images_mapping=self.key_mapping["images"],
+            image_resolution=self.image_resolution,
+            image_augmentation=self.image_augmentation,
+            phase="eval",
+            rescale_to_minus_one_one=False,
+        )
+        transforms = [image_transform]
+
+        if self.state_use:
+            state_key = self.key_mapping["state"]
+            select_pad_transform = self.create_select_pad_transform(
+                field_keys=[state_key],
+                action_valid_dim=self.action_valid_dim,
+                action_max_dim=self.action_max_dim,
+            )
+
+            action_mode_transform = self.create_action_transform(
+                mode="apply",
+                state_key=state_key,
+                actions_key=None,
+                action_mode=self.action_mode,
+                action_delta_mask=self.action_delta_mask,
+                state_axis=self.state_axis,
+                action_axis=self.action_axis,
+                action_valid_dim=self.action_valid_dim,
+            )
+
             normalize_transform = self.create_normalize_transform(
                 field_mapping={"state": state_key},
                 normalization_stats=self.normalization_stats,

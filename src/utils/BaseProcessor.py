@@ -667,6 +667,17 @@ class BaseProcessor:
         """
         return None
 
+    def build_eval_transforms(self) -> Optional[Callable]:
+        """
+        Build the per-sample transform pipeline.
+
+        This method should be overridden by subclasses to provide custom transform logic.
+
+        Returns:
+            A callable that transforms a single sample dict, or None if no transforms are needed.
+        """
+        return None
+        
     @staticmethod
     def compose_transforms(transforms: List[Callable]) -> Callable:
         """
