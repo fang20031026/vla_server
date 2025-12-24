@@ -11,7 +11,7 @@ conda activate $CONDA_ENV
 # Configuration
 CONFIG_NAME="$1"
 CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-OUTPUT_DIR="/kpfs-regular/xavier/norm/pi06value_jinma_resume"  # Leave empty to use normalization_base_path from config
+OUTPUT_DIR="/kpfs-regular/xavier/norm/pi05_fold_clothes_1223_cfg_70"  # Leave empty to use normalization_base_path from config
 
 # Get script directory and repository root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

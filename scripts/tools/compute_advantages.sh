@@ -4,7 +4,7 @@ export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
 export CONDA_ENV=vla_new
 
 BASE_DIR=/kpfs-regular/xavier/code/checkpoints/pi06_value
-JOB_NAME=pi06value_fold_clothes_1217
+JOB_NAME=pi06value_fold_clothes_1223
 MODEL_DIR=checkpoint-10000
 source $CONDA_PREFIX
 conda activate $CONDA_ENV
@@ -14,9 +14,8 @@ echo $CHECKPOINT_DIR
 
 CONFIG_NAME="$1"
 CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-NUM_WORKERS=16
+NUM_WORKERS=32
 BATCH_SIZE=64
-
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"

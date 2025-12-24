@@ -55,6 +55,12 @@ class Pi06ValueModel(PreTrainedModel):
         # Input: hidden_size (640), Output: 202 value bins (0-201)
         self.hidden_size = config.vl_config.text_config.hidden_size
         self.num_value_bins = config.num_value_bins
+        
+        self.register_buffer(
+            "bin_values",
+            torch.linspace(-1.0, 0.0, self.num_value_bins, dtype=torch.float32),
+            persistent=False,
+        )
         self.value_head = nn.Linear(self.hidden_size, self.num_value_bins, bias=False)
 
         self.loss_fct = nn.CrossEntropyLoss()
@@ -160,13 +166,8 @@ class Pi06ValueModel(PreTrainedModel):
         if return_normalized:
             if use_expectation:
                 # Soft selection: compute expectation over the distribution
-                probs = torch.softmax(value_logits, dim=-1)  # (batch, num_value_bins)
-                # Create bin values: linspace(-1.0, 0.0, num_value_bins)
-                bin_values = torch.linspace(
-                    -1.0, 0.0, self.num_value_bins,
-                    device=value_logits.device, dtype=value_logits.dtype
-                )
-                bin_values = bin_values.unsqueeze(0)  # (1, num_value_bins)
+                probs = torch.softmax(value_logits, dim=-1, dtype=torch.float32)  # (batch, num_value_bins)
+                bin_values = self.bin_values.to(value_logits.device)
                 normalized_values = (probs * bin_values).sum(dim=-1)  # (batch,)
                 return normalized_values
             else:

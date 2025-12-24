@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 from peft import PeftModel
 from pathlib import Path
 from tqdm import tqdm
-from typing import List
+from typing import Any, Dict, List
 from torch.utils.data import DataLoader
 from contextlib import nullcontext
 from transformers import HfArgumentParser, AutoProcessor
@@ -61,21 +61,13 @@ def compute_advantages_with_values(
     max_episode_length,
     batch_size=16,
     num_workers=0,
-    torch_dtype=torch.float32
-    ):
+    torch_dtype=torch.float32,
+):
     """
     Compute N-step advantages and value estimates for all frames in a dataset.
 
     Formula: A(o_t, a_t) = [Σ_{t'=t}^{t+N-1} r_t' + V(o_{t+N})] - V(o_t)
-
-    Performance Optimizations Applied:
-        1. IPC Optimization: Extract metadata in worker, return only small tensors
-           - Avoids returning full batch dicts (38MB -> 2KB per batch)
-           - Reduces pickle/unpickle overhead by ~19000x
-        2. GPU Transfer: Use non_blocking=True with pin_memory for async H2D copy
-        3. Inference Mode: Use torch.inference_mode() instead of no_grad()
-        4. DataLoader: persistent_workers + prefetch_factor for pipeline efficiency
-
+    
     Args:
         model: Pi06ValueModel for value prediction
         processor: Processor for data preprocessing
@@ -89,16 +81,37 @@ def compute_advantages_with_values(
         torch_dtype: Data type for model inference
 
     Returns:
-        Tuple of (advantages, values_t, values_t_plus_n): Three numpy arrays
+        advantages: Numpy array of advantages for all frames
     """
     model.eval()
-    advantages = []
-    values_t = []
-    values_t_plus_n = []
-
     total_frames = len(dataset)
+    advantages = np.empty(total_frames, dtype=np.float32)
+    write_index = 0
 
     logging.info(f"Computing V(o_t) and V(o_{{t+N}}) for {total_frames} frames in {repo_id}")
+
+    delta_timestamps_key_set = set(delta_timestamps_key)
+
+    # Only pass the keys needed by the processor to cut down Python work in collate_fn.
+    processor_input_keys: List[str] | None = None
+    try:
+        if hasattr(processor, "key_mapping") and isinstance(getattr(processor, "key_mapping"), dict):
+            images_mapping = processor.key_mapping.get("images", {})
+            if isinstance(images_mapping, dict):
+                image_keys = list(images_mapping.values())
+            else:
+                image_keys = list(dict(images_mapping).values())
+            prompt_key = processor.key_mapping.get("prompt", None)
+            state_key = processor.key_mapping.get("state", None)
+
+            processor_input_keys = []
+            processor_input_keys.extend(image_keys)
+            if prompt_key is not None:
+                processor_input_keys.append(prompt_key)
+            if getattr(processor, "state_use", False) and state_key is not None:
+                processor_input_keys.append(state_key)
+    except Exception:
+        processor_input_keys = None
 
     # Custom collate function to separate current and future frames
     def collate_fn(batch):
@@ -115,14 +128,15 @@ def compute_advantages_with_values(
             current_instance = {'dataset_name': dataset_name}
             future_instance = {'dataset_name': dataset_name}
 
-            for key, value in instance.items():
-                # Only split keys that are configured with delta_timestamps
-                if key in delta_timestamps_key:
-                    # This key has 2 frames: [t=0, t=n_step]
-                    current_instance[key] = value[0]  # t=0
-                    future_instance[key] = value[1]   # t=n_step
+            keys_iter = processor_input_keys if processor_input_keys is not None else instance.keys()
+            for key in keys_iter:
+                if key not in instance:
+                    continue
+                value = instance[key]
+                if key in delta_timestamps_key_set:
+                    current_instance[key] = value[0]
+                    future_instance[key] = value[1]
                 else:
-                    # Scalar or single value, use as-is
                     current_instance[key] = value
                     future_instance[key] = value
 
@@ -130,18 +144,26 @@ def compute_advantages_with_values(
             batch_future.append(future_instance)
 
             # Extract only needed metadata (avoid returning full dicts)
-            episode_lengths.append(instance['episode_length'])
-            current_frame_indices.append(current_instance['frame_index'])
-            future_frame_indices.append(future_instance['frame_index'])
-            is_episode_successes.append(instance.get('is_episode_success', 1))
+            episode_lengths.append(float(instance['episode_length']))
+            frame_index = instance['frame_index']
+            if 'frame_index' in delta_timestamps_key_set:
+                current_frame_indices.append(float(frame_index[0]))
+                future_frame_indices.append(float(frame_index[1]))
+            else:
+                current_frame_indices.append(float(frame_index))
+                future_frame_indices.append(float(frame_index))
+            is_episode_successes.append(float(instance.get('is_episode_success', 1)))
 
         # Process in worker: combine and call processor
         combined_batch = batch_current + batch_future
         processed_combined = processor(combined_batch)
+        processed = processed_combined.data if hasattr(processed_combined, "data") else processed_combined
 
-        # Return ONLY processed data and minimal metadata tensors
+        # Return only tensors needed by the model + minimal metadata tensors.
         return {
-            'processed': processed_combined,
+            'input_ids': processed['input_ids'],
+            'pixel_values': processed['pixel_values'],
+            'attention_mask': processed['attention_mask'],
             'batch_size': len(batch_current),
             'episode_length': torch.tensor(episode_lengths, dtype=torch.float32),
             'current_frame_index': torch.tensor(current_frame_indices, dtype=torch.float32),
@@ -163,54 +185,61 @@ def compute_advantages_with_values(
 
     with torch.inference_mode():
         # Use autocast for mixed precision inference when using flash_attention
-        autocast_context = torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16) if torch_dtype == torch.bfloat16 else nullcontext()
+        autocast_context = (
+            torch.amp.autocast(device_type='cuda', dtype=torch.bfloat16)
+            if (torch_dtype == torch.bfloat16 and model.device.type == "cuda")
+            else nullcontext()
+        )
 
-        with autocast_context:
-            for batch_dict in tqdm(dataloader, desc="Computing advantages"):
-                # Extract data from collate_fn (now just processed data + metadata tensors)
-                processed_combined = batch_dict['processed']
-                batch_size = batch_dict['batch_size']
-                episode_length = batch_dict['episode_length']
-                current_frame_index = batch_dict['current_frame_index']
-                future_frame_index = batch_dict['future_frame_index']
-                is_episode_success = batch_dict['is_episode_success']
+        for batch_dict in tqdm(dataloader, desc="Computing advantages"):
+            # Extract data from collate_fn (processed tensors + metadata tensors)
+            bs = batch_dict['batch_size']
 
-                # Single inference call for both current and future frames
+            # Move minimal metadata to device so reward/bootstrapping/advantage runs on GPU.
+            episode_length = batch_dict['episode_length'].to(model.device, non_blocking=True)
+            current_frame_index = batch_dict['current_frame_index'].to(model.device, non_blocking=True)
+            future_frame_index = batch_dict['future_frame_index'].to(model.device, non_blocking=True)
+            is_episode_success = batch_dict['is_episode_success'].to(model.device, non_blocking=True)
+
+            # Single inference call for both current and future frames
+            with autocast_context:
                 normalized_values_combined = model.predict_value(
-                    input_ids=processed_combined['input_ids'].to(model.device, non_blocking=True),
-                    pixel_values=processed_combined['pixel_values'].to(model.device, non_blocking=True),
-                    attention_mask=processed_combined['attention_mask'].to(model.device, non_blocking=True),
+                    input_ids=batch_dict['input_ids'].to(model.device, non_blocking=True),
+                    pixel_values=batch_dict['pixel_values'].to(model.device, non_blocking=True),
+                    attention_mask=batch_dict['attention_mask'].to(model.device, non_blocking=True),
                     return_normalized=True,  # Get values in [-1, 0]
                     use_expectation=True,
                 )
 
-                # Split values back into current and future
-                V_t = normalized_values_combined[:batch_size]  # (batch_size,)
-                V_t_plus_n = normalized_values_combined[batch_size:]  # (batch_size,)
+            # Split values back into current and future
+            V_t = normalized_values_combined[:bs].float()  # (bs,)
+            V_t_plus_n = normalized_values_combined[bs:].float()  # (bs,)
 
-                # Check if episode ends between current and future frames
-                is_episode_end = (future_frame_index + 1 >= episode_length).float()
+            # Check if episode ends between current and future frames
+            is_episode_end = (future_frame_index + 1 >= episode_length).float()
 
-                # Compute N-step rewards: R_{t:t+N} = sum_{t'=t}^{t+N-1} r_{t'}
-                # Reward function: each step -1, terminal step: success=0, failure=-max_episode_length
-                reward_t_n = current_frame_index - future_frame_index + is_episode_end * (is_episode_success - 1) * max_episode_length
-                normlized_reward_t_n = reward_t_n / max_episode_length
+            # Compute N-step rewards: R_{t:t+N} = sum_{t'=t}^{t+N-1} r_{t'}
+            # Reward function: each step -1, terminal step: success=0, failure=-max_episode_length
+            reward_t_n = current_frame_index - future_frame_index + is_episode_end * (is_episode_success - 1) * max_episode_length
+            normlized_reward_t_n = reward_t_n / max_episode_length
 
-                # Move values to CPU for computation
-                V_t = V_t.cpu()
-                V_t_plus_n = V_t_plus_n.cpu()
+            # Compute advantages: A(o_t) = [R_{t:t+N} + V(o_{t+N})] - V(o_t)
+            # When episode ends before t+N, don't use V(o_{t+N}) bootstrap
+            bootstrap_value = V_t_plus_n * (1 - is_episode_end)
+            batch_advantages = normlized_reward_t_n + bootstrap_value - V_t
 
-                # Compute advantages: A(o_t) = [R_{t:t+N} + V(o_{t+N})] - V(o_t)
-                # When episode ends before t+N, don't use V(o_{t+N}) bootstrap
-                bootstrap_value = V_t_plus_n * (1 - is_episode_end)
-                batch_advantages = normlized_reward_t_n + bootstrap_value - V_t
+            # Store results: move only final advantages back to CPU once per batch.
+            end = write_index + bs
+            advantages[write_index:end] = batch_advantages.float().cpu().numpy()
+            write_index = end
 
-                # Store results
-                advantages.extend(batch_advantages.numpy().tolist())
-                values_t.extend(V_t.numpy().tolist())
-                values_t_plus_n.extend(V_t_plus_n.numpy().tolist())
+    if write_index != total_frames:
+        logging.warning(
+            f"Produced {write_index} frames, expected {total_frames}; truncating outputs."
+        )
+        advantages = advantages[:write_index]
 
-    return np.array(advantages, dtype=np.float32), np.array(values_t, dtype=np.float32), np.array(values_t_plus_n, dtype=np.float32)
+    return advantages
 
 def write_advantages_to_dataset(dataset_root, repo_id, advantages, lerobot_version='v16'):
     """
@@ -262,19 +291,17 @@ def write_advantages_to_dataset(dataset_root, repo_id, advantages, lerobot_versi
     )
 
     total_episodes = dataset_meta.total_episodes
-    episode_advantages = {}
-
     start_idx = 0
-    for episode_idx in range(total_episodes):
+
+    logging.info(f"Writing advantages to {total_episodes} episodes...")
+
+    # Process each episode (stream slices to avoid building large Python lists/dicts)
+    for episode_idx in tqdm(range(total_episodes), desc="Writing advantages"):
         episode_length = dataset_meta.episodes[episode_idx]['length']
         end_idx = start_idx + episode_length
-        episode_advantages[episode_idx] = advantages[start_idx:end_idx].tolist()
+        episode_advs = advantages[start_idx:end_idx]
         start_idx = end_idx
 
-    logging.info(f"Writing advantages to {len(episode_advantages)} episodes...")
-
-    # Process each episode
-    for episode_idx, episode_advs in tqdm(episode_advantages.items(), desc="Writing advantages"):
         # Find which chunk this episode belongs to
         chunk_idx = episode_idx // info['chunks_size']
 
@@ -290,17 +317,23 @@ def write_advantages_to_dataset(dataset_root, repo_id, advantages, lerobot_versi
 
         # Check if advantage column already exists
         if 'advantage' in table.column_names:
-            # Remove old advantage column
-            column_names = table.column_names
-            advantage_idx = column_names.index('advantage')
-            table = table.remove_column(advantage_idx)
-
-        # Add advantage column
-        advantage_array = pa.array(episode_advs, type=pa.float32())
-        table = table.append_column('advantage', advantage_array)
+            # Replace existing advantage column
+            advantage_idx = table.column_names.index('advantage')
+            advantage_array = pa.array(episode_advs, type=pa.float32())
+            table = table.set_column(advantage_idx, 'advantage', advantage_array)
+        else:
+            # Add advantage column
+            advantage_array = pa.array(episode_advs, type=pa.float32())
+            table = table.append_column('advantage', advantage_array)
 
         # Write back to parquet file
         pq.write_table(table, parquet_file)
+
+    if start_idx != len(advantages):
+        logging.warning(
+            f"Episode metadata consumed {start_idx} frames, but advantages has {len(advantages)}; "
+            "dataset metadata may not match dataset iteration order."
+        )
 
     logging.info(f"Successfully wrote advantages to dataset")
     logging.info(f"Advantage statistics: mean={advantages.mean():.4f}, std={advantages.std():.4f}, "
@@ -438,7 +471,7 @@ def main(args: Args) -> None:
             )
 
             # Compute advantages directly
-            advantages, values_t, values_t_plus_n = compute_advantages_with_values(
+            advantages = compute_advantages_with_values(
                 model=model,
                 processor=processor,
                 dataset=vla_dataset_single,
@@ -460,7 +493,7 @@ def main(args: Args) -> None:
             )
 
             # Collect advantages for dataset-level statistics
-            all_advantages_for_dataset.extend(advantages.tolist())
+            all_advantages_for_dataset.append(advantages)
 
             # Compute and store per-repo statistics
             percentiles_to_compute = list(range(0, 101, 5))  # 0, 5, 10, 15, ..., 95, 100
@@ -509,7 +542,11 @@ def main(args: Args) -> None:
 
         # Compute and log percentile statistics for this robot_dataset
         if all_advantages_for_dataset:
-            all_advantages_array = np.array(all_advantages_for_dataset)
+            all_advantages_array = (
+                all_advantages_for_dataset[0]
+                if len(all_advantages_for_dataset) == 1
+                else np.concatenate(all_advantages_for_dataset, axis=0)
+            )
 
             # Compute all percentiles (0-100)
             all_percentiles = list(range(101))  # 0, 1, 2, ..., 100

@@ -66,6 +66,8 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         self.image_resolution: Dict[str, Tuple[int, int]] = copy.deepcopy(image_resolution)
         self.image_augmentation: Dict[str, Dict[str, Any]] = copy.deepcopy(image_augmentation)
         self.image_num = len(self.key_mapping['images'])
+        self.image_input_keys = list(self.key_mapping.get("images", {}).values())
+
 
         # Action configuration
         self.action_valid_dim: Dict[str, Tuple[int, int]] = copy.deepcopy(action_valid_dim)
@@ -355,23 +357,10 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         state_key = self.key_mapping["state"]
         prompt_key = self.key_mapping["prompt"]                
 
-        # Build reversible mapping for image keys
-        images_mapping = dict(self.key_mapping["images"])
-        reverse_images_mapping = {v: k for k, v in images_mapping.items()}
-
         processed: Dict[str, Any] = {}
 
         # Images and image masks
-        images_input = [
-            torch.stack([instance[key] for instance in instances], dim=0)
-            for key in reverse_images_mapping
-            if key in instances[0]
-        ]
-        # Transform images into List[List[cam_1, cam_2, ...]]
-        images_nested = [
-            list(sample_imgs)
-            for sample_imgs in zip(*(cam_batch.unbind(0) for cam_batch in images_input))
-        ]
+        images_nested = [[instance[key] for key in self.image_input_keys] for instance in instances]
 
         # Prompt
         image_tokens = " ".join([self.vl_processor.boi_token] * self.image_num)

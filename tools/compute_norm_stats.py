@@ -33,8 +33,6 @@ def parse_args():
     )
     return parser.parse_args()
 
-
-
 def _prepare_processor(model_args: ModelArguments, model_config):
     processor_kwargs = dict(model_args.processor_kwargs or {})
     normalization_base = processor_kwargs.get("normalization_base_path")
