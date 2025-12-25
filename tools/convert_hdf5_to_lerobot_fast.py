@@ -456,35 +456,51 @@ def extract_episode_frames(
                 if "rgb" in feature_name_hd5:
                     continue
 
-                if 'prompt' in feature_id:
-                    if feature_name_hd5 in file.keys():
-                        text = file[feature_name_hd5][frame_idx].decode('utf-8')
-                        text_list = [ord(char) for char in text]
-                        text_list += [32] * (128 - len(text_list))
-                        frame[feature_id] = torch.from_numpy(np.array(text_list))
+                # if 'prompt' in feature_id:
+                #     if feature_name_hd5 in file.keys():
+                #         text = file[feature_name_hd5][frame_idx].decode('utf-8')
+                #         text_list = [ord(char) for char in text]
+                #         text_list += [32] * (128 - len(text_list))
+                #         frame[feature_id] = torch.from_numpy(np.array(text_list))
+
 
                 elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
-                    torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx])
-                    left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx])
-                    left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx]
-                    right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx])
-                    right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx]
-                    head = file['joints_dict/joints_position_command'][frame_idx][-2:]
-                    chassis = file['joints_dict/joints_position_command'][frame_idx][:3]
-
+                    merge_pose = file['command_poses_dict/merge_pose'][frame_idx]
+                    joint_pose = file['joints_dict/joints_position_command'][frame_idx]
+                    torso = xyz_quat_to_so3(merge_pose[7:14])
+                    left_hand = xyz_quat_to_so3(merge_pose[14:21])
+                    left_g = joint_pose[14]
+                    right_hand = xyz_quat_to_so3(merge_pose[21:28])
+                    right_g = joint_pose[22]
+                    head = joint_pose[-2:]
+                    chassis = joint_pose[:3]
                     merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
                     frame[feature_id] = torch.from_numpy(merge)
+
+                # elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
+                #     torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx])
+                #     left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx])
+                #     left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx]
+                #     right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx])
+                #     right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx]
+                #     head = file['joints_dict/joints_position_command'][frame_idx][-2:]
+                #     chassis = file['joints_dict/joints_position_command'][frame_idx][:3]
+
+                #     merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+                #     frame[feature_id] = torch.from_numpy(merge)
 
                 elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
                     if replace_state_with_action and frame_idx > 0:
                         # Use previous frame's action as current state
-                        prev_torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx - 1])
-                        prev_left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx - 1])
-                        prev_left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx - 1]
-                        prev_right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx - 1])
-                        prev_right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx - 1]
-                        prev_head = file['joints_dict/joints_position_command'][frame_idx - 1][-2:]
-                        prev_chassis = file['joints_dict/joints_position_command'][frame_idx - 1][:3]
+                        prev_merge_pose = file['command_poses_dict/merge_pose'][frame_idx - 1]
+                        prev_joint_pose = file['joints_dict/joints_position_command'][frame_idx - 1]
+                        prev_torso = xyz_quat_to_so3(prev_merge_pose[7:14])
+                        prev_left_hand = xyz_quat_to_so3(prev_merge_pose[14:21])
+                        prev_left_g = prev_joint_pose[14]
+                        prev_right_hand = xyz_quat_to_so3(prev_merge_pose[21:28])
+                        prev_right_g = prev_joint_pose[22]
+                        prev_head = prev_joint_pose[-2:]
+                        prev_chassis = prev_joint_pose[:3]
 
                         merge = np.concatenate([prev_torso, prev_left_hand, prev_left_g, prev_right_hand, prev_right_g, prev_head, prev_chassis])
                         frame[feature_id] = torch.from_numpy(merge)
@@ -501,6 +517,31 @@ def extract_episode_frames(
                         merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
                         frame[feature_id] = torch.from_numpy(merge)
 
+                # elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
+                #     if replace_state_with_action and frame_idx > 0:
+                #         # Use previous frame's action as current state
+                #         prev_torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx - 1])
+                #         prev_left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx - 1])
+                #         prev_left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx - 1]
+                #         prev_right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx - 1])
+                #         prev_right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx - 1]
+                #         prev_head = file['joints_dict/joints_position_command'][frame_idx - 1][-2:]
+                #         prev_chassis = file['joints_dict/joints_position_command'][frame_idx - 1][:3]
+
+                #         merge = np.concatenate([prev_torso, prev_left_hand, prev_left_g, prev_right_hand, prev_right_g, prev_head, prev_chassis])
+                #         frame[feature_id] = torch.from_numpy(merge)
+                #     else:
+                #         # Use actual state
+                #         torso = xyz_quat_to_so3(file['poses_dict/astribot_torso'][frame_idx])
+                #         left_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_left'][frame_idx])
+                #         left_g = file['poses_dict/astribot_gripper_left'][frame_idx]
+                #         right_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_right'][frame_idx])
+                #         right_g = file['poses_dict/astribot_gripper_right'][frame_idx]
+                #         head = file['joints_dict/joints_position_state'][frame_idx][-2:]
+                #         chassis = file['joints_dict/joints_position_state'][frame_idx][:3]
+
+                #         merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+                #         frame[feature_id] = torch.from_numpy(merge)
                 elif feature_name_hd5 in file.keys():
                     frame[feature_id] = torch.from_numpy(file[feature_name_hd5][frame_idx])
 

@@ -48,7 +48,7 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
             with open(info_path, 'r', encoding='utf-8') as f:
                 info = json.load(f)
                 dataset_details.append({
-                    "name": dataset_path.name,
+                    "name": dataset_path.parent.name,  # Use parent dir name for better identification
                     "path": str(dataset_path),
                     "episodes": info.get("total_episodes", 0),
                     "frames": info.get("total_frames", 0),
@@ -201,10 +201,18 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
                 f.write(json.dumps(ep, ensure_ascii=False) + "\n")
 
     # --------- 5. Generate merge_info.json with source dataset tracking ---------
+    # Use parent directory name + dataset name for better identification
+    # e.g., "hdf5_output_20251219_xxx/lerobot_so3_data_30hz" -> "hdf5_output_20251219_xxx"
+    input_dataset_names = []
+    for d in dataset_dirs:
+        p = Path(d)
+        # Use parent directory name as identifier (more meaningful than "lerobot_so3_data_30hz")
+        input_dataset_names.append(p.parent.name)
+
     merge_metadata = {
         "merge_timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "num_input_datasets": len(dataset_dirs),
-        "input_datasets": [str(Path(d).name) for d in dataset_dirs],
+        "input_datasets": input_dataset_names,
         "source_datasets": sorted(list(set(all_source_datasets))),  # Deduplicated original sources
         "dataset_details": dataset_details,
         "merged_statistics": {

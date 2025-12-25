@@ -6,29 +6,29 @@ set -euo pipefail
 # ============================================================================
 # Root directory (used to convert relative paths to absolute paths)
 # Example: ROOT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
-ROOT_DIR=""
+ROOT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
 
 # Input dataset directory (WITHOUT REPO_ID if you also set REPO_ID below)
 # Example: INPUT_DIR="Fold_clothes_Right"
-INPUT_DIR=""
+INPUT_DIR="Fold_clothes_Right_tidy"
 
 # Output root directory (will create multiple output datasets under this dir)
 # Example: OUTPUT_ROOT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes/splits"
-OUTPUT_ROOT_DIR=""
+OUTPUT_ROOT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes/Fold_clothes_Right_tidy_splits_900"
 
 # Split points: each id is the FIRST episode of the NEXT split
 # Example: SPLIT_EPISODE_IDS=(100 200 350)
-SPLIT_EPISODE_IDS=()
+SPLIT_EPISODE_IDS=(300 600 900)
 
 # Other parameters
-CHUNK_SIZE=""       # empty means reuse input info.json chunks_size
+CHUNK_SIZE=1000       # empty means reuse input info.json chunks_size
 MAX_WORKERS=16
 
 # Optional: append repo_id to paths (same convention as merge_lerobot_datasets.sh)
-REPO_ID=""
+REPO_ID="lerobot_so3_data_30hz"
 
 # Optional: output directory name prefix (default: input repo_id directory name)
-OUTPUT_NAME_PREFIX=""
+OUTPUT_NAME_PREFIX="Fold_clothes_Right"
 
 # ============================================================================
 
@@ -82,6 +82,9 @@ if [[ -n "$CHUNK_SIZE" ]]; then
 fi
 if [[ -n "$OUTPUT_NAME_PREFIX" ]]; then
   SPLIT_ARGS+=(--output-name-prefix "$OUTPUT_NAME_PREFIX")
+fi
+if [[ -n "$REPO_ID" ]]; then
+  SPLIT_ARGS+=(--repo-id "$REPO_ID")
 fi
 
 echo "[INFO] 输入数据集: $IN_PATH"

@@ -107,6 +107,7 @@ def split_lerobot_dataset(
     chunk_size: int | None,
     max_workers: int,
     output_name_prefix: str | None,
+    repo_id: str | None = None,
 ) -> list[Path]:
     input_dir = input_dir.resolve()
     output_root_dir = output_root_dir.resolve()
@@ -145,7 +146,11 @@ def split_lerobot_dataset(
     out_dirs: list[Path] = []
     for start_ep, end_ep in segments:
         seg_name = f"{output_name_prefix}_ep{start_ep:06d}-{end_ep - 1:06d}"
-        out_dir = output_root_dir / seg_name
+        # If repo_id is specified, create repo_id subdirectory under segment directory
+        if repo_id:
+            out_dir = output_root_dir / seg_name / repo_id
+        else:
+            out_dir = output_root_dir / seg_name
         if out_dir.exists():
             raise FileExistsError(f"输出目录已存在（请先删除或换名字）: {out_dir}")
         out_dirs.append(out_dir)
@@ -295,6 +300,7 @@ def main() -> None:
     parser.add_argument("--chunk-size", type=int, default=None, help="输出 chunks_size（默认复用输入 info.json 的 chunks_size）")
     parser.add_argument("--max-workers", type=int, default=16, help="并发线程数（parquet 读写+视频拷贝）")
     parser.add_argument("--output-name-prefix", type=str, default=None, help="输出数据集目录名前缀（默认使用 input-dir 的目录名）")
+    parser.add_argument("--repo-id", type=str, default=None, help="在输出目录下创建 repo_id 子文件夹（如 lerobot_so3_data_30hz）")
     args = parser.parse_args()
 
     split_lerobot_dataset(
@@ -304,6 +310,7 @@ def main() -> None:
         chunk_size=args.chunk_size,
         max_workers=int(args.max_workers),
         output_name_prefix=args.output_name_prefix,
+        repo_id=args.repo_id,
     )
 
 
