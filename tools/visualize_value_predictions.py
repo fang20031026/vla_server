@@ -15,6 +15,7 @@ import cv2
 from pathlib import Path
 from tqdm import tqdm
 from typing import Dict, Any
+from peft import PeftModel
 from transformers import HfArgumentParser, AutoProcessor
 
 from src.datasets import VlaDataset
