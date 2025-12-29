@@ -1,47 +1,69 @@
+"""Asynchronous WebSocket policy server backed by shared-memory buffers.
 
-import cv2
-import time
+This module implements a simple two-role WebSocket server:
+- sender: pushes observations into shared memory
+- receiver: receives broadcasted actions from shared memory
+
+A separate process (`SubAndPubWorker`) handles WebSocket I/O while the parent
+process runs model inference and writes actions back to shared memory.
+"""
+
+from __future__ import annotations
+
 import asyncio
-import websockets
-import numpy as np
+import logging
 import multiprocessing as mp
+import time
 from multiprocessing.shared_memory import SharedMemory
+from typing import Any
+
+import numpy as np
+import websockets
 
 from . import msgpack_numpy
 from .policy import BasePolicy
+from src.utils.logging import setup_logging
+
+module_logger = logging.getLogger(__name__)
 
 mp_lock = mp.Lock()
-HEAD_IMG_SIZE = (3, 224, 224)   # 假设头部图像尺寸为 224x224x3
-LEFT_IMG_SIZE = (3, 224, 224)   # 假设左手图像尺寸为 224x224x3
-RIGHT_IMG_SIZE = (3, 224, 224)  # 假设右手图像尺寸为 224x224x3
-STATE_SIZE = (31, )             # 假设状态尺寸为 (31, 1)
-ACTION_SIZE = (32, 31)          # 假设动作尺寸为 (50, 31)
+
+# Assumed observation shapes (channel-first).
+HEAD_IMG_SIZE = (3, 224, 224)
+LEFT_IMG_SIZE = (3, 224, 224)
+RIGHT_IMG_SIZE = (3, 224, 224)
+STATE_SIZE = (31,)
+ACTION_SIZE = (32, 31)
+
 USE_PROMPT = True
-PROMPT_SIZE = 128               # prompt长度
+PROMPT_SIZE = 128  # Prompt length in bytes.
+
 
 class SharedDataBuffer:
-    """共享内存缓冲区"""
-    def __init__(self, data_shape: tuple, dtype: np.dtype):
+    """Shared-memory buffer used to exchange numpy arrays between processes."""
+
+    def __init__(self, data_shape: tuple[int, ...], dtype: np.dtype):
         self.data_shape = data_shape
         self.dtype = dtype
-        self.size = np.prod(data_shape) * np.dtype(dtype).itemsize
+        self.size = int(np.prod(data_shape)) * np.dtype(dtype).itemsize
         
-        # 创建两个共享内存块（双缓冲）
+        # Allocate a shared memory block.
         self.shm = SharedMemory(create=True, size=self.size)
         self.buffer = np.ndarray(data_shape, dtype=dtype, buffer=self.shm.buf)
     
-    def write(self, data: np.ndarray):
-        """写入数据"""
+    def write(self, data: np.ndarray | float | int) -> None:
+        """Write data into the shared buffer."""
         np.copyto(self.buffer, data)
 
     def read(self) -> np.ndarray:
-        """读取数据"""
-        return self.buffer.copy()  # 返回拷贝以避免外部修改
+        """Read a copy of the shared buffer to avoid external mutation."""
+        return self.buffer.copy()
 
-    def close(self):
-        """释放共享内存"""
+    def close(self) -> None:
+        """Release the shared memory block."""
         self.shm.close()
         self.shm.unlink()
+
 
 class SubAndPubWorker(mp.Process):
     def __init__(self, host: str, port: int,
@@ -49,11 +71,11 @@ class SubAndPubWorker(mp.Process):
                  input_buffer_right: SharedDataBuffer, input_buffer_state: SharedDataBuffer,
                  input_buffer_prompt: SharedDataBuffer, input_buffer_timestamp: SharedDataBuffer,
                  output_buffer_timestamp: SharedDataBuffer, output_buffer_action: SharedDataBuffer):
-        """初始化推理工作进程"""
+        """Initialize the background process handling WebSocket I/O."""
         super().__init__()
-        self.clients = set()  # 存储所有连接的客户端
-        self.sender_clients = set()  # 存储发送者客户端
-        self.receiver_clients = set()  # 存储接收者客户端
+        self.clients = set()
+        self.sender_clients = set()
+        self.receiver_clients = set()
         self._host = host
         self._port = port
         self.input_buffer_head = input_buffer_head
@@ -79,59 +101,57 @@ class SubAndPubWorker(mp.Process):
             self._host,
             self._port,
             compression=None,
-            max_size=100 * 1024 * 1024,  # 设置为100MB
-            max_queue=10  # 同时增加队列大小
+            max_size=100 * 1024 * 1024,  # 100MB
+            max_queue=10,
         )
+        module_logger.info("WebSocket I/O worker started on %s:%s", self._host, self._port)
         return server
 
     async def _process_messages(self):
-        """从共享内存获取推理结果并广播给接收者"""
+        """Read inference results from shared memory and broadcast to receivers."""
         last_timestamp = 0.0
         while True:
-            # 读取结果
             timestamp = self.output_buffer_timestamp.read()
             action = self.output_buffer_action.read()
 
             if timestamp is not None and action is not None:
                 if timestamp[0] != last_timestamp:
-                    # 准备响应数据
                     response = {
-                        "obs_timestamp": float(timestamp[0]),   # 转为Python float
-                        "actions": action                        # 转为Python list
+                        "obs_timestamp": float(timestamp[0]),
+                        "actions": action,
                     }
                     packed_response = msgpack_numpy.packb(response)
 
                     for receiver in self.receiver_clients:
                         try:
                             await receiver.send(packed_response)
-                        except:
+                        except Exception:
                             continue
-                    last_timestamp = timestamp[0]  # 更新最后发送的时间戳
+                    last_timestamp = timestamp[0]
             
-            await asyncio.sleep(0.001)  # 避免空转
+            await asyncio.sleep(0.001)
 
     async def _handler(self, websocket):
-        # 为新连接分配唯一ID
+        # Assign a unique id for each connection.
         client_id = id(websocket)
         self.clients.add(websocket)
-        print(f"New client connected: {client_id}")
+        module_logger.info("New client connected: %s", client_id)
 
         try:
-            # 接收客户端初始消息以确定角色
+            # Determine connection role: sender or receiver.
             initial_msg = await websocket.recv()
             role_msg = msgpack_numpy.unpackb(initial_msg)
 
             if role_msg.get("role") == "sender":
                 self.sender_clients.add(websocket)
-                print(f"Client {client_id} registered as sender")
+                module_logger.info("Client %s registered as sender", client_id)
                 
-                # 处理发送者的消息
                 while True:
                     try:
                         obs_recv = await websocket.recv()
                         obs = msgpack_numpy.unpackb(obs_recv)
 
-                        # 将数据写入共享内存（带锁）
+                        # Write observation to shared memory under lock.
                         with mp_lock:
                             self.input_buffer_state.write(np.array(obs["state"], dtype=np.float64))
                             self.input_buffer_head.write(np.array(obs["images"]["cam_high"], dtype=np.float32))
@@ -139,32 +159,29 @@ class SubAndPubWorker(mp.Process):
                             self.input_buffer_right.write(np.array(obs["images"]["cam_right_wrist"], dtype=np.float32))
                             self.input_buffer_timestamp.write(obs["obs_timestamp"])
                             if USE_PROMPT:
-                                # 将字符串转换为numpy数组
                                 prompt_str = obs["prompt"]
-                                prompt_bytes = prompt_str.encode('utf-8')[:PROMPT_SIZE-1]  # 留一个位置给\0
+                                prompt_bytes = prompt_str.encode("utf-8")[: PROMPT_SIZE - 1]
                                 prompt_arr = np.zeros(PROMPT_SIZE, dtype=np.uint8)
-                                prompt_arr[:len(prompt_bytes)] = np.frombuffer(prompt_bytes, dtype=np.uint8)
+                                prompt_arr[: len(prompt_bytes)] = np.frombuffer(prompt_bytes, dtype=np.uint8)
                                 prompt_arr[len(prompt_bytes)] = 0
                                 self.input_buffer_prompt.write(prompt_arr)
 
                     except websockets.ConnectionClosed:
-                        print(f"Sender {client_id} disconnected")
+                        module_logger.info("Sender %s disconnected", client_id)
                         break
-                        # await asyncio.sleep(0.005)
                     except Exception as e:
-                        print(f"Error with sender {client_id}: ", e)
+                        module_logger.warning("Error with sender %s: %s", client_id, e)
                         await asyncio.sleep(0.005)
             
             elif role_msg.get("role") == "receiver":
                 self.receiver_clients.add(websocket)
-                print(f"Client {client_id} registered as receiver")
+                module_logger.info("Client %s registered as receiver", client_id)
                 
-                # 保持连接，等待接收消息
                 while True:
                     await asyncio.sleep(0.1)
 
         except Exception as e:
-            print(f"Error with client {client_id}: {str(e)}")
+            module_logger.warning("Error with client %s: %s", client_id, e)
         
         finally:
             self.clients.discard(websocket)
@@ -173,11 +190,12 @@ class SubAndPubWorker(mp.Process):
 
 
 class WebsocketPolicyServerAsynchronous:
+    """Run inference in the main process and communicate via shared memory."""
 
     def __init__(self, policy: BasePolicy, host: str = "0.0.0.0", port: int = 8000) -> None:
         self._policy = policy
         
-        # 共享内存缓冲区（假设图像尺寸为 640x480x3 的 uint8 数组）
+        # Shared-memory buffers (shapes are channel-first).
         self.input_buffer_head = SharedDataBuffer(HEAD_IMG_SIZE, np.float32)
         self.input_buffer_left = SharedDataBuffer(LEFT_IMG_SIZE, np.float32)
         self.input_buffer_right = SharedDataBuffer(RIGHT_IMG_SIZE, np.float32)
@@ -187,7 +205,6 @@ class WebsocketPolicyServerAsynchronous:
         self.output_buffer_timestamp = SharedDataBuffer((1, ), np.float64)
         self.output_buffer_action = SharedDataBuffer(ACTION_SIZE, np.float64)
 
-        # 启动子进程
         self.worker = SubAndPubWorker(
             host=host,
             port=port,
@@ -201,6 +218,7 @@ class WebsocketPolicyServerAsynchronous:
             output_buffer_action=self.output_buffer_action
         )
         self.worker.start()
+        module_logger.info("Inference loop started in main process")
         self.run_infer()
     
     def run_infer(self):
@@ -222,7 +240,7 @@ class WebsocketPolicyServerAsynchronous:
                     obs_prompt = self.input_buffer_prompt.read()
 
             if any(x is None for x in [obs_head, obs_left, obs_right, obs_timestamp]):
-                time.sleep(0.001)  # 避免空转
+                time.sleep(0.001)
                 continue
 
             if last_obs_timestamp is None:
@@ -231,36 +249,35 @@ class WebsocketPolicyServerAsynchronous:
             if obs_timestamp[0] != last_obs_timestamp:
                 last_obs_timestamp = obs_timestamp[0]
                 # obs_dict["obs_timestamp"] = obs_timestamp[0]
-                obs_dict["state"] = obs_state.reshape(-1)  # 假设状态是一个一维数组
+                obs_dict["state"] = obs_state.reshape(-1)
                 obs_dict["cam_high"] = obs_head.reshape(HEAD_IMG_SIZE)
                 obs_dict["cam_left_wrist"] = obs_left.reshape(LEFT_IMG_SIZE)
                 obs_dict["cam_right_wrist"] = obs_right.reshape(RIGHT_IMG_SIZE)
 
                 if USE_PROMPT:
-                    prompt_str = bytes(obs_prompt).decode('utf-8').split('\0')[0]
+                    prompt_str = bytes(obs_prompt).decode("utf-8", errors="ignore").split("\0")[0]
                     obs_dict["prompt"] = prompt_str
 
                 action = self._policy.infer(obs_dict)
                 t1 = time.perf_counter()
                 infer_ms = (t1 - t0) * 1000.0
-                print(f"推理耗时: {infer_ms:.2f} ms")
+                module_logger.debug("Inference time: %.2f ms", infer_ms)
 
                 self.output_buffer_timestamp.write(obs_timestamp[0])
                 self.output_buffer_action.write(action["actions"])
             else:
                 time.sleep(0.001)
 
-class BasePolicy(BasePolicy):
-    def __init__(self):
-        pass
+class DummyPolicy(BasePolicy):
+    """Simple policy used for local debugging."""
 
-    def infer(self, obs_dict):
-        """模拟推理方法，返回一个动作"""
+    def infer(self, obs: dict[str, Any]) -> dict[str, Any]:
         time.sleep(0.042)
         action = np.random.rand(50, 31).astype(np.float64)
         return {"actions": action}
 
+
 if __name__ == "__main__":
-    policy = BasePolicy()  # 假设你有一个 BasePolicy 类
-    print("Starting server...")
-    server = WebsocketPolicyServerAsynchronous(policy=policy, host="0.0.0.0", port=8000)
+    setup_logging(level="info")
+    module_logger.info("Starting server...")
+    server = WebsocketPolicyServerAsynchronous(policy=DummyPolicy(), host="0.0.0.0", port=8000)

@@ -1,49 +1,60 @@
 #!/bin/bash
-# Merge pre-computed advantages from datasets to generate statistics
-# This script reads advantage values from parquet files without recomputing them
+# Merge pre-computed advantages from datasets to generate statistics.
+# This script reads advantage values from parquet files without recomputing them.
+#
+# Usage:
+#   bash scripts/tools/merge_advantages.sh <config_name> [output_dir]
+#
+# Examples:
+#   bash scripts/tools/merge_advantages.sh pi05_fold_clothes_300
+#   bash scripts/tools/merge_advantages.sh pi05_fold_clothes_300 /kpfs-regular/xavier/norm/pi05_fold_clothes_1223_cfg_70
+
+set -euo pipefail
+
 export CUDA_VISIBLE_DEVICES=0
 export CUDA_HOME=/usr/local/cuda-12.4
-export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
-export CONDA_ENV=vla_new
 
-source $CONDA_PREFIX
-conda activate $CONDA_ENV
-# Configuration
-CONFIG_NAME="$1"
-CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-OUTPUT_DIR="/kpfs-regular/xavier/norm/pi05_fold_clothes_1223_cfg_70"  # Leave empty to use normalization_base_path from config
+CONFIG_NAME="${1:-}"
+if [ -z "$CONFIG_NAME" ]; then
+  echo "Usage: bash $0 <config_name> [output_dir]" >&2
+  exit 1
+fi
 
-# Get script directory and repository root
+OUTPUT_DIR="${2:-}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-# Build command
-CMD="python tools/merge_advantages.py --config_path $CONFIG_PATH"
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
-if [ -n "$OUTPUT_DIR" ]; then
-  CMD="$CMD --output_dir $OUTPUT_DIR"
+CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
+# CONFIG_PATH="configs/train_example/${CONFIG_NAME}.yaml"
+
+if [ ! -f "$CONFIG_PATH" ]; then
+  echo "配置文件不存在: $CONFIG_PATH" >&2
+  exit 1
 fi
 
-# Print configuration
+CMD=(python tools/merge_advantages.py
+  --config_path "$CONFIG_PATH"
+)
+
+if [ -n "$OUTPUT_DIR" ]; then
+  CMD+=(--output_dir "$OUTPUT_DIR")
+fi
+
 echo "=========================================="
 echo "Merge Advantages Statistics"
 echo "=========================================="
-echo "Config: $CONFIG_PATH"
+echo "Config:          $CONFIG_PATH"
 if [ -n "$OUTPUT_DIR" ]; then
-  echo "Output: $OUTPUT_DIR"
+  echo "Output dir:      $OUTPUT_DIR"
 else
-  echo "Output: (from config normalization_base_path)"
+  echo "Output dir:      (from config normalization_base_path)"
 fi
 echo "=========================================="
 echo ""
 
-# Run the command
-echo "Running: $CMD"
-echo ""
-eval $CMD
-
-echo ""
-echo "=========================================="
-echo "Done!"
-echo "=========================================="
+"${CMD[@]}"

@@ -2,13 +2,12 @@
 set -euo pipefail
 
 export HF_HOME=/kpfs-regular/xavier/.cache/huggingface
-export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
-export CONDA_ENV=vla_new
-source $CONDA_PREFIX
-conda activate $CONDA_ENV
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PROJECT_ROOT=$(cd "${SCRIPT_DIR}/../.." && pwd)
+
+source "$PROJECT_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
 CHECKPOINT_DIR=${CHECKPOINT_DIR:-/kpfs-regular/xavier/code/checkpoints/pi05/pi05_fold_clothes_coarse_1216/checkpoint-20000}
 CONFIG_PATH=${CONFIG_PATH:-${PROJECT_ROOT}/configs/train_ksy/pi05_fold_clothes_coarse_1216.yaml}

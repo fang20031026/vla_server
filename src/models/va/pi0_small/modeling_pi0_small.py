@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 from torch.nn import init
 import torch.nn.functional as F
-from typing import Dict, Literal, Tuple, List, Optional
+from typing import Dict, Literal, Tuple, List, Optional, Sequence
 from dataclasses import dataclass
 from transformers import PreTrainedModel, AutoConfig, AutoModel
 from transformers.modeling_outputs import ModelOutput
@@ -26,7 +26,7 @@ class PI0Small_VAOutput(ModelOutput):
     loss: Optional[torch.FloatTensor] = None
     extra_metrics: Optional[Dict[str, torch.FloatTensor]] = None
 
-Variant = Literal["dummy", "tiny", "small", "base", "large"]
+Variant = Literal["small"]
 
 LN_EPS = 1e-6
 
@@ -50,7 +50,7 @@ def get_variant(variant: Variant, encoder: bool, **kwargs) -> Tuple[nn.Module, i
                 **kwargs,
             ), 384
 
-    raise ValueError(f"Invalid transformer variant: {variant}")
+    raise ValueError(f"Unsupported transformer variant: {variant}. Only 'small' is supported.")
 
 
 # -------------------- 工具小函数 --------------------
@@ -230,7 +230,7 @@ class AttentionBlock(nn.Module):
             if module.bias is not None:
                 init.zeros_(module.bias)
 
-    def forward(self, q, kv, q_pos, kv_pos, mask=None, attention_fn=None) -> torch.Tensor:
+    def forward(self, q, kv, q_pos, kv_pos, mask=None) -> torch.Tensor:
         # ---- 线性映射 ----
         q = self.q_proj(q + q_pos)
         k = self.k_proj(kv + kv_pos)
@@ -495,7 +495,6 @@ class TransformerEncoderBlock(nn.Module):
     
     def forward(self, x: TokenSequence) -> torch.Tensor:
         x_tokens, x_pos, x_mask = x.tokens, x.pos, x.mask
-        b, seq, _ = x_tokens.shape
 
         if x_mask is not None:
             if x_mask.ndim == 2:      # (b, seq) -> (b, seq, seq)
@@ -580,7 +579,6 @@ class TransformerEncoder(nn.Module):
 
 
     def forward(self, x: TokenSequence) -> TokenSequence:
-        b, seq, _ = x.tokens.shape
         orig_pos = x.pos.clone()
 
         # ------------------ Self-Attention PosEmb ------------------
@@ -643,7 +641,6 @@ class TransformerDecoder(nn.Module):
         xattn_cond: TokenSequence,
         adaln_cond: torch.Tensor, 
     ) -> TokenSequence:
-        b, seq, _ = x.tokens.shape
         orig_pos = x.pos.clone()
 
         # ------------------ Self-Attention PosEmb ------------------
@@ -680,7 +677,7 @@ class TransformerDecoder(nn.Module):
 class Encoder(nn.Module):
     def __init__(
         self,
-        variant: str,
+        variant: Variant,
         state_dim: int,
         state_split_dims: tuple,
         state_split: bool,
@@ -741,11 +738,17 @@ class Encoder(nn.Module):
             nn.init.zeros_(self.state_proj.bias)
 
 
-    def forward(self, images, img_masks, state):
+    def forward(
+        self,
+        images: Sequence[torch.Tensor],
+        image_masks: Sequence[torch.BoolTensor],
+        state: torch.Tensor,
+    ) -> TokenSequence:
         """
-            - images: dict[name -> tensor(B,3,H,W)]
-            - state: tensor(B, state_dim)
-            - image_masks: dict[name -> tensor(B, N)]
+        输入：
+            - images: Sequence[Tensor]，每项为 (B, 3, H, W)
+            - image_masks: Sequence[BoolTensor]，每项为 (B,) 或 (B, N)
+            - state: Tensor (B, state_dim)
         """
         image_tokens: List[TokenSequence] = []
         state_tokens: List[TokenSequence] = []
@@ -753,7 +756,7 @@ class Encoder(nn.Module):
         for i in range(self.num_image_inputs):
             name = f"image_{i}"
             img = images[i]
-            mask = img_masks[i]
+            mask = image_masks[i]
             
             zimg = self.backbones[name](img)
 
@@ -761,8 +764,21 @@ class Encoder(nn.Module):
             pos = self.posembs[name]
             pos = pos.expand_as(zimg)
 
-            mask = mask.unsqueeze(-1).expand(zimg.size(0), zimg.size(1))  # (B,N)
-            image_tokens.append(TokenSequence(zimg, pos, mask))
+            if mask.dtype != torch.bool:
+                mask = mask.to(dtype=torch.bool)
+            if mask.ndim == 0:
+                mask = mask.expand(zimg.size(0))
+            if mask.ndim == 2 and mask.shape[1] == 1:
+                mask = mask.squeeze(1)
+
+            if mask.ndim == 1:
+                token_mask = mask[:, None].expand(zimg.size(0), zimg.size(1))  # (B, N)
+            elif mask.ndim == 2 and mask.shape == (zimg.size(0), zimg.size(1)):
+                token_mask = mask  # (B, N)
+            else:
+                raise ValueError(f"image_masks[{i}] 期望形状为 (B,) 或 (B, N)，实际为 {tuple(mask.shape)}")
+
+            image_tokens.append(TokenSequence(zimg, pos, token_mask))
 
         if self.state_split:
             start = 0
@@ -789,7 +805,7 @@ class Encoder(nn.Module):
 class Decoder(nn.Module):
     def __init__(
         self, 
-        variant: str, 
+        variant: Variant, 
         action_dim: int, 
         chunk_size: int,        
     ):
@@ -829,10 +845,7 @@ class Decoder(nn.Module):
         timestep: torch.Tensor,                    # [B]
         cond_tokens: TokenSequence
     ) -> torch.Tensor:
-        B, A, _ = noisy_actions.shape
-
         # input
-        pos = self.posemb_actions.unsqueeze(0)  # [1, A, D]
         tokens = self.in_proj(noisy_actions)  # (b, ah, embed_dim)
         tokens = TokenSequence(tokens=tokens, pos=self.posemb_actions)
 
@@ -920,8 +933,8 @@ class Pi0SmallModel(PreTrainedModel):
 
     def forward(
         self,
-        images: Dict[str, torch.Tensor],
-        image_masks: Dict[str, torch.BoolTensor],
+        images: Sequence[torch.Tensor],
+        image_masks: Sequence[torch.BoolTensor],
         state: torch.Tensor,
         actions: torch.Tensor,
         noise: Optional[torch.Tensor] = None,
@@ -950,8 +963,8 @@ class Pi0SmallModel(PreTrainedModel):
 
     def predict_actions(
         self,
-        images: Dict[str, torch.Tensor],
-        image_masks: Dict[str, torch.BoolTensor],
+        images: Sequence[torch.Tensor],
+        image_masks: Sequence[torch.BoolTensor],
         state: torch.Tensor,
         noise: Optional[torch.Tensor] = None,
         time: Optional[torch.Tensor] = None,

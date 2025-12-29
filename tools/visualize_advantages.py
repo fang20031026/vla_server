@@ -4,24 +4,23 @@ Visualize advantages on trajectories.
 This script reads pre-computed advantages from dataset parquet files and generates
 videos showing the advantage values overlaid on head camera images.
 """
-import yaml
-import json
-import tyro
-import logging
-import numpy as np
 import dataclasses
-import cv2
-import pyarrow.parquet as pq
+import json
+import logging
 from pathlib import Path
-from tqdm import tqdm
 from typing import List
+
+import cv2
+import numpy as np
+import pyarrow.parquet as pq
+import tyro
+import yaml
+from tqdm import tqdm
 from transformers import HfArgumentParser
 
 from src.datasets.dataset import _resolve_lerobot_dataset
-from src.utils import WarningFilter
 from src.trainer import CustomTrainingArguments, DataArguments, ModelArguments
-
-logging.getLogger().addFilter(WarningFilter())
+from src.utils.logging import setup_logging
 
 
 @dataclasses.dataclass
@@ -557,5 +556,5 @@ def main(args: Args) -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, force=True)
+    setup_logging(level="info")
     main(tyro.cli(Args))

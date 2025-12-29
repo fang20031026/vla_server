@@ -10,31 +10,28 @@ This single script handles the entire conversion pipeline:
 No dependencies on third_parts except the LeRobotDataset class itself.
 """
 
-import os
-import sys
-import h5py
-import json
-import shutil
 import argparse
+import json
 import logging
-import traceback
+import os
+import shutil
 import tempfile
-import cv2
-import torch
-import numpy as np
-from pathlib import Path
-from typing import List, Dict, Tuple, Optional
-from multiprocessing import Pool, cpu_count
-from tqdm import tqdm
+import time
+import traceback
 from dataclasses import dataclass
-from scipy.spatial.transform import Rotation as R
+from multiprocessing import Pool, cpu_count
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
-# Import LeRobotDataset (the only external dependency)
-try:
-    from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
-except ImportError:
-    print("Error: Cannot import LeRobotDataset. Make sure lerobot is installed.")
-    sys.exit(1)
+import cv2
+import h5py
+import numpy as np
+import torch
+from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
+from scipy.spatial.transform import Rotation as R
+from tqdm import tqdm
+
+from src.utils.logging import setup_logging
 
 
 # ============================================================================
@@ -234,11 +231,10 @@ def preprocess_object(obj: str) -> str:
 # ============================================================================
 
 def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3):
-    """统一的prompt写入函数（List[str]版本）"""
+    """Unified prompt writer for HDF5 (List[str] version)."""
     if not hdf5_path.exists():
         logging.error(f"HDF5 file not found: {hdf5_path}")
         return False
-    import time
     for attempt in range(max_retries):
         try:
             with h5py.File(hdf5_path, 'r+') as f:
@@ -258,12 +254,12 @@ def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3
 
 
 def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=30):
-    """统一处理所有HDF5文件的prompts"""
+    """Process prompts for all HDF5 files."""
     hdf5_files = list(hdf5_dir.glob("*.hdf5"))
     if not hdf5_files:
         return 0
     
-    # 无JSON场景
+    # Case: no JSON annotations.
     if not json_dir or not json_dir.exists():
         if not custom_coarse_prompt:
             logging.error("No JSON and no custom_coarse_prompt")
@@ -278,7 +274,7 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
                 success_count += 1
         return success_count
     
-    # 有JSON场景
+    # Case: with JSON annotations.
     json_files = list(json_dir.rglob('*.json'))
     if not json_files:
         if not custom_coarse_prompt:
@@ -306,7 +302,7 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
             continue
 
         for labels in annotations:
-            # 1) 取每个 item 自己的 fileName（不要只取 [0]）
+            # 1) Use each item's own fileName (do not only take [0]).
             video_name = labels.get("fileName", "")
             if not video_name:
                 continue
@@ -367,7 +363,7 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
             if not fine_list:
                 continue
 
-            # 3) 按你要求的“旧版一致”填充方式展开到 num_frames
+            # 3) Expand to num_frames using the legacy-compatible padding strategy.
             with h5py.File(hdf5_path, "r") as f:
                 num_frames = f["joints_dict/joints_position_command"].shape[0]
 
@@ -463,7 +459,7 @@ def extract_episode_frames(
     small_image_size: int = 224,
     replace_state_with_action: bool = False
 ):
-    """Extract frames from a single HDF5 episode (Generator版本 - 流式处理)
+    """Extract frames from a single HDF5 episode (generator version - streaming).
 
     Args:
         episode_path: Path to episode HDF5 file
@@ -478,7 +474,7 @@ def extract_episode_frames(
 
     with h5py.File(episode_path, "r") as file:
         # Extract compressed images (only for original resolution features)
-        # 优化：如果small_image_size为None或0，不需要解码所有帧用于resize
+        # Optimization: if small_image_size is None/0, skip decoding all frames for resize.
         total_mp4_frames = {}
         for feature_id in features:
             # Skip small resolution features here - they'll be generated from originals
@@ -495,7 +491,7 @@ def extract_episode_frames(
 
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
-        # 流式生成每一帧
+        # Stream frames one by one.
         for frame_idx in range(num_frames):
             frame = {}
 
@@ -583,7 +579,7 @@ def extract_episode_frames(
             else:
                 coarse_task = 'None'
 
-            # 流式yield每一帧，而不是append到列表
+            # Yield frames lazily instead of appending to a list.
             yield frame, tasks, coarse_task
 
 
@@ -596,21 +592,10 @@ class CompleteHDF5Converter:
 
     def __init__(self, config: ConverterConfig):
         self.config = config
-        self.setup_logging()
-
-    def setup_logging(self):
-        """Setup logging"""
-        logging.basicConfig(
-            level=logging.INFO,
-            format='%(asctime)s - [%(levelname)s] - %(message)s',
-            handlers=[
-                logging.StreamHandler()
-            ]
-        )
         self.logger = logging.getLogger(__name__)
 
     def process_json_annotations(self):
-        """Step 1: Process JSON annotations (优化版)"""
+        """Step 1: Process JSON annotations (optimized)."""
         self.logger.info(f"\n{'='*60}\nStep 1: Processing JSON Annotations\n{'='*60}")
         hdf5_dir = self.config.raw_path / 'hdf5'
         json_dir = self.config.raw_path / 'Labels' if (self.config.raw_path / 'Labels').exists() else None
@@ -660,7 +645,7 @@ class CompleteHDF5Converter:
             try:
                 self.logger.info(f"Processing {idx+1}/{len(episode_list)}: {episode_path.name}")
 
-                # 流式处理：直接从生成器中读取并写入，无需构建完整frames列表
+                # Streaming: read from the generator and write directly (avoid building a full frames list).
                 coarse_task = "None"
                 valid_frame_num = 0
 
@@ -830,12 +815,13 @@ def parse_args():
 
 
 def main():
+    setup_logging(level="info")
     args = parse_args()
 
     if args.num_workers is None:
         args.num_workers = max(1, cpu_count() - 1)
 
-    # 优化：将 small_image_size=0 转换为 None，跳过小分辨率处理
+    # Optimization: treat small_image_size=0 as None to skip low-resolution processing.
     if args.small_image_size == 0:
         args.small_image_size = None
         logging.info("small_image_size=0 detected, skipping small resolution processing for faster conversion")

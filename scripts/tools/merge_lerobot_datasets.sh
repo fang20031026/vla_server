@@ -1,5 +1,18 @@
-#!/usr/bin/env bash
+#!/bin/bash
+# Merge multiple LeRobot datasets into one.
+#
+# Usage:
+#   1) 在脚本内的 “Configuration” 区域配置路径与参数
+#   2) 运行：bash scripts/tools/merge_lerobot_datasets.sh
+
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$REPO_ROOT"
+
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
 # ============================================================================
 # Configuration
@@ -79,20 +92,8 @@ for d in "${INPUT_DIR_LIST[@]}"; do
   fi
 done
 
-# Find Python interpreter
-if command -v python3 >/dev/null 2>&1; then
-  PYTHON=python3
-elif command -v python >/dev/null 2>&1; then
-  PYTHON=python
-else
-  echo "未找到 python3/python，请先安装 Python" >&2
-  exit 1
-fi
-
 # Get merge script path
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-PROJECT_ROOT=$(realpath "$SCRIPT_DIR/../..")
-MERGE_SCRIPT="$PROJECT_ROOT/tools/merge_lerobot_datasets.py"
+MERGE_SCRIPT="tools/merge_lerobot_datasets.py"
 
 # Check script exists
 if [[ ! -f "$MERGE_SCRIPT" ]]; then
@@ -112,10 +113,8 @@ if [[ -n "$REPO_ID" ]]; then
 fi
 
 # Execute merge script
-exec "$PYTHON" "$MERGE_SCRIPT" \
+exec python "$MERGE_SCRIPT" \
   --dataset-dirs "$INPUT_DIRS_JOINED" \
   --output-dir "$OUTPUT_DIR" \
   --chunk-size "$CHUNK_SIZE" \
   --max-workers "$MAX_WORKERS"
-
-

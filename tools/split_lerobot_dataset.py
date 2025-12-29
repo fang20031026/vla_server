@@ -1,3 +1,5 @@
+"""Split a LeRobot dataset into multiple smaller datasets by episode index."""
+
 import argparse
 import json
 import logging
@@ -14,8 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from tqdm import tqdm
 
-
-logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
+from src.utils.logging import setup_logging
 
 
 @dataclass(frozen=True)
@@ -315,4 +316,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    setup_logging(level="info")
     main()

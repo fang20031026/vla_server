@@ -1,69 +1,71 @@
 #!/bin/bash
-# Script to visualize advantages from dataset
+# Visualize advantages from dataset and export videos.
+#
+# Usage:
+#   bash scripts/tools/visualize_advantage.sh <config_name> [output_dir] [num_trajectories] [episode_indices...]
+#
+# Examples:
+#   bash scripts/tools/visualize_advantage.sh pi06value_base
+#   bash scripts/tools/visualize_advantage.sh pi06value_base ./my_videos
+#   bash scripts/tools/visualize_advantage.sh pi06value_base ./my_videos 10
+#   bash scripts/tools/visualize_advantage.sh pi06value_base ./my_videos 0 0 5 10 15
+
+set -euo pipefail
 
 export CUDA_VISIBLE_DEVICES=0
 export CUDA_HOME=/usr/local/cuda-12.4
-export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
-export CONDA_ENV=vla_new
 
-source $CONDA_PREFIX
-conda activate $CONDA_ENV
-
-# Parse command line arguments
-if [ "$#" -lt 1 ]; then
-    echo "Usage: $0 <config_name> [output_dir] [num_trajectories] [episode_indices...]"
-    echo ""
-    echo "Examples:"
-    echo "  $0 pi06value_base                                    # Visualize 5 random episodes"
-    echo "  $0 pi06value_base ./my_videos                        # Custom output directory"
-    echo "  $0 pi06value_base ./my_videos 10                     # Visualize 10 random episodes"
-    echo "  $0 pi06value_base ./my_videos 0 0 5 10 15            # Specific episodes: 0, 5, 10, 15"
-    exit 1
+CONFIG_NAME="${1:-}"
+if [ -z "$CONFIG_NAME" ]; then
+  echo "Usage: bash $0 <config_name> [output_dir] [num_trajectories] [episode_indices...]" >&2
+  exit 1
 fi
 
-CONFIG_NAME="$1"
-CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-
-# Default output directory
-OUTPUT_DIR="${2:-/kpfs-regular/xavier/code/advantage_videos}"
-
-# Default number of trajectories
+OUTPUT_DIR="${2:-/kpfs-regular/xavier/code/advantage_videos/${CONFIG_NAME}}"
 NUM_TRAJECTORIES="${3:-2}"
 
-# Get script directory and repository root
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-echo "Config: $CONFIG_PATH"
-echo "Output directory: $OUTPUT_DIR"
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
-# Check if specific episode indices are provided
-if [ "$#" -gt 3 ]; then
-    # Episode indices provided as additional arguments
-    EPISODE_INDICES=""
-    shift 3  # Skip first 3 arguments (script, config, output_dir, num_trajectories)
-    for ep in "$@"; do
-        EPISODE_INDICES="$EPISODE_INDICES $ep"
-    done
+CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
+# CONFIG_PATH="configs/train_example/${CONFIG_NAME}.yaml"
 
-    echo "Visualizing specific episodes: $EPISODE_INDICES"
-
-    python tools/visualize_advantages.py \
-        --config_path="${CONFIG_PATH}" \
-        --output_dir="${OUTPUT_DIR}" \
-        --episode_indices $EPISODE_INDICES \
-        --fps 10
-else
-    # Use random sampling
-    echo "Visualizing $NUM_TRAJECTORIES random trajectories"
-
-    python tools/visualize_advantages.py \
-        --config_path="${CONFIG_PATH}" \
-        --output_dir="${OUTPUT_DIR}" \
-        --num_trajectories=${NUM_TRAJECTORIES} \
-        --fps 10
+if [ ! -f "$CONFIG_PATH" ]; then
+  echo "配置文件不存在: $CONFIG_PATH" >&2
+  exit 1
 fi
+
+CMD=(python tools/visualize_advantages.py
+  --config_path "$CONFIG_PATH"
+  --output_dir "$OUTPUT_DIR"
+  --fps 10
+)
+
+if [ "$#" -gt 3 ]; then
+  shift 3
+  EPISODE_INDICES=("$@")
+  CMD+=(--episode_indices "${EPISODE_INDICES[@]}")
+  MODE_DESC="episodes: ${EPISODE_INDICES[*]}"
+else
+  CMD+=(--num_trajectories "$NUM_TRAJECTORIES")
+  MODE_DESC="num_trajectories: $NUM_TRAJECTORIES"
+fi
+
+echo "=========================================="
+echo "Visualize Advantages"
+echo "=========================================="
+echo "Config:          $CONFIG_PATH"
+echo "Output dir:      $OUTPUT_DIR"
+echo "Mode:            $MODE_DESC"
+echo "FPS:             10"
+echo "=========================================="
+echo ""
+
+"${CMD[@]}"
 
 echo ""
 echo "Done! Videos saved to ${OUTPUT_DIR}"

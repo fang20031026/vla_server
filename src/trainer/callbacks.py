@@ -1,105 +1,271 @@
-import os
+"""Trainer callbacks used by the custom training loop.
+
+Includes progress/logging callbacks, checkpoint helpers, and optional BEMA weight
+tracking logic.
+"""
+
 import json
-import shutil
-import torch
 import logging
+import shutil
+from fnmatch import fnmatch
 from pathlib import Path
+from typing import Any, Optional, Sequence, Tuple
+
 import numpy as np
+import torch
 from transformers import (
-    TrainerCallback, 
     ProgressCallback,
+    PreTrainedModel,
+    TrainerCallback,
+    TrainerControl,
     TrainingArguments,
     TrainerState,
-    TrainerControl,
-    PreTrainedModel,
 )
 
 from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
-from transformers.trainer import logger
+
+module_logger = logging.getLogger(__name__)
+
+DEFAULT_CHECKPOINT_CLEANUP_KEEP_PATTERNS: Tuple[str, ...] = (
+    # Core HF model artifacts
+    "config.json",
+    "generation_config.json",
+    "trainer_state.json",
+    "latest",
+    # Common weight file names (safetensors / bin, sharded or not)
+    "model.safetensors",
+    "model.safetensors.index.json",
+    "model-*.safetensors",
+    "pytorch_model.bin",
+    "pytorch_model.bin.index.json",
+    "pytorch_model-*.bin",
+    # PEFT/LoRA artifacts (small, required to load adapters)
+    "adapter_config.json",
+    "adapter_model.safetensors",
+    "adapter_model.bin",
+    "adapter_model.safetensors.index.json",
+    "adapter_model-*.safetensors",
+    # Repo-specific extras
+    "extra_args",
+    "processor",
+)
+
+
+def _matches_any(name: str, patterns: Sequence[str]) -> bool:
+    return any(fnmatch(name, pat) for pat in patterns)
+
+
+def cleanup_checkpoint_contents(
+    checkpoint_dir: Path,
+    *,
+    keep_patterns: Sequence[str],
+) -> tuple[int, int]:
+    """Remove top-level entries in a checkpoint directory except those matching keep_patterns.
+
+    Note: keep_patterns are matched against *top-level* entry names (files/dirs) only.
+    """
+    deleted = 0
+    kept = 0
+
+    if not checkpoint_dir.exists():
+        return deleted, kept
+    if not checkpoint_dir.is_dir():
+        return deleted, kept
+
+    for child in sorted(checkpoint_dir.iterdir(), key=lambda p: p.name):
+        if _matches_any(child.name, keep_patterns):
+            kept += 1
+            continue
+
+        try:
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink(missing_ok=True)
+            deleted += 1
+        except Exception as e:
+            module_logger.warning("[checkpoint_cleanup] Failed to delete %s: %s", child, e)
+            kept += 1
+
+    return deleted, kept
+
+
+class CheckpointCleanupCallback(TrainerCallback):
+    """Prune checkpoint directories after training ends.
+
+    This is useful when you want to keep only inference-related artifacts and remove
+    optimizer/scheduler/RNG/DeepSpeed resume states to save disk space.
+    """
+
+    def on_train_end(self, args: TrainingArguments, state: TrainerState, control: TrainerControl, **kwargs):
+        if not getattr(args, "checkpoint_cleanup_on_train_end", False):
+            return
+        if not getattr(args, "should_save", state.is_world_process_zero):
+            return
+
+        output_dir = Path(args.output_dir)
+        if not output_dir.exists():
+            module_logger.warning("[checkpoint_cleanup] output_dir not found: %s", output_dir)
+            return
+
+        keep_patterns = getattr(args, "checkpoint_cleanup_keep_patterns", None)
+        if keep_patterns is None:
+            keep_patterns = list(DEFAULT_CHECKPOINT_CLEANUP_KEEP_PATTERNS)
+
+        checkpoint_dirs: list[Path] = [
+            p
+            for p in output_dir.iterdir()
+            if p.is_dir() and p.name.startswith(f"{PREFIX_CHECKPOINT_DIR}-")
+        ]
+        if not checkpoint_dirs:
+            module_logger.info("[checkpoint_cleanup] No checkpoint dirs found under %s", output_dir)
+            return
+
+        deleted_total = 0
+        kept_total = 0
+
+        def _sort_key(path: Path) -> tuple[int, str]:
+            try:
+                return (int(path.name.split("-", maxsplit=1)[1]), path.name)
+            except Exception:
+                return (10**18, path.name)
+
+        for checkpoint_dir in sorted(checkpoint_dirs, key=_sort_key):
+            deleted, kept = cleanup_checkpoint_contents(
+                checkpoint_dir,
+                keep_patterns=keep_patterns,
+            )
+            deleted_total += deleted
+            kept_total += kept
+
+        module_logger.info("[checkpoint_cleanup] Done: deleted=%s, kept=%s", deleted_total, kept_total)
+
 
 class LoggingProgressCallback(ProgressCallback):
-    def __init__(self, logger=None, max_str_len: int = 100, decimals: int = 4):
+    """Log Trainer progress via JSON-formatted lines."""
+
+    def __init__(self, logger: Optional[logging.Logger] = None, max_str_len: int = 100, decimals: int = 4):
         super().__init__(max_str_len=max_str_len)
         self.logger = logger or logging.getLogger("transformers.progress")
         self.decimals = decimals
 
-    def _format_logs(self, logs: dict) -> dict:
-        formatted = {}
-        for k, v in logs.items():
-            if isinstance(v, float):
-                if k == "learning_rate":
-                    formatted[k] = format(v, f".{self.decimals}e")
+    def _format_logs(self, logs: dict[str, Any]) -> dict[str, Any]:
+        formatted: dict[str, Any] = {}
+        for key, value in logs.items():
+            if isinstance(value, float):
+                if key == "learning_rate":
+                    formatted[key] = format(value, f".{self.decimals}e")
                 else:
-                    formatted[k] = format(v, f".{self.decimals}f")
-            elif isinstance(v, dict):
-                # Recursively format nested dictionaries (e.g., extra_metrics)
-                formatted[k] = self._format_logs(v)
+                    formatted[key] = format(value, f".{self.decimals}f")
+            elif isinstance(value, dict):
+                formatted[key] = self._format_logs(value)
             else:
-                formatted[k] = v
+                formatted[key] = value
         return formatted
 
-    def on_log(self, args, state, control, logs=None, **kwargs):
-        if state.is_world_process_zero and self.training_bar is not None:
-            # make a shallow copy of logs so we can mutate the fields copied
-            # but avoid doing any value pickling.
-            shallow_logs = {}
-            for k, v in logs.items():
-                if isinstance(v, str) and len(v) > self.max_str_len:
-                    shallow_logs[k] = (
-                        f"[String too long to display, length: {len(v)} > {self.max_str_len}. "
-                        "Consider increasing `max_str_len` if needed.]"
-                    )
-                else:
-                    shallow_logs[k] = v
-            _ = shallow_logs.pop("total_flos", None)
-            # round numbers so that it looks better in console
-            if "epoch" in shallow_logs:
-                shallow_logs["epoch"] = round(shallow_logs["epoch"], 2)
+    def on_log(
+        self,
+        args: TrainingArguments,
+        state: TrainerState,
+        control: TrainerControl,
+        logs=None,
+        **kwargs,
+    ):
+        if not state.is_world_process_zero:
+            return
+        if not logs:
+            return
 
-            if hasattr(state, 'global_step'):
-                shallow_logs["step"] = state.global_step
+        shallow_logs: dict[str, Any] = {}
+        for key, value in logs.items():
+            if isinstance(value, str) and len(value) > self.max_str_len:
+                shallow_logs[key] = (
+                    f"[String too long to display, length: {len(value)} > {self.max_str_len}. "
+                    "Consider increasing `max_str_len` if needed.]"
+                )
+            else:
+                shallow_logs[key] = value
 
-            self.logger.info(json.dumps(self._format_logs(shallow_logs), ensure_ascii=False))
+        shallow_logs.pop("total_flos", None)
+
+        if "epoch" in shallow_logs:
+            try:
+                shallow_logs["epoch"] = round(float(shallow_logs["epoch"]), 2)
+            except Exception:
+                pass
+
+        shallow_logs["step"] = state.global_step
+
+        self.logger.info(json.dumps(self._format_logs(shallow_logs), ensure_ascii=False, default=str))
+
 
 class ExtraInfoSaveCallback(TrainerCallback):
-    """Callback for saving extra information to checkpoints.
-    """
+    """Save extra metadata alongside Hugging Face Trainer checkpoints."""
 
     def __init__(self, data_args=None):
         self.data_args = data_args
+        self._last_checkpoint_dir: Optional[Path] = None
 
-    def on_save(self, args, state, control, **kwargs):
-        # Let Trainer decide whether this process should save
+    def on_save(self, args: TrainingArguments, state: TrainerState, control: TrainerControl, **kwargs):
         if not getattr(args, "should_save", True):
             return
+        checkpoint_dir = self._checkpoint_dir_from_state(args.output_dir, state.global_step)
+        self._save_extra_data(checkpoint_dir)
+        self._last_checkpoint_dir = checkpoint_dir
 
-        # Keep your original condition
-        if args.save_steps and state.global_step % args.save_steps == 0:
-            self._save_extra_data(args, state)
-
-    def on_train_end(self, args, state, control, **kwargs):
+    def on_train_end(self, args: TrainingArguments, state: TrainerState, control: TrainerControl, **kwargs):
         if not getattr(args, "should_save", True):
             return
-        self._save_extra_data(args, state)
+        checkpoint_dir = self._last_checkpoint_dir or self._find_latest_checkpoint_dir(Path(args.output_dir))
+        if checkpoint_dir is None:
+            module_logger.warning("[extra_args] No checkpoint dir found under %s", args.output_dir)
+            return
+        self._save_extra_data(checkpoint_dir)
 
-    def _save_extra_data(self, args, state):
-        """Save extra data to checkpoint."""
+    @staticmethod
+    def _checkpoint_dir_from_state(output_dir: str, global_step: int) -> Path:
+        return Path(output_dir) / f"{PREFIX_CHECKPOINT_DIR}-{global_step}"
 
-        checkpoint_folder = f"{PREFIX_CHECKPOINT_DIR}-{state.global_step}"
-        output_dir = os.path.join(args.output_dir, checkpoint_folder, "extra_args")
-        os.makedirs(output_dir, exist_ok=True)
+    @staticmethod
+    def _find_latest_checkpoint_dir(output_dir: Path) -> Optional[Path]:
+        if not output_dir.exists():
+            return None
+
+        checkpoint_dirs: list[Path] = [
+            p
+            for p in output_dir.iterdir()
+            if p.is_dir() and p.name.startswith(f"{PREFIX_CHECKPOINT_DIR}-")
+        ]
+        if not checkpoint_dirs:
+            return None
+
+        def _sort_key(path: Path) -> tuple[int, str]:
+            try:
+                return (int(path.name.split("-", maxsplit=1)[1]), path.name)
+            except Exception:
+                return (10**18, path.name)
+
+        return sorted(checkpoint_dirs, key=_sort_key)[-1]
+
+    def _save_extra_data(self, checkpoint_dir: Path) -> None:
+        """Write `extra_args/config.json` inside an existing checkpoint directory."""
+        if not checkpoint_dir.exists():
+            module_logger.warning("[extra_args] Checkpoint dir not found: %s", checkpoint_dir)
+            return
+
+        output_dir = checkpoint_dir / "extra_args"
+        output_dir.mkdir(parents=True, exist_ok=True)
 
         save_data = {
             "data_args": self._serialize_args(self.data_args),
         }
 
-        save_path = os.path.join(output_dir, "config.json")
-        with open(save_path, "w", encoding="utf-8") as f:
-            json.dump(save_data, f, indent=2, ensure_ascii=False)
+        save_path = output_dir / "config.json"
+        save_path.write_text(json.dumps(save_data, indent=2, ensure_ascii=False), encoding="utf-8")
 
-        logging.info(f"extra data saved in {save_path}")
+        module_logger.info("[extra_args] Saved %s", save_path)
 
-    def _serialize_args(self, extra_args):
+    def _serialize_args(self, extra_args: Any) -> Any:
         """Serialize an args-like object into JSON-friendly structures."""
         if extra_args is None:
             return None
@@ -118,6 +284,7 @@ class ExtraInfoSaveCallback(TrainerCallback):
         if hasattr(extra_args, "__dict__"):
             return self._serialize_args(vars(extra_args))
         return str(extra_args)
+
 
 class BEMACallback(TrainerCallback):
     # docstyle-ignore
@@ -206,6 +373,7 @@ class BEMACallback(TrainerCallback):
         self.thetat_params = []  # references to training model params
         self.theta0_params = []  # θ₀ buffers (on self.device)
         self.ema_params = []  # EMA buffers (on self.device)
+        self.running_params = []  # references to running model params (aligned with thetat_params)
         self.running_model = None  # a copy of the model to run BEMA on
 
     @staticmethod
@@ -236,17 +404,25 @@ class BEMACallback(TrainerCallback):
     ):
         model = self._unwrap_model(model)
 
+        self.param_names = []
+        self.thetat_params = []
+        self.theta0_params = []
+        self.ema_params = []
+        self.running_params = []
+
         # Create a new instance and load state_dict
         self.running_model = type(model)(model.config).to(self.device)
         self.running_model.load_state_dict(model.state_dict())
-        self.running_model_names = [name for name, _ in self.running_model.named_parameters()]
+        running_params_by_name = {name: param for name, param in self.running_model.named_parameters()}
 
         # Cache trainable parameters once in a fixed order
         for name, param in model.named_parameters():
-            if not param.requires_grad or name not in self.running_model_names:
+            running_param = running_params_by_name.get(name)
+            if not param.requires_grad or running_param is None:
                 continue
             self.param_names.append(name)
             self.thetat_params.append(param)
+            self.running_params.append(running_param)
 
             # Clone θ₀ and EMA on the same device as model
             theta0 = param.detach().clone().to(self.device)
@@ -268,7 +444,7 @@ class BEMACallback(TrainerCallback):
 
         # Compute EMA + BEMA in-place and write directly to running_model
         for thetat, theta0, ema, run_param in zip(
-            self.thetat_params, self.theta0_params, self.ema_params, self.running_model.parameters()
+            self.thetat_params, self.theta0_params, self.ema_params, self.running_params
         ):
             thetat = thetat.detach().to(self.device)
             ema.mul_(1 - beta).add_(thetat, alpha=beta)  # EMA update: ema = (1 - beta) * ema + beta * θₜ
@@ -293,11 +469,15 @@ class BEMACallback(TrainerCallback):
         # Update BEMA weights every `update_freq` steps
         elif (step - self.update_after) % self.update_freq == 0:
             self._update_bema_weights(step)
-            logger.info(f"Updated BEMA weights at step {step}")
+            module_logger.info("Updated BEMA weights at step %s", step)
 
     @torch.no_grad()
     def on_train_end(self, args: TrainingArguments, state: TrainerState, control: TrainerControl, **kwargs):
-        if state.is_world_process_zero:
-            save_directory = f"{args.output_dir}/bema"
-            self.running_model.save_pretrained(save_directory)
-            logger.info(f"Saved BEMA model to {save_directory}")
+        if not state.is_world_process_zero:
+            return
+        if self.running_model is None:
+            return
+
+        save_directory = f"{args.output_dir}/bema"
+        self.running_model.save_pretrained(save_directory)
+        module_logger.info("Saved BEMA model to %s", save_directory)

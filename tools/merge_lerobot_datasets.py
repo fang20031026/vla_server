@@ -1,60 +1,96 @@
-import argparse
-import os
-import shutil
-import json
-import pandas as pd
-from pathlib import Path
-from tqdm import tqdm
-from concurrent.futures import ThreadPoolExecutor
-import jsonlines
-from datetime import datetime
+#!/usr/bin/env python3
+"""
+Merge multiple LeRobot datasets into a single dataset.
 
-def collect_source_datasets(dataset_dir):
-    """
-    Recursively collect source dataset names.
-    If a dataset has a merge_info.json, extract its source datasets.
-    Otherwise, use the dataset directory name.
-    """
+This script merges:
+- `meta/tasks.jsonl` (deduplicate by task text)
+- `data/*.parquet` (reindex `task_index`, then fix `episode_index`/`index`)
+- `videos/*` (copy videos alongside episodes)
+- `meta/info.json`, `meta/episodes.jsonl`, and `meta/merge_info.json`
+
+Usage:
+    python tools/merge_lerobot_datasets.py \\
+        --dataset-dirs /path/to/ds1,/path/to/ds2 \\
+        --output-dir /path/to/output
+"""
+
+import argparse
+import json
+import logging
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+
+import jsonlines
+import pandas as pd
+from tqdm import tqdm
+
+from src.utils.logging import setup_logging
+
+def collect_source_datasets(dataset_dir: str | Path) -> list[str]:
+    """Recursively collect source dataset identifiers for provenance tracking."""
     dataset_path = Path(dataset_dir)
     merge_info_path = dataset_path / "meta" / "merge_info.json"
 
     if merge_info_path.exists():
         # This is a merged dataset, get its source datasets
-        with open(merge_info_path, 'r', encoding='utf-8') as f:
+        with open(merge_info_path, "r", encoding="utf-8") as f:
             merge_info = json.load(f)
-            return merge_info.get("source_datasets", [dataset_path.name])
+            return merge_info.get("source_datasets", [dataset_path.parent.name])
     else:
-        # Original dataset, use directory name
-        return [dataset_path.name]
+        # Original dataset, use parent directory name as identifier
+        # e.g., "hdf5_output_20251219_xxx/lerobot_so3_data_30hz" -> "hdf5_output_20251219_xxx"
+        return [dataset_path.parent.name]
 
-def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_workers=8):
+
+def collect_expanded_details(dataset_dir: str | Path) -> list[dict]:
+    """Collect dataset details, expanding merged datasets recursively."""
+    dataset_path = Path(dataset_dir)
+    merge_info_path = dataset_path / "meta" / "merge_info.json"
+    info_path = dataset_path / "meta" / "info.json"
+
+    if merge_info_path.exists():
+        # This is a merged dataset, expand its dataset_details
+        with open(merge_info_path, "r", encoding="utf-8") as f:
+            merge_info = json.load(f)
+        return merge_info.get("dataset_details", [])
+    else:
+        # Original dataset, return itself as detail
+        if info_path.exists():
+            with open(info_path, "r", encoding="utf-8") as f:
+                info = json.load(f)
+            return [{
+                "name": dataset_path.parent.name,
+                "path": str(dataset_path),
+                "episodes": info.get("total_episodes", 0),
+                "frames": info.get("total_frames", 0),
+                "is_merged": False,
+                "source_datasets": [dataset_path.name]
+            }]
+        else:
+            return []
+
+
+def merge_lerobot_datasets(dataset_dirs: list[str], output_dir: str | Path, chunk_size: int = 1000, max_workers: int = 8) -> None:
+    """Merge multiple LeRobot datasets under `output_dir`."""
     output_dir = Path(output_dir)
     (output_dir / "data").mkdir(parents=True, exist_ok=True)
     (output_dir / "videos").mkdir(parents=True, exist_ok=True)
     (output_dir / "meta").mkdir(parents=True, exist_ok=True)
 
-    # Collect all source datasets recursively
+    # Collect all source datasets recursively and expanded details
     all_source_datasets = []
-    dataset_details = []
+    all_expanded_details = []
 
     for dataset_dir in dataset_dirs:
-        dataset_path = Path(dataset_dir)
+        # Collect source datasets (for source_datasets field)
         source_datasets = collect_source_datasets(dataset_dir)
         all_source_datasets.extend(source_datasets)
 
-        # Collect dataset details for logging
-        info_path = dataset_path / "meta/info.json"
-        if info_path.exists():
-            with open(info_path, 'r', encoding='utf-8') as f:
-                info = json.load(f)
-                dataset_details.append({
-                    "name": dataset_path.parent.name,  # Use parent dir name for better identification
-                    "path": str(dataset_path),
-                    "episodes": info.get("total_episodes", 0),
-                    "frames": info.get("total_frames", 0),
-                    "is_merged": (dataset_path / "meta" / "merge_info.json").exists(),
-                    "source_datasets": source_datasets
-                })
+        # Collect expanded details (recursively expand merged datasets)
+        expanded_details = collect_expanded_details(dataset_dir)
+        all_expanded_details.extend(expanded_details)
 
     merged_info = {
         "codebase_version": "v2.0",
@@ -72,7 +108,9 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
         "features": None,
     }
 
-    # --------- 1. 合并去重 tasks.jsonl，保留原始 task_index（按 task_index 升序）---------
+    logging.info("Merging %d datasets into %s", len(dataset_dirs), output_dir)
+
+    # Step 1: Merge and deduplicate tasks.jsonl (by task text).
     task_text_to_entry = {}
     for dataset_dir in dataset_dirs:
         tasks_path = Path(dataset_dir) / "meta/tasks.jsonl"
@@ -86,10 +124,10 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
     for i, task in enumerate(all_tasks):
         task["task_index"] = i
     
-    # 构建 task 文本到新 task_index 的映射，供后续写入输出 parquet 时使用
+    # Map task text -> new task_index for parquet rewriting.
     map_task_text_to_new_id = {t["task"]: t["task_index"] for t in all_tasks}
 
-    # --------- 2. 收集所有 episode 的 parquet、视频路径和 meta ---------
+    # Step 2: Collect episode parquet/video paths and meta.
     all_jobs = []
     views = [
         "images_dict.head.rgb", "images_dict.left.rgb", "images_dict.right.rgb",
@@ -101,7 +139,7 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
         episodes_path = dataset_path / "meta/episodes.jsonl"
         tasks_path = dataset_path / "meta/tasks.jsonl"
 
-        # 记录 meta 信息
+        # Meta
         with open(info_path, "r", encoding="utf-8") as f:
             info = json.load(f)
         merged_info["robot_type"] = info["robot_type"]
@@ -109,41 +147,41 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
         merged_info["total_frames"] += info.get("total_frames", 0)
         merged_info["total_videos"] += info.get("total_videos", 0)
 
-        # 读取该数据集的 tasks，供 task_index 重映射
-        with jsonlines.open(tasks_path, 'r') as f:
+        # Load tasks for this dataset to remap task_index.
+        with jsonlines.open(tasks_path, "r") as f:
             tasks_for_dataset = list(f)
 
-        # 所有 parquet，已排序
+        # All parquet files (sorted)
         parquet_files = sorted(dataset_path.glob("data/chunk-*/*.parquet"))
-        # meta
+        # Episodes metadata
         episodes_jsonl_entries = []
         if episodes_path.exists():
             with open(episodes_path, "r", encoding="utf-8") as f:
                 for line in f:
                     ep = json.loads(line.strip())
                     episodes_jsonl_entries.append(ep)
-        # 每个 episode 一一收集视频
+        # Collect videos for each episode.
         for i, parquet_file in enumerate(parquet_files):
             ep_meta = episodes_jsonl_entries[i] if i < len(episodes_jsonl_entries) else None
             video_dict = {}
             for view in views:
-                # 视频和 parquet 一一对应，只要和 parquet 名称一致
+                # Videos are aligned with parquet names:
                 # videos/chunk-000/images_dict.head.rgb/episode_000000.mp4
                 video_path = parquet_file.parent.parent / "videos" / view / f"{parquet_file.stem}.mp4"
-                # 兼容部分数据结构，也可能直接在 dataset_path/videos/chunk-000/images_dict.head.rgb/episode_000000.mp4
+                # Fallback: dataset_path/videos/chunk-000/images_dict.head.rgb/episode_000000.mp4
                 if not video_path.exists():
                     video_path = dataset_path / "videos" / parquet_file.parent.name / view / f"{parquet_file.stem}.mp4"
                 video_dict[view] = video_path
             all_jobs.append((parquet_file, video_dict, ep_meta, tasks_for_dataset))
 
-    # --------- 3. 合并并重命名拷贝 ---------
+    # Step 3: Merge and copy episodes (rewrite task_index).
     def copy_episode_and_videos_with_index(args_indexed):
         i, (parquet_path, video_dict, ep_meta, tasks_for_dataset) = args_indexed
         episode_name = f"episode_{i:06d}"
         chunk_id = i // chunk_size
         chunk_dir = f"chunk-{chunk_id:03d}"
 
-        # 读取源 parquet 并将 task_index 重映射后写入目标目录（不修改源文件）
+        # Read source parquet, remap task_index, and write to output (do not modify source).
         new_parquet_dir = output_dir / "data" / chunk_dir
         new_parquet_dir.mkdir(parents=True, exist_ok=True)
         df = pd.read_parquet(parquet_path)
@@ -158,29 +196,29 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
         df['task_index'] = new_task_ids
         df.to_parquet(new_parquet_dir / f"{episode_name}.parquet", index=False)
 
-        # 拷贝视频
+        # Copy videos
         for view, video_src in video_dict.items():
             video_dst_dir = output_dir / "videos" / chunk_dir / view
             video_dst_dir.mkdir(parents=True, exist_ok=True)
             if video_src.exists():
                 shutil.copy(video_src, video_dst_dir / f"{episode_name}.mp4")
             else:
-                print(f"[WARN] 源视频不存在: {video_src}")
+                logging.warning("Missing source video: %s", video_src)
 
-        # 构建新的 episodes.jsonl meta
+        # Build episodes.jsonl entry
         if ep_meta is not None:
-            ep_meta_new = dict(ep_meta)  # 深拷贝
+            ep_meta_new = dict(ep_meta)
             ep_meta_new["episode_index"] = i
             ep_meta_new["episode_chunk"] = chunk_id
             return ep_meta_new
         else:
             return None
 
-    # 多线程执行
+    # Run in a thread pool.
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         new_episodes = list(tqdm(executor.map(copy_episode_and_videos_with_index, enumerate(all_jobs)), total=len(all_jobs)))
 
-    # --------- 4. 合并 meta 结果写入 ---------
+    # Step 4: Write merged meta files.
     episode_counter = len(all_jobs)
     merged_info["total_episodes"] = episode_counter
     merged_info["total_chunks"] = (episode_counter + chunk_size - 1) // chunk_size
@@ -200,13 +238,10 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
             for ep in merged_episodes:
                 f.write(json.dumps(ep, ensure_ascii=False) + "\n")
 
-    # --------- 5. Generate merge_info.json with source dataset tracking ---------
-    # Use parent directory name + dataset name for better identification
-    # e.g., "hdf5_output_20251219_xxx/lerobot_so3_data_30hz" -> "hdf5_output_20251219_xxx"
+    # Step 5: Write merge_info.json for provenance tracking.
     input_dataset_names = []
     for d in dataset_dirs:
         p = Path(d)
-        # Use parent directory name as identifier (more meaningful than "lerobot_so3_data_30hz")
         input_dataset_names.append(p.parent.name)
 
     merge_metadata = {
@@ -214,7 +249,7 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
         "num_input_datasets": len(dataset_dirs),
         "input_datasets": input_dataset_names,
         "source_datasets": sorted(list(set(all_source_datasets))),  # Deduplicated original sources
-        "dataset_details": dataset_details,
+        "dataset_details": all_expanded_details,  # Expanded details from all sources (including merged datasets)
         "merged_statistics": {
             "total_episodes": episode_counter,
             "total_frames": merged_info["total_frames"],
@@ -228,17 +263,12 @@ def merge_lerobot_datasets(dataset_dirs, output_dir, chunk_size=1000, max_worker
     with open(output_dir / "meta/merge_info.json", "w", encoding="utf-8") as f:
         json.dump(merge_metadata, f, indent=2, ensure_ascii=False)
 
-    print(f"\n✅ 合并完成，共 {episode_counter} 个 episode，输出路径: {output_dir}")
-    print(f"📋 合并元数据已保存到: {output_dir / 'meta/merge_info.json'}\n")
+    logging.info("Merge complete: %d episodes -> %s", episode_counter, output_dir)
+    logging.info("Saved merge metadata to %s", output_dir / "meta/merge_info.json")
 
-def fix_lerobot_index(dataset_dir):
+def fix_lerobot_index(dataset_dir: str | Path) -> None:
+    """Fix `episode_index` and global `index` fields in parquet files."""
     dataset_dir = Path(dataset_dir)
-    tasks_path = dataset_dir / "meta/tasks.jsonl"
-    tasks = []
-    with open(tasks_path, 'r') as f:
-        for line in f:
-            tasks.append(json.loads(line))
-            
     episode_list = sorted(list(dataset_dir.rglob('*.parquet')))
     index = 0
     for idx, data in enumerate(tqdm(episode_list)):
@@ -254,17 +284,19 @@ def fix_lerobot_index(dataset_dir):
         df.to_parquet(data)
         
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--dataset-dirs', type=str, required=True, help='逗号分隔数据集')
-    parser.add_argument('--output-dir', type=str, required=True)
-    parser.add_argument('--chunk-size', type=int, default=1000)
-    parser.add_argument('--max-workers', type=int, default=20)
+    setup_logging(level="info")
+    parser = argparse.ArgumentParser(description="Merge multiple LeRobot datasets into one.")
+    parser.add_argument("--dataset-dirs", type=str, required=True, help="Comma-separated dataset directories.")
+    parser.add_argument("--output-dir", type=str, required=True, help="Output directory for the merged dataset.")
+    parser.add_argument("--chunk-size", type=int, default=1000, help="Episodes per chunk directory.")
+    parser.add_argument("--max-workers", type=int, default=20, help="Thread workers for copying episodes/videos.")
     args = parser.parse_args()
-    dirs = [d.strip() for d in args.dataset_dirs.split(',')]
+    dirs = [d.strip() for d in args.dataset_dirs.split(",") if d.strip()]
     merge_lerobot_datasets(
         dataset_dirs=dirs,
         output_dir=args.output_dir,
         chunk_size=args.chunk_size,
         max_workers=args.max_workers
     )
+    logging.info("Fixing parquet indices under %s", args.output_dir)
     fix_lerobot_index(args.output_dir)

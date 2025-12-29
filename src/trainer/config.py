@@ -1,6 +1,8 @@
+"""Dataclass-based configuration for training, data, and model arguments."""
 
 from dataclasses import asdict, dataclass, field
-from typing import Dict, Any, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
+
 from transformers import TrainingArguments
 
 # LoRA default configuration constants
@@ -160,5 +162,25 @@ class CustomTrainingArguments(TrainingArguments):
         default=None,
         metadata={
             "help": "BEMACallback key word arguments."
+        },
+    )
+
+    checkpoint_cleanup_on_train_end: bool = field(
+        default=False,
+        metadata={
+            "help": (
+                "If True, prune each `checkpoint-*` directory under `output_dir` after training finishes, "
+                "keeping only inference-related artifacts (e.g., model weights/config, processor, extra_args). "
+                "This will make checkpoints unusable for resume."
+            )
+        },
+    )
+    checkpoint_cleanup_keep_patterns: Optional[List[str]] = field(
+        default=None,
+        metadata={
+            "help": (
+                "Optional list of glob patterns (matched against top-level entries inside each checkpoint dir) to keep "
+                "when `checkpoint_cleanup_on_train_end=True`. If None, a reasonable default keep-list is used."
+            )
         },
     )

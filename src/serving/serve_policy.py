@@ -1,12 +1,17 @@
+"""Serve a trained policy via a WebSocket inference server."""
+
 import dataclasses
 import logging
 import socket
-from typing import Dict, Any
 from dataclasses import field
+from typing import Any, Dict
+
 import tyro
+
 from src.serving import websocket_policy
-from src.serving.websocket_policy_server_asynchronous import WebsocketPolicyServerAsynchronous
 from src.serving.policy import create_trained_policy
+from src.serving.websocket_policy_server_asynchronous import WebsocketPolicyServerAsynchronous
+from src.utils.logging import setup_logging
 
 @dataclasses.dataclass
 class Args:
@@ -83,5 +88,5 @@ def main(args: Args) -> None:
     server.serve_forever()
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, force=True)
+    setup_logging(level="info")
     main(tyro.cli(Args))

@@ -1,5 +1,18 @@
-#!/usr/bin/env bash
+#!/bin/bash
+# Split a LeRobot dataset into multiple datasets by episode id boundaries.
+#
+# Usage:
+#   1) 在脚本内的 “Configuration” 区域配置路径与参数
+#   2) 运行：bash scripts/tools/split_lerobot_dataset.sh
+
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$REPO_ROOT"
+
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
 # ============================================================================
 # Configuration
@@ -37,18 +50,7 @@ if [[ -z "$INPUT_DIR" || -z "$OUTPUT_ROOT_DIR" || ${#SPLIT_EPISODE_IDS[@]} -eq 0
   exit 1
 fi
 
-if command -v python3 >/dev/null 2>&1; then
-  PYTHON=python3
-elif command -v python >/dev/null 2>&1; then
-  PYTHON=python
-else
-  echo "未找到 python3/python，请先安装 Python" >&2
-  exit 1
-fi
-
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-PROJECT_ROOT=$(realpath "$SCRIPT_DIR/../..")
-SPLIT_SCRIPT="$PROJECT_ROOT/tools/split_lerobot_dataset.py"
+SPLIT_SCRIPT="tools/split_lerobot_dataset.py"
 if [[ ! -f "$SPLIT_SCRIPT" ]]; then
   echo "错误: 拆分脚本不存在: $SPLIT_SCRIPT" >&2
   exit 1
@@ -98,5 +100,4 @@ if [[ -n "$REPO_ID" ]]; then
   echo "[INFO] repo-id 已追加到路径: $REPO_ID"
 fi
 
-exec "$PYTHON" "$SPLIT_SCRIPT" "${SPLIT_ARGS[@]}"
-
+exec python "$SPLIT_SCRIPT" "${SPLIT_ARGS[@]}"

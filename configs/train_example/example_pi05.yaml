@@ -81,12 +81,12 @@ robot_datasets:
 ### Training Arguments:
 # deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
 ddp_find_unused_parameters: true # true if using DDP with unused parameters
-max_steps: 50_000
+max_steps: 20_000
 dataloader_num_workers: 16  # per device
 per_device_train_batch_size: 40
-per_device_eval_batch_size: 40
-eval_strategy: "steps"
-eval_steps: 2_000
+# per_device_eval_batch_size: 40
+# eval_strategy: "steps"
+# eval_steps: 2_000
 gradient_accumulation_steps: 1
 optim: "adamw_torch"
 adam_beta1: 0.9
@@ -101,10 +101,11 @@ lr_scheduler_kwargs:
 warmup_steps: 1_000
 save_strategy: "steps"
 save_steps: 10_000
-save_total_limit: 3
-load_best_model_at_end: true  
-metric_for_best_model: "eval_loss"  
-greater_is_better: false 
+save_total_limit: 2
+checkpoint_cleanup_on_train_end: true
+# load_best_model_at_end: true  
+# metric_for_best_model: "eval_loss"  
+# greater_is_better: false 
 gradient_checkpointing: false
 gradient_checkpointing_kwargs:
   use_reentrant: false

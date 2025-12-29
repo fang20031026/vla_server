@@ -1,40 +1,291 @@
-import os
+"""Training pipeline entry used by `main.py`.
+
+This module builds the model, processor, dataset, and trainer, then runs training.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
 import torch
 import wandb
-import logging
-from typing import Dict, Any
-
-from transformers import (
-    HfArgumentParser,
-    AutoConfig,
-    AutoModel,
-    AutoProcessor
-)
-from transformers.utils import logging as hf_logging
+from peft import LoraConfig, TaskType, get_peft_model
+from transformers import AutoConfig, AutoModel, AutoProcessor, HfArgumentParser, PreTrainedModel
 from transformers.trainer_callback import ProgressCallback
-from peft import LoraConfig, get_peft_model, TaskType
+
+from src.datasets import VlaDataset
+from src.models import ensure_model_registered
+from src.utils.formatting import format_big_number
 
 from . import (
-    DataArguments,
-    ModelArguments,
+    BEMACallback,
+    CheckpointCleanupCallback,
     CustomTrainingArguments,
+    DataArguments,
     ExtraInfoSaveCallback,
     LoggingProgressCallback,
-    BEMACallback,
-    create_processor,
+    ModelArguments,
     RobotTrainer,
+    create_processor,
 )
 
-from src.models import ensure_model_registered
-from src.datasets import VlaDataset
-from src.utils.utils import format_big_number, WarningFilter
+module_logger = logging.getLogger(__name__)
 
-from datasets import disable_caching
-disable_caching()
 
-logging.getLogger().addFilter(WarningFilter())
+def _parse_cfgs(cfgs: dict[str, Any]) -> tuple[ModelArguments, DataArguments, CustomTrainingArguments]:
+    """Parse a config dict into structured argument dataclasses."""
+    parser = HfArgumentParser((ModelArguments, DataArguments, CustomTrainingArguments))
+    model_args, data_args, training_args = parser.parse_dict(cfgs)
+    return model_args, data_args, training_args
 
-def train(cfgs: Dict[str, Any], is_main: bool) -> None:
+
+def _resolve_torch_dtype(model_args: ModelArguments, training_args: CustomTrainingArguments) -> torch.dtype | None:
+    """Resolve torch dtype used when creating/loading the model."""
+    if getattr(training_args, "bf16", False):
+        return torch.bfloat16
+    if getattr(training_args, "fp16", False):
+        return torch.float16
+    if model_args.attn_implementation == "flash_attention_2":
+        return torch.bfloat16
+    return None
+
+
+def _build_model(
+    model_args: ModelArguments,
+    training_args: CustomTrainingArguments,
+    *,
+    is_main: bool,
+) -> PreTrainedModel:
+    """Build the model from a local path or from a registered config."""
+    ensure_model_registered(model_args.model_name_or_path)
+
+    torch_dtype = _resolve_torch_dtype(model_args, training_args)
+    model_path = Path(model_args.model_name_or_path)
+    if model_path.exists():
+        config = AutoConfig.from_pretrained(
+            model_args.model_name_or_path,
+            **model_args.to_config_kwargs(),
+        )
+        model = AutoModel.from_pretrained(
+            model_args.model_name_or_path,
+            config=config,
+            attn_implementation=model_args.attn_implementation,
+            torch_dtype=torch_dtype,
+        )
+        if is_main:
+            module_logger.info("Loaded model from %s", model_args.model_name_or_path)
+        return model
+
+    config = AutoConfig.for_model(
+        model_type=model_args.model_name_or_path,
+        **model_args.to_config_kwargs(),
+    )
+    model = AutoModel.from_config(
+        config,
+        attn_implementation=model_args.attn_implementation,
+        torch_dtype=torch_dtype,
+    )
+    if is_main:
+        module_logger.info("Created model from config and training from scratch")
+    return model
+
+
+def _normalize_bema_kwargs(bema_kwargs: dict[str, Any] | str | None) -> dict[str, Any]:
+    """Normalize BEMA kwargs into a dict."""
+    if bema_kwargs is None:
+        return {}
+    if isinstance(bema_kwargs, dict):
+        return bema_kwargs
+    if isinstance(bema_kwargs, str):
+        parsed = json.loads(bema_kwargs)
+        if not isinstance(parsed, dict):
+            raise TypeError(f"bema_kwargs JSON must decode to a dict, got {type(parsed)}")
+        return parsed
+    raise TypeError(f"bema_kwargs must be a dict, str, or None, got {type(bema_kwargs)}")
+
+
+def _maybe_apply_lora(
+    model: PreTrainedModel,
+    model_args: ModelArguments,
+    training_args: CustomTrainingArguments,
+    *,
+    is_main: bool,
+) -> PreTrainedModel:
+    """Apply LoRA to a model and optionally save the base model for portability."""
+    if not model_args.use_lora:
+        return model
+
+    if model_args.lora_target_modules is None:
+        raise ValueError(
+            "lora_target_modules must be specified when use_lora=True. "
+            "Examples: ['q_proj', 'v_proj'] for attention only, or "
+            "['q_proj', 'k_proj', 'v_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj'] for full coverage",
+        )
+
+    if is_main:
+        module_logger.info("Applying LoRA configuration...")
+
+    is_resuming = bool(getattr(training_args, "resume_from_checkpoint", None))
+    base_model_dir = Path(training_args.output_dir) / "base_model"
+    if is_main and not is_resuming:
+        if base_model_dir.exists():
+            module_logger.info("Base model already exists at %s; skipping save", base_model_dir)
+        else:
+            base_model_dir.mkdir(parents=True, exist_ok=True)
+            module_logger.info("Saving base model to %s for checkpoint portability...", base_model_dir)
+            model.save_pretrained(
+                base_model_dir,
+                safe_serialization=True,
+            )
+    elif is_main and is_resuming and not base_model_dir.exists():
+        module_logger.warning(
+            "Resuming LoRA training but base model dir not found at %s; checkpoints may be less portable",
+            base_model_dir,
+        )
+
+    if model_args.lora_task_type is not None:
+        try:
+            task_type = TaskType[model_args.lora_task_type]
+        except KeyError:
+            raise ValueError(
+                f"Invalid lora_task_type: {model_args.lora_task_type}. "
+                f"Must be one of: {', '.join([t.name for t in TaskType])}",
+            )
+    else:
+        task_type = None
+        if is_main:
+            module_logger.info("lora_task_type not specified, PEFT will infer from model config")
+
+    lora_config = LoraConfig(
+        task_type=task_type,
+        r=model_args.lora_r,
+        lora_alpha=model_args.lora_alpha,
+        lora_dropout=model_args.lora_dropout,
+        target_modules=model_args.lora_target_modules,
+        modules_to_save=model_args.lora_modules_to_save,
+    )
+
+    model = get_peft_model(model, lora_config)
+
+    if is_main:
+        module_logger.info("LoRA configuration applied successfully")
+        module_logger.info("  - Target modules: %s", model_args.lora_target_modules)
+        module_logger.info("  - LoRA rank (r): %s", model_args.lora_r)
+        module_logger.info("  - LoRA alpha: %s", model_args.lora_alpha)
+        module_logger.info("  - LoRA dropout: %s", model_args.lora_dropout)
+        if model_args.lora_modules_to_save:
+            module_logger.info("  - Modules to save (full params): %s", model_args.lora_modules_to_save)
+        model.print_trainable_parameters()
+
+    return model
+
+
+def _build_processor(model_args: ModelArguments, model: PreTrainedModel, *, is_main: bool) -> Any:
+    """Create a processor from pretrained files or fall back to a local factory."""
+    processor_name_or_path = model_args.processor_name_or_path or model_args.model_name_or_path
+    if is_main:
+        module_logger.info("Creating processor from %s", processor_name_or_path)
+
+    try:
+        return AutoProcessor.from_pretrained(
+            processor_name_or_path,
+            **model_args.processor_kwargs,
+        )
+    except (OSError, ValueError) as e:
+        if is_main:
+            module_logger.warning(
+                "AutoProcessor.from_pretrained failed for %s (%s); falling back to built-in processor",
+                processor_name_or_path,
+                e,
+            )
+        return create_processor(model.config.model_type, **model_args.processor_kwargs)
+
+
+def _extract_camera_keys_filter(processor: Any, *, is_main: bool) -> list[str] | None:
+    """Extract a camera key whitelist from a processor key_mapping, if available."""
+    key_mapping = getattr(processor, "key_mapping", None)
+    if not isinstance(key_mapping, dict):
+        return None
+    images_mapping = key_mapping.get("images")
+    if not isinstance(images_mapping, dict):
+        return None
+    camera_keys_filter = list(images_mapping.values())
+    if is_main:
+        module_logger.info("Filtering camera keys to load: %s", camera_keys_filter)
+    return camera_keys_filter
+
+
+def _build_dataset(
+    data_args: DataArguments,
+    training_args: CustomTrainingArguments,
+    processor: Any,
+    *,
+    camera_keys_filter: list[str] | None,
+) -> VlaDataset:
+    """Create the training and evaluation datasets."""
+    return VlaDataset(
+        robot_datasets=data_args.robot_datasets,
+        seed=training_args.seed,
+        per_sample_transform=getattr(processor, "input_transforms", None),
+        per_sample_transform_eval=getattr(processor, "eval_transforms", None),
+        camera_keys_filter=camera_keys_filter,
+        video_resolution=data_args.video_resolution,
+    )
+
+
+def _build_trainer(
+    *,
+    model: PreTrainedModel,
+    processor: Any,
+    dataset: VlaDataset,
+    data_args: DataArguments,
+    training_args: CustomTrainingArguments,
+) -> RobotTrainer:
+    """Create a Trainer instance and register repository callbacks."""
+    trainer = RobotTrainer(
+        model=model,
+        train_dataset=dataset,
+        eval_dataset=dataset.eval_datasets,
+        args=training_args,
+        data_collator=processor,
+        processing_class=processor,
+    )
+
+    trainer.remove_callback(ProgressCallback)
+    trainer.add_callback(LoggingProgressCallback())
+    trainer.add_callback(ExtraInfoSaveCallback(data_args=data_args))
+
+    if training_args.bema_enabled:
+        module_logger.info("Using BEMA to update the model weights")
+        bema_kwargs = _normalize_bema_kwargs(training_args.bema_kwargs)
+        trainer.add_callback(BEMACallback(**bema_kwargs))
+
+    if training_args.checkpoint_cleanup_on_train_end:
+        trainer.add_callback(CheckpointCleanupCallback())
+
+    return trainer
+
+
+def _finalize_training(trainer: RobotTrainer, *, is_main: bool) -> None:
+    """Finalize external integrations and release trainer resources."""
+    if is_main:
+        try:
+            wandb.finish()
+        except Exception as e:
+            module_logger.debug("wandb.finish failed: %s", e)
+
+    try:
+        if hasattr(trainer, "model_wrapped") and hasattr(trainer.model_wrapped, "destroy"):
+            trainer.model_wrapped.destroy()
+    except Exception as e:
+        if is_main:
+            module_logger.debug("Trainer engine destroy failed: %s", e)
+
+
+def train(cfgs: dict[str, Any], is_main: bool) -> None:
     """Train a VLA model with optional LoRA fine-tuning.
 
     This function handles the complete training pipeline including:
@@ -50,201 +301,55 @@ def train(cfgs: Dict[str, Any], is_main: bool) -> None:
               DataArguments, and CustomTrainingArguments.
         is_main: Whether this is the main process in distributed training.
                  Used to control logging and file I/O operations.
-
-    Raises:
-        ValueError: If LoRA is enabled but lora_target_modules is not specified,
-                    or if lora_task_type is invalid.
-        OSError: If model files cannot be loaded or saved.
-
-    Example:
-        >>> cfgs = {
-        ...     "model_name_or_path": "pi0",
-        ...     "robot_datasets": [...],
-        ...     "output_dir": "/path/to/output",
-        ...     "max_steps": 10000,
-        ... }
-        >>> train(cfgs, is_main=True)
     """
-    # Prepare args for model, data and training
-    parser = HfArgumentParser((ModelArguments, DataArguments, CustomTrainingArguments))
-    model_args, data_args, training_args = parser.parse_dict(cfgs)
+    model_args, data_args, training_args = _parse_cfgs(cfgs)
 
-    # Configure logging early
-    if is_main:
-        hf_logging.set_verbosity_info()
-        hf_logging.disable_default_handler()
-        hf_logging.enable_propagation()
+    model = _build_model(
+        model_args,
+        training_args,
+        is_main=is_main,
+    )
+    model = _maybe_apply_lora(
+        model,
+        model_args,
+        training_args,
+        is_main=is_main,
+    )
 
-    # Register model type
-    ensure_model_registered(model_args.model_name_or_path)
+    processor = _build_processor(model_args, model, is_main=is_main)
+    camera_keys_filter = _extract_camera_keys_filter(processor, is_main=is_main)
 
-    # === Create model === #
-    # Choose dtype when flash attention requested
-    use_flash2 = (model_args.attn_implementation == "flash_attention_2")
-    dtype = torch.bfloat16 if use_flash2 else None
-    if os.path.exists(model_args.model_name_or_path):
-        # Load config from pretrained path
-        config = AutoConfig.from_pretrained(
-            model_args.model_name_or_path,
-            **model_args.to_config_kwargs(),
-        )
-        # Load model from pretrained path
-        model = AutoModel.from_pretrained(
-            model_args.model_name_or_path,
-            config=config,
-            attn_implementation=model_args.attn_implementation,
-            torch_dtype=dtype
-        )
-        if is_main:
-            logging.info(f"Loaded model from {model_args.model_name_or_path}")
-    else:
-        # Create model from config
-        config = AutoConfig.for_model(
-            model_type=model_args.model_name_or_path,
-            **model_args.to_config_kwargs()
-        )
-        model = AutoModel.from_config(
-            config,
-            attn_implementation=model_args.attn_implementation,
-            torch_dtype=dtype
-        )
-        if is_main:
-            logging.info(f"Created model from config and train from scratch")
-    
-    # === Apply LoRA if requested === #
-    if model_args.use_lora:
-        # Validate configuration early
-        if model_args.lora_target_modules is None:
-            raise ValueError(
-                "lora_target_modules must be specified when use_lora=True. "
-                "Examples: ['q_proj', 'v_proj'] for attention only, or "
-                "['q_proj', 'k_proj', 'v_proj', 'o_proj', 'gate_proj', 'up_proj', 'down_proj'] for full coverage"
-            )
-
-        if is_main:
-            logging.info("Applying LoRA configuration...")
-
-        # Save base model for checkpoint portability (only on main process)
-        base_model_save_path = os.path.join(training_args.output_dir, "base_model")
-        if is_main:
-            os.makedirs(base_model_save_path, exist_ok=True)
-            logging.info(f"Saving base model to {base_model_save_path} for checkpoint portability...")
-            model.save_pretrained(
-                base_model_save_path,
-                safe_serialization=True,
-            )
-
-        if model_args.lora_task_type is not None:
-            try:
-                task_type = TaskType[model_args.lora_task_type]
-            except KeyError:
-                raise ValueError(
-                    f"Invalid lora_task_type: {model_args.lora_task_type}. "
-                    f"Must be one of: {', '.join([t.name for t in TaskType])}"
-                )
-        else:
-            # Let PEFT infer task type from model config
-            task_type = None
-            if is_main:
-                logging.info(f"lora_task_type not specified, PEFT will infer from model config")
-
-        # Create LoRA configuration
-        lora_config = LoraConfig(
-            task_type=task_type,
-            r=model_args.lora_r,
-            lora_alpha=model_args.lora_alpha,
-            lora_dropout=model_args.lora_dropout,
-            target_modules=model_args.lora_target_modules,
-            modules_to_save=model_args.lora_modules_to_save,
-        )
-
-        # Apply LoRA to model
-        model = get_peft_model(model, lora_config)
-
-        if is_main:
-            logging.info("LoRA configuration applied successfully")
-            logging.info(f"  - Target modules: {model_args.lora_target_modules}")
-            logging.info(f"  - LoRA rank (r): {model_args.lora_r}")
-            logging.info(f"  - LoRA alpha: {model_args.lora_alpha}")
-            logging.info(f"  - LoRA dropout: {model_args.lora_dropout}")
-            if model_args.lora_modules_to_save:
-                logging.info(f"  - Modules to save (full params): {model_args.lora_modules_to_save}")
-
-            # Print trainable parameters info
-            model.print_trainable_parameters()
-
-    # === Create processor === #
-    if is_main:
-        logging.info(f"Creating processor")
-    try:
-        processor = AutoProcessor.from_pretrained(
-            model_args.model_name_or_path,
-            **model_args.processor_kwargs
-        )
-    except Exception:
-        processor = create_processor(model.config.model_type, **model_args.processor_kwargs)
-
-    # Extract camera_keys_filter from processor
-    camera_keys_filter = None
-    if hasattr(processor, 'key_mapping') and 'images' in processor.key_mapping:
-        if isinstance(processor.key_mapping['images'], dict):
-            camera_keys_filter = list(processor.key_mapping['images'].values())
-            if is_main:
-                logging.info(f"Filtering camera keys to load: {camera_keys_filter}")
-
-    # === Create dataset === #
-    dataset = VlaDataset(
-        robot_datasets=data_args.robot_datasets,
-        seed=training_args.seed,
-        per_sample_transform=getattr(processor, 'input_transforms', None),
-        per_sample_transform_eval=getattr(processor, 'eval_transforms', None),
+    dataset = _build_dataset(
+        data_args,
+        training_args,
+        processor,
         camera_keys_filter=camera_keys_filter,
-        video_resolution=data_args.video_resolution,
     )
 
     if is_main:
-        logging.info(f"Output dir: {training_args.output_dir}")
-        logging.info(f"dataset.num_frames={dataset.num_frames} ({format_big_number(dataset.num_frames)})")
-        logging.info(f"dataset.num_episodes={dataset.num_episodes} ({format_big_number(dataset.num_episodes)})")
+        module_logger.info("Output dir: %s", training_args.output_dir)
+        module_logger.info(
+            "dataset.num_frames=%s (%s)",
+            dataset.num_frames,
+            format_big_number(dataset.num_frames),
+        )
+        module_logger.info(
+            "dataset.num_episodes=%s (%s)",
+            dataset.num_episodes,
+            format_big_number(dataset.num_episodes),
+        )
 
-    # === Create trainer === #
-    trainer = RobotTrainer(
+    trainer = _build_trainer(
         model=model,
-        train_dataset=dataset,
-        eval_dataset=dataset.eval_dataset,
-        args=training_args,
-        data_collator=processor,
-        processing_class=processor,
+        processor=processor,
+        dataset=dataset,
+        data_args=data_args,
+        training_args=training_args,
     )
 
-    # Remove default progress callback and add our own
-    trainer.remove_callback(ProgressCallback)
-    trainer.add_callback(LoggingProgressCallback())
-    trainer.add_callback(ExtraInfoSaveCallback(data_args=data_args))
-
-    if training_args.bema_enabled:
-        logging.info(f"Using BEMA to update the model weights")
-        trainer.add_callback(BEMACallback(**training_args.bema_kwargs))
-
-    # === Train === #
-    if is_main:
-        trainer_logger = logging.getLogger("transformers.trainer")
-        trainer_logger.setLevel(logging.INFO)
-        trainer_logger.propagate = True
     trainer.train(resume_from_checkpoint=training_args.resume_from_checkpoint)
 
     if is_main:
-        logging.info(f"Training completed")
+        module_logger.info("Training completed")
 
-    # ---- Explicit cleanup to avoid hanging processes ----
-    try:
-        wandb.finish()
-    except Exception:
-        pass
-
-    # Clean up DeepSpeed engine before process exit
-    try:
-        if hasattr(trainer, "model_wrapped") and hasattr(trainer.model_wrapped, "destroy"):
-            trainer.model_wrapped.destroy()
-    except Exception:
-        pass
+    _finalize_training(trainer, is_main=is_main)

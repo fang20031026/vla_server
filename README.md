@@ -1,222 +1,220 @@
 # Robot Learning Framework
 
-统一的机器人学习训练与推理框架，支持 VA、VLA、RM、RL 四种模型类型。
+统一的机器人学习训练与推理框架，支持 VA / VLA / RM / RL 四种模型类型，提供训练入口、数据集适配、以及 WebSocket 推理服务。
 
 ## 核心特性
 
-- **多模型支持**：VA (纯视觉)、VLA (视觉+语言)、RM (奖励模型)、RL (强化学习)
-- **LeRobot 数据集**：支持 v16/v20 格式
-- **高效训练**：DeepSpeed ZeRO、混合精度、Flash Attention
-- **推理服务**：WebSocket 异步服务，支持多客户端
+- **多模型支持**：VA（纯视觉）、VLA（视觉+语言）、RM（价值/奖励）、RL（预留）
+- **LeRobot 数据集**：支持 v16/v20（仓库内 vendored：`third_parts/lerobot`）
+- **训练加速**：DeepSpeed ZeRO、混合精度、（可选）FlashAttention
+- **推理服务**：WebSocket（sync/async 两种服务端实现）
 
-### 已支持模型
+## 已支持模型
 
 | 类型 | 模型 |
 |------|------|
-| **VA** | pi0_small |
-| **VLA** | pi0, pi05, rdt2fm, rdt2vq, wall_x, vla_adapter, rynnecvla |
-| **RM** | pi06_value |
+| **VA** | `pi0_small` |
+| **VLA** | `pi0`, `pi05`, `rdt2fm`, `rdt2vq`, `wall_x`, `vla_adapter`, `rynnecvla` |
+| **RM** | `pi06value` |
 
 ---
 
-## 安装
+## 快速安装（推荐）
 
-### 1. 环境准备
+仓库提供一键安装脚本 `install.sh`，会：
+
+1) 创建 conda 环境 `robot_learning`（Python 3.11）  
+2) editable 安装 `third_parts/lerobot` 与本仓库  
+3) 自动执行 Transformers 替换（必须）  
+4) 写入 `scripts/common/conda.sh` 默认 conda 配置（供 `scripts/*` 直接使用）  
+5) 输出 FlashAttention 相关工具链信息（可选，用于选择/安装 `flash-attn`）
 
 ```bash
-# 创建环境
-conda create -y -n robot_learning python=3.11
-conda activate robot_learning
+bash install.sh
+# or: bash install.sh -n my_env
+conda activate robot_learning  # or: conda activate my_env
+```
 
-# 克隆代码
-git clone https://gitlab.astribot.com/xavier/robot-learning-framework.git
-cd robot-learning-framework
-git checkout v0.3.0
+### 验证安装
 
-# 安装依赖
-pip install -e .
+```bash
+python -c "from src.models import ensure_model_registered; ensure_model_registered('pi0'); print('✓ models OK')"
+python -c "from src.datasets import VlaDataset; print('✓ datasets OK')"
+```
 
-# Flash Attention (可选，加速训练)
+---
+
+## Transformers 替换（必须）
+
+本项目依赖 `third_parts/transformers_replace/` 中的修改版实现。`install.sh` 会自动完成替换；如需手动执行：
+
+```bash
+python -c "import os, transformers; print(os.path.dirname(transformers.__file__))"
+# 将输出目录记为 $TRANSFORMERS_DIR，然后执行：
+cp -r third_parts/transformers_replace/* "$TRANSFORMERS_DIR/"
+```
+
+---
+
+## FlashAttention（可选）
+
+在配置中开启 `attn_implementation: flash_attention_2` 前，请先安装 `flash-attn`：
+
+```bash
 pip install flash-attn --no-build-isolation
-# 或从 whl 安装: https://github.com/Dao-AILab/flash-attention/releases
 ```
 
-### 2. 替换 Transformers（必须）
-
-```bash
-# 找到 conda 环境路径
-CONDA_ENV=$(conda info --base)/envs/robot_learning
-
-# 复制修改后的模块
-cp -r third_parts/transformers_replace/* $CONDA_ENV/lib/python3.11/site-packages/transformers/
-```
-
-### 3. 验证安装
-
-```bash
-python -c "from src.models import ensure_model_registered; print('✓ OK')"
-python -c "from src.datasets import VlaDataset; print('✓ OK')"
-```
+如果源码编译失败，请根据 `install.sh` 的 “FlashAttention toolchain check” 输出，选择与 `Python/Torch/CUDA/CXX11 ABI` 匹配的 wheel：  
+https://github.com/Dao-AILab/flash-attention/releases
 
 ---
 
-## 目录结构
+## 训练
 
+### 选择配置文件
+
+示例配置位于 `configs/train_example/`；更细分/实验性配置位于 `configs/train_ksy/`（也可自建配置目录）。
+
+### 推荐：先计算归一化统计
+
+```bash
+python tools/compute_norm_stats.py --config_path configs/train_example/example_pi0.yaml
 ```
-robot-learning-framework/
-├── src/                    # 核心代码
-│   ├── models/            # 模型（按 va/vla/rm/rl 分类）
-│   ├── datasets/          # 数据集
-│   ├── trainer/           # 训练器
-│   ├── serving/           # 推理服务
-│   └── utils/             # 工具
-├── scripts/
-│   ├── train/            # 训练脚本
-│   └── infer/            # 推理脚本
-├── configs/
-│   ├── train/            # 训练配置
-│   └── deepspeed/        # DeepSpeed 配置
-├── tools/                 # 辅助工具
-└── main.py               # 训练入口
+
+### 启动训练
+
+单机单卡：
+
+```bash
+torchrun --nproc_per_node=1 main.py --config_path configs/train_example/example_pi0.yaml
 ```
+
+单机多卡（示例 8 卡）：
+
+```bash
+torchrun --nproc_per_node=8 main.py --config_path configs/train_example/example_pi0.yaml
+```
+
+从检查点恢复：
+
+```bash
+torchrun --nproc_per_node=8 main.py --config_path configs/train_example/example_pi0.yaml --resume_from_checkpoint latest
+```
+
+输出默认写入 `outputs/<task_name>/`（`task_name` 为配置文件名 stem，例如 `example_pi0`）。
 
 ---
 
-## 使用指南
+## 推理服务（WebSocket）
 
-### 训练模型
-
-#### 1. 准备配置
-
-编辑 `scripts/train/train.sh`，设置环境变量：
+启动服务（示例）：
 
 ```bash
-export HF_HOME=/your/path/huggingface/cache
-export CUDA_HOME=/usr/local/cuda
-export WANDB_API_KEY=your_key           # 可选
-export NPROC_PER_NODE=8                 # GPU 数量
+python src/serving/serve_policy.py \
+  --checkpoint /path/to/outputs/example_pi0/checkpoint-10000 \
+  --port 8000 \
+  --attn_implementation flash_attention_2 \
+  --torch_dtype bfloat16 \
+  --server_type async
 ```
 
-#### 2. 配置数据集
-
-编辑 `configs/train/example_*.yaml`：
-
-```yaml
-robot_datasets:
-  - dataset_name: "my_task"
-    lerobot_version: "v20"              # 或 v16
-    repo_id_list:
-      - "task_dir/episode_dir"
-    dataset_root: "/path/to/data"
-    train_ratios: [0.95]
-    delta_timestamps:
-      action: [1, 32]
-    local_files_only: true
-```
-
-#### 3. 计算归一化（推荐）
-
-```bash
-python tools/compute_norm_stats.py --config_path configs/train/example_pi0.yaml
-```
-
-#### 4. 开始训练
-
-```bash
-cd scripts/train
-./train.sh example_pi0
-
-# 从检查点恢复
-./train.sh example_pi0 --resume_from_checkpoint latest
-```
-
-训练输出保存在 `outputs/<config_name>/`
-
-### 推理服务
-
-#### 启动服务
-
-编辑 `scripts/infer/infer.sh`：
-
-```bash
-BASE_DIR=/path/to/outputs
-JOB_NAME=example_pi0
-MODEL_DIR=checkpoint-10000
-```
-
-启动：
-
-```bash
-cd scripts/infer
-bash infer.sh
-```
-
-#### 客户端调用
+客户端调用（示例）：
 
 ```python
 from src.serving.websocket_policy import WebsocketClientPolicy
 
 policy = WebsocketClientPolicy(host="localhost", port=8000)
-
-obs = {
-    "images": {"head": img1, "left_wrist": img2, "right_wrist": img3},
-    "state": state_vector,
-    "prompt": "pick up the cup"  # VLA 模型需要
-}
-
-actions = policy.infer(obs)
+actions = policy.infer(
+    {
+        "images": {"head": img1, "left_wrist": img2, "right_wrist": img3},
+        "state": state_vector,
+        "prompt": "pick up the cup",  # VLA 模型需要
+    }
+)
 ```
+
+> `scripts/infer/infer.sh` 含机器相关路径/环境变量，建议作为模板参考，优先使用上面的通用命令。
 
 ---
 
-## 配置说明
+## 配置说明（摘要）
 
-### 核心配置项
+典型配置项（字段可能随具体模型略有差异）：
 
 ```yaml
-# 模型
-model_name_or_path: "pi0"              # 模型名或检查点路径
-attn_implementation: "eager"           # "eager" 或 "flash_attention_2"
+model_name_or_path: "pi0"
+attn_implementation: "eager"  # 或 "flash_attention_2"
 
-model_kwargs:
-  max_action_dim: 32
-  chunk_size: 32
-  denoise_num_steps: 10
-
-# 处理器
 processor_kwargs:
-  key_mapping:                         # 数据键映射
+  key_mapping:
     images:
       head: "images_dict.head.rgb"
     state: "cartesian_so3_dict.cartesian_pose_state"
     actions: "cartesian_so3_dict.cartesian_pose_command"
-
-  image_resolution:                    # 图像尺寸
+  image_resolution:
     head: [224, 224]
 
-  normalization_mode: "mean_std"       # 归一化方式
-  action_mode: "delta_so3"             # 动作模式
-
-# 训练
 per_device_train_batch_size: 4
 learning_rate: 1e-4
-max_steps: 100000
-bf16: true                             # 混合精度
+bf16: true
 deepspeed: "configs/deepspeed/zero2.json"
 gradient_checkpointing: true
-
-save_steps: 1000
-eval_steps: 1000
-logging_steps: 10
 ```
 
-### DeepSpeed 选择
+DeepSpeed 配置位于 `configs/deepspeed/`：`zero1.json` / `zero2.json` / `zero3.json`。
 
-| 配置 | 内存 | 速度 | 适用场景 |
-|------|------|------|---------|
-| zero1.json | 低 | 快 | < 2B 参数 |
-| zero2.json | 中 | 中 | 2-7B 参数 |
-| zero3.json | 高 | 慢 | > 7B 或内存不足 |
+---
+
+## 工具集
+
+- 归一化统计：`python tools/compute_norm_stats.py --config_path <yaml>`
+- 计算 advantage/value：`tools/compute_advantages*.py`、`tools/compute_values.py`
+- 可视化：`tools/visualize_advantages.py`、`tools/visualize_value_predictions.py`
+- 数据集转换/拆分/合并：`tools/convert_hdf5_to_lerobot*.py`、`tools/split_lerobot_dataset.py`、`tools/merge_lerobot_datasets.py`
+- 低分辨率视频生成（依赖系统 ffmpeg）：`tools/create_low_res_videos.py`
+
+### `scripts/tools/*.sh` 便捷脚本
+
+`scripts/tools/` 下的 `*.sh` 主要是对 `tools/*.py` 的封装（激活 conda 环境、拼好参数、固定一些默认路径）。这些脚本通常包含机器相关配置（如 `CUDA_HOME`、代理、数据路径），建议当作模板按需修改后使用。
+默认 conda 环境来自 `scripts/common/conda.sh` 的 `CONDA_ENV_DEFAULT`（运行 `install.sh` 会自动覆盖写入）；也可通过在运行前导出 `CONDA_BASE/CONDA_ENV` 覆盖。
+
+- `scripts/tools/compute_norm_stats.sh`：按训练配置计算归一化统计（`bash scripts/tools/compute_norm_stats.sh <config_name>`，默认读取 `configs/train_example/<config_name>.yaml`）
+- `scripts/tools/compute_values.sh`：用 value 模型跑数据集并写回逐帧 `value`（`bash scripts/tools/compute_values.sh <config_name> [checkpoint_dir] [batch_size] [num_workers]`，默认读取 `configs/train_ksy/`）
+- `scripts/tools/compute_advantages.sh`：用 value 模型推理计算 N-step advantage（`bash scripts/tools/compute_advantages.sh <config_name> [checkpoint_dir] [batch_size] [num_workers]`，默认读取 `configs/train_ksy/`）
+- `scripts/tools/compute_advantages_fast.sh`：基于数据集中已保存的 `value` 直接计算 advantage（`bash scripts/tools/compute_advantages_fast.sh <config_name> [n_step] [value_key] [output_dir]`）
+- `scripts/tools/merge_advantages.sh`：汇总已计算的 advantage 统计信息（`bash scripts/tools/merge_advantages.sh <config_name> [output_dir]`）
+- `scripts/tools/visualize_value.sh`：把数据集中的 `value` 可视化导出视频（`bash scripts/tools/visualize_value.sh <config_name> [output_dir] [num_trajectories] [fps]`）
+- `scripts/tools/visualize_advantage.sh`：把 advantage 可视化导出视频（`bash scripts/tools/visualize_advantage.sh <config_name> [output_dir] [num_trajectories] [episode_indices...]`）
+- `scripts/tools/create_low_res_videos.sh`：生成低分辨率视频副本以加速加载（`bash scripts/tools/create_low_res_videos.sh <config_name> [height] [width] [workers] [ffmpeg_threads]`；若缺少 `ffmpeg` 会尝试用 `apt` 安装，可能需要 `sudo/root`）
+- `scripts/tools/merge_lerobot_datasets.sh`：合并多个 LeRobot 数据集（需在脚本内配置 `ROOT_DIR/INPUT_DIRS/OUTPUT_DIR/...`）
+- `scripts/tools/split_lerobot_dataset.sh`：按 episode 边界拆分 LeRobot 数据集（需在脚本内配置 `INPUT_DIR/OUTPUT_ROOT_DIR/SPLIT_EPISODE_IDS/...`）
+- `scripts/tools/convert_hdf5_to_lerobot.sh`：批量 HDF5 → LeRobot 转换（需在脚本内配置数据路径与 `DATASETS` 列表，支持并行）
+- `scripts/tools/convert_old_lerobot_to_v20.sh`：旧版 LeRobot（tar.gz）→ v2.0 转换（支持自动解压/清理，需在脚本内配置路径与数据集列表）
+
+---
+
+## 项目结构
+
+```
+robot-learning-framework/
+├── src/                      # 核心库代码
+│   ├── models/               # 模型（va/vla/rm/rl）
+│   ├── datasets/             # LeRobot 数据集适配
+│   ├── trainer/              # 训练逻辑（HF Trainer 扩展）
+│   ├── serving/              # WebSocket 推理服务
+│   └── utils/                # 通用工具
+├── configs/
+│   ├── train_example/        # 示例训练配置
+│   ├── train_ksy/            # 实验/项目配置
+│   └── deepspeed/            # DeepSpeed JSON
+├── scripts/                  # 可执行脚本（多为模板/机器相关）
+├── tools/                    # 独立工具脚本
+├── third_parts/
+│   ├── lerobot/              # vendored LeRobot
+│   └── transformers_replace/ # 必须：替换 transformers 的修改实现
+├── install.sh                # 一键安装（创建 conda env + patch transformers）
+└── main.py                   # 训练入口（torchrun 调用）
+```
 
 ---
 
@@ -224,118 +222,22 @@ logging_steps: 10
 
 ### 添加新模型
 
-1. **选择类型**：在 `src/models/{va,vla,rm,rl}/` 下创建目录
+1. 在 `src/models/{va,vla,rm,rl}/<model_name>/` 创建目录
+2. 按约定实现：
+   - `configuration_<model>.py`
+   - `modeling_<model>.py`
+   - `processor_<model>.py`
+3. 在 `src/models/__init__.py` 注册 `_MODEL_IMPORTS`
+4. 在 `configs/train_example/` 添加对应示例配置（或放入你自己的目录）
 
-2. **实现文件**：
-   - `configuration_<model>.py` - 配置类
-   - `modeling_<model>.py` - 模型类
-   - `processor_<model>.py` - 处理器（加 `@register_processor` 装饰器）
-   - `__init__.py` - 注册到 AutoClasses
-
-3. **注册模型**：编辑 `src/models/__init__.py`
-   ```python
-   _MODEL_IMPORTS = {
-       "my_model": "src.models.vla.my_model",
-   }
-   ```
-
-4. **创建配置**：在 `configs/train/` 添加 `example_my_model.yaml`
-
-### 模型类型选择
-
-- **VA**：纯视觉策略，无需语言输入
-- **VLA**：多模态策略，需要语言指令
-- **RM**：价值/奖励评估
-- **RL**：策略优化（预留）
-
----
-
-## 常见问题
-
-### 训练相关
-
-**Q: CUDA out of memory?**
-- 减小 batch_size
-- 启用 `gradient_checkpointing: true`
-- 使用 zero3 配置
-- 降低图像分辨率
-
-**Q: 训练太慢?**
-- 启用 Flash Attention: `attn_implementation: "flash_attention_2"`
-- 使用 DeepSpeed: `deepspeed: "configs/deepspeed/zero2.json"`
-- 启用 BF16: `bf16: true`
-
-**Q: 如何使用预训练权重?**
-```yaml
-model_name_or_path: "/path/to/checkpoint"
-```
-
-### 推理相关
-
-**Q: 服务无法启动?**
-- 检查检查点路径是否正确
-- 查看端口是否被占用: `lsof -i :8000`
-- 检查 CUDA 是否可用
-
-**Q: 推理结果异常?**
-- 确认已计算归一化统计
-- 检查输入数据格式和尺寸
-- 验证 processor 配置与训练时一致
-
----
-
-## 工具集
-
-### 计算归一化
+### 测试（可选）
 
 ```bash
-python tools/compute_norm_stats.py --config_path configs/train/example_pi0.yaml
-```
-
-### 可视化价值预测
-
-```bash
-python tools/visualize_value_predictions.py \
-    --checkpoint /path/to/checkpoint \
-    --config configs/train/example_value.yaml
+pip install -e ".[test]"
+pytest -q
 ```
 
 ---
 
-## 示例配置
-
-框架提供以下示例配置（`configs/train/`）：
-
-- `example_pi0.yaml` - PI0 (VLA) 模型
-- `example_pi05.yaml` - PI05 (VLA) 模型
-- `example_pi0small.yaml` - PI0-Small (VA) 模型
-- `example_rdt2vq.yaml` - RDT2-VQ (VLA) 模型
-- `example_rdt2fm.yaml` - RDT2-FM (VLA) 模型
-- `example_wallxfast.yaml` - Wall-X (VLA) 模型
-- `example_adapter.yaml` - VLA-Adapter 模型
-
-根据需要复制并修改配置。
-
----
-
-## 注意事项
-
-1. **必须替换 Transformers**：框架依赖修改版的 Transformers，安装后必须执行替换步骤
-2. **归一化统计**：首次训练前建议计算归一化统计，提升训练稳定性
-3. **检查点兼容性**：不同版本的检查点可能不兼容，升级框架后建议重新训练
-
----
-
-## 更新日志
-
-### v0.3.0 (2024-11-29)
-- 重构：从 `vla/` 迁移到 `src/` 结构
-- 新增：按类型组织模型（VA/VLA/RM/RL）
-- 移除：dual_system 模型
-- 更新：包名改为 robot-learning-framework
-
----
-
-**维护者**：Xavier (xavier@astribot.com)
-
-**文档更新**：2024-11-29
+**维护者**：Xavier (xavier@astribot.com)  
+**文档更新**：2025-12-28

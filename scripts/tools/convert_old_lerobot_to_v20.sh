@@ -1,10 +1,18 @@
 #!/bin/bash
+# Convert Old LeRobot Format to v2.0 Batch Script.
+#
+# Usage:
+#   1) 在脚本内的 “Configuration / Dataset List” 区域配置路径与 DATASETS
+#   2) 运行：bash scripts/tools/convert_old_lerobot_to_v20.sh
 
-# ============================================================================
-# Convert Old LeRobot Format to v2.0 Batch Script
-# ============================================================================
+set -euo pipefail
 
-set -e  # Exit on error
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+cd "$REPO_ROOT"
+
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
 # ============================================================================
 # Configuration
@@ -52,15 +60,7 @@ DATASETS=(
 # Script Setup
 # ============================================================================
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-CONVERTER_SCRIPT="${PROJECT_ROOT}/tools/convert_old_lerobot_to_v20.py"
-
-# Activate conda environment
-export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
-export CONDA_ENV=vla_new
-source $CONDA_PREFIX
-conda activate $CONDA_ENV
+CONVERTER_SCRIPT="tools/convert_old_lerobot_to_v20.py"
 
 # Colors for output
 RED='\033[0;31m'
@@ -109,9 +109,7 @@ extract_tar() {
     log_info "Extracting: ${tar_name}"
     mkdir -p "${EXTRACT_DIR}"
 
-    tar -xzf "${tar_file}" -C "${EXTRACT_DIR}"
-
-    if [[ $? -eq 0 ]]; then
+    if tar -xzf "${tar_file}" -C "${EXTRACT_DIR}"; then
         log_success "Extracted: ${tar_name}"
         return 0
     else
@@ -133,9 +131,7 @@ cleanup_extracted() {
     fi
 
     log_info "Cleaning up extracted files: ${dataset_name}"
-    rm -rf "${extract_path}"
-
-    if [[ $? -eq 0 ]]; then
+    if rm -rf "${extract_path}"; then
         log_success "Cleaned up: ${dataset_name}"
         return 0
     else
@@ -149,8 +145,7 @@ convert_dataset() {
 
     # Extract if needed
     if [[ "${AUTO_EXTRACT}" == "true" ]]; then
-        extract_tar "${dataset_name}"
-        if [[ $? -ne 0 ]]; then
+        if ! extract_tar "${dataset_name}"; then
             return 1
         fi
     fi
@@ -177,19 +172,17 @@ convert_dataset() {
     # Run conversion
     log_info "Running conversion..."
 
-    python3 "${CONVERTER_SCRIPT}" \
+    if python "${CONVERTER_SCRIPT}" \
         --input-path "${input_path}" \
         --output-path "${BASE_OUTPUT_DIR}" \
         --dataset-name "${dataset_name}" \
         --fps ${FPS} \
         --robot-type "${ROBOT_TYPE}" \
-        ${MAX_EPISODES}
-
-    if [[ $? -eq 0 ]]; then
+        ${MAX_EPISODES}; then
         log_success "Completed: ${dataset_name}"
 
         # Cleanup extracted files after successful conversion
-        cleanup_extracted "${dataset_name}"
+        cleanup_extracted "${dataset_name}" || true
 
         return 0
     else

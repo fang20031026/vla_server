@@ -2,6 +2,7 @@
 name = "robot-learning-framework"
 version = "0.3.0"
 description = "Unified training and inference framework for VA, VLA, RM, and RL models"
+readme = "README.md"
 requires-python = ">=3.11"
 authors = [
     {name = "xavier", email = "xavierzeng@astribot.com"}
@@ -13,21 +14,19 @@ dependencies = [
     "pyyaml>=6.0.2",
     "timm==1.0.20",
     "deepspeed==0.18.0",
-    "ffmpeg-python==0.2.0",
-    "decord==0.6.0",
-    "pycocotools==2.0.10",
     "peft>=0.15.2",
     "numpydantic==1.6.6",
     "pydantic==2.7.0",
     "tyro>=0.9.5",
-    "etils==1.13.0",
-    "importlib_resources==6.5.2",
     "websockets>=15.0.1",
-    "fastapi==0.116.1",
-    "pytest>=8.3.4",
     "sentencepiece==0.2.1",
     "scipy==1.16.2",
     "torchdiffeq==0.2.5",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.3.4",
 ]
 
 [build-system]

@@ -21,6 +21,8 @@ from typing_extensions import override
 from src.serving.policy import BasePolicy
 from src.serving import msgpack_numpy
 
+module_logger = logging.getLogger(__name__)
+
 
 class WebsocketPolicyServer:
     """Serves a policy using the websocket protocol."""
@@ -52,7 +54,7 @@ class WebsocketPolicyServer:
             await server.serve_forever()
 
     async def _handler(self, websocket: websockets.asyncio.server.ServerConnection):
-        logging.info(f"Connection from {websocket.remote_address} opened")
+        module_logger.info("Connection from %s opened", websocket.remote_address)
         packer = msgpack_numpy.Packer()
 
         await websocket.send(packer.pack(self._metadata))
@@ -64,10 +66,10 @@ class WebsocketPolicyServer:
                 action = self._policy.infer(obs)
                 t1 = time.perf_counter()
                 infer_ms = (t1 - t0) * 1000.0
-                print(f"推理耗时: {infer_ms:.2f} ms")
+                module_logger.debug("Inference time: %.2f ms", infer_ms)
                 await websocket.send(packer.pack(action))
             except websockets.ConnectionClosed:
-                logging.info(f"Connection from {websocket.remote_address} closed")
+                module_logger.info("Connection from %s closed", websocket.remote_address)
                 break
             except Exception:
                 await websocket.send(traceback.format_exc())
@@ -90,14 +92,14 @@ class WebsocketClientPolicy(BasePolicy):
         return self._server_metadata
 
     def _wait_for_server(self) -> Tuple[websockets.sync.client.ClientConnection, Dict]:
-        print(f"Waiting for server at {self._uri}...")
+        module_logger.info("Waiting for server at %s...", self._uri)
         while True:
             try:
                 conn = websockets.sync.client.connect(self._uri, compression=None, max_size=None)
                 metadata = msgpack_numpy.unpackb(conn.recv())
                 return conn, metadata
             except ConnectionRefusedError:
-                logging.info("Still waiting for server...")
+                module_logger.info("Still waiting for server...")
                 time.sleep(5)
 
     @override
@@ -113,5 +115,4 @@ class WebsocketClientPolicy(BasePolicy):
     @override
     def reset(self) -> None:
         pass
-
 

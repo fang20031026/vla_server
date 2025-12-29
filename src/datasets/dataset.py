@@ -1,16 +1,60 @@
-import os
-import math
-import logging
-import importlib
-import numpy as np
+"""LeRobot dataset wrappers used for training and evaluation.
+
+This module defines `VlaDataset`, which merges multiple LeRobot sub-datasets and
+creates a matching evaluation dataset with optional per-sample transforms.
+"""
+
+from __future__ import annotations
+
+from bisect import bisect_right
 import dataclasses
-from typing import Any, List, Dict, Callable
-from torch.utils.data import Dataset, ConcatDataset
-import lerobot.common.datasets.lerobot_dataset_v16
+import importlib
+import logging
+import math
+import os
+from typing import Any, Callable
+
+import numpy as np
+from torch.utils.data import ConcatDataset, Dataset
+
+
+module_logger = logging.getLogger(__name__)
+
 LEROBOT_DATASET_MODULES = {
     "v16": "lerobot.common.datasets.lerobot_dataset_v16",
     "v20": "lerobot.common.datasets.lerobot_dataset",
 }
+
+
+def _resolve_lerobot_dataset(version: str):
+    module = LEROBOT_DATASET_MODULES.get(version)
+    if module is None:
+        raise ValueError(f"Invalid dataset version: {version}")
+    return importlib.import_module(module)
+
+
+@dataclasses.dataclass(frozen=True)
+class DataConfig:
+    dataset_name: str = dataclasses.field(default="astribot")
+    lerobot_version: str = dataclasses.field(default="v20")
+    # List of dataset subfolders to be loaded and merged
+    repo_id_list: list[str] = dataclasses.field(default_factory=list)
+    # custom dataset_root like /share_space/data
+    dataset_root: str = dataclasses.field(default_factory=str)
+    # If true, disable remote syncing and only use local files
+    local_files_only: bool = True
+    # Delta_timestamps configuration, Supports two formats: 
+    # 1. Dict {"stride": s, "length": n}: e.g., {"stride": 2, "length": 10} -> [0, 2, 4, ..., 18]
+    # 2. List [i1, i2, ...]: e.g., [0, 1, 3, 7, 15, 31] -> directly use these indices
+    delta_timestamps: dict[str, dict | list] = dataclasses.field(default_factory=dict)
+    # Optional skip frames to reduce redundancy
+    skip_frames: int = dataclasses.field(default=0)
+    # Whether to use coarse task representation
+    use_coarse_task: bool = dataclasses.field(default=False)
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
 
 class EvalDatasetWrapper(Dataset):
     """
@@ -27,9 +71,7 @@ class EvalDatasetWrapper(Dataset):
 
     def __getitem__(self, index):
         data_dict = self.dataset[index]
-
-        # Add dataset_name (keep ordering consistent with VlaDataset.__getitem__)
-        data_dict = {**data_dict, "dataset_name": self.dataset_name}
+        data_dict["dataset_name"] = self.dataset_name
 
         # Apply per_sample_transform if provided
         if self.per_sample_transform is not None:
@@ -38,48 +80,19 @@ class EvalDatasetWrapper(Dataset):
         return data_dict
 
 
-def _resolve_lerobot_dataset(version: str):
-    module = LEROBOT_DATASET_MODULES.get(version)
-    if module is None:
-        raise ValueError(f"Invalid dataset version: {version}")
-    return importlib.import_module(module)
-
-@dataclasses.dataclass(frozen=True)
-class DataConfig:
-    dataset_name: str = dataclasses.field(default="astribot")
-    lerobot_version: str = dataclasses.field(default="v20")
-    # List of dataset subfolders to be loaded and merged
-    repo_id_list: list[str] = dataclasses.field(default_factory=list)
-    # custom dataset_root like /share_space/data/right_arm_pick_place_lerobot_so3_30hz_250118/lerobot_so3_data_30hz/
-    dataset_root: str = dataclasses.field(default_factory=str)
-    # If true, disable remote syncing and only use local files
-    local_files_only: bool = True
-    # Delta_timestamps configuration
-    # Supports two formats:
-    # 1. Dict {"stride": s, "length": n}: e.g., {"stride": 2, "length": 10} -> [0, 2, 4, ..., 18]
-    # 2. List [i1, i2, ...]: e.g., [0, 1, 3, 7, 15, 31] -> directly use these indices
-    delta_timestamps: dict[str, dict | list] = dataclasses.field(default_factory=dict)
-    # Optional skip frames to reduce redundancy
-    skip_frames: int = dataclasses.field(default=0)
-    # Whether to use coarse task representation
-    use_coarse_task: bool = dataclasses.field(default=False)
-
-    def to_dict(self) -> dict:
-        return dataclasses.asdict(self)
-
 class VlaDataset(Dataset):
     """
     Default Dataset for cross-embodied datasets.
     """
     def __init__(
         self,
-        robot_datasets: List[Dict[str, Any]] = None,
+        robot_datasets: list[dict[str, Any]] | None = None,
         load_images: bool = True,
-        seed: int = None,
+        seed: int | None = None,
         per_sample_transform: Callable | None = None,
         per_sample_transform_eval: Callable | None = None,
-        camera_keys_filter: List[str] | None = None,
-        video_resolution: List[int] | None = None,
+        camera_keys_filter: list[str] | None = None,
+        video_resolution: list[int] | None = None,
     ):
         self.load_images = load_images
         self.seed = seed
@@ -88,15 +101,18 @@ class VlaDataset(Dataset):
         self.camera_keys_filter = camera_keys_filter
         self.video_resolution = video_resolution
         if robot_datasets is not None:
-            self.data_config = []
-            for robot_dataset in robot_datasets:
-                self.data_config.append(DataConfig(**robot_dataset))
-            self.action_dataset, self.dataset_names, self.eval_dataset, self.dataset_skip_frames = self.load_lerobot_dataset()
-        self.num_frames = self.get_num_frames()
-        self.num_episodes = self.get_num_episodes()
+            self.data_config = [DataConfig(**robot_dataset) for robot_dataset in robot_datasets]
+            self.train_datasets, self.eval_datasets, self.dataset_names, self.dataset_skip_frames = self.load_lerobot_dataset()
+            self._build_sample_index()
+            self.num_frames = self._dataset_cumulative_lengths[-1] if self._dataset_cumulative_lengths else 0
+            self.num_episodes = self._get_num_episodes()
+        else:
+            self._dataset_cumulative_lengths = []
+            self.num_frames = 0
+            self.num_episodes = 0
 
     def load_lerobot_dataset(self):
-        datasets = []
+        train_datasets = []
         dataset_names = []
         eval_datasets = []
         dataset_skip_frames = []
@@ -104,10 +120,10 @@ class VlaDataset(Dataset):
         # Set random seed for reproducible train/eval splits
         if self.seed is not None:
             rng = np.random.RandomState(self.seed)
-            logging.info(f"Using seed {self.seed} for dataset train/eval split")
+            module_logger.info("Using seed %s for dataset train/eval split", self.seed)
         else:
             rng = np.random
-            logging.warning("No seed provided for dataset split - results will not be reproducible")
+            module_logger.warning("No seed provided for dataset split - results will not be reproducible")
 
         for data_config in self.data_config:
             assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
@@ -133,7 +149,7 @@ class VlaDataset(Dataset):
             # 1. load dataset metadata to split train and eval episodes
             for idx, folder in enumerate(repo_id_list):
                 sub_dataset_root = os.path.join(data_config.dataset_root, folder)
-                logging.info(f"[data set {idx}]: root path {sub_dataset_root}")
+                module_logger.info("[data set %s]: root path %s", idx, sub_dataset_root)
 
                 dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(
                     "lerobot_dataset",
@@ -142,20 +158,23 @@ class VlaDataset(Dataset):
                 )
 
                 epi_num = dataset_meta.total_episodes
-                logging.info(f"[data set {idx}]: total episode num: {epi_num}")
+                module_logger.info("[data set %s]: total episode num: %s", idx, epi_num)
 
                 # train val split
-                total_result = np.arange(epi_num)
-                train_choice_idx = rng.choice(epi_num, int(epi_num * train_ratios[idx]), replace=False)
-                eval_choice_idx = np.setdiff1d(np.arange(len(total_result)), train_choice_idx)
-                train_choice = np.sort(total_result[train_choice_idx]).tolist()
-                eval_choice = np.sort(total_result[eval_choice_idx]).tolist()
+                train_count = int(epi_num * train_ratios[idx])
+                train_choice = np.sort(rng.choice(epi_num, train_count, replace=False)).tolist()
+                eval_choice = np.setdiff1d(np.arange(epi_num), train_choice).tolist()
                 train_episodes_dict[folder] = train_choice
                 if len(eval_choice) > 0:
                     eval_repo_id_list.append(folder)
                     eval_episodes_dict[folder] = eval_choice
-                    logging.info(f"[data set {idx}]: train episodes: {len(train_choice)}, eval episodes: {len(eval_choice)}")
-                    logging.info(f"[data set {idx}]: eval episode ids: {eval_choice}")
+                    module_logger.info(
+                        "[data set %s]: train episodes: %s, eval episodes: %s",
+                        idx,
+                        len(train_choice),
+                        len(eval_choice),
+                    )
+                    module_logger.info("[data set %s]: eval episode ids: %s", idx, eval_choice)
 
             # 2. create multi lerobot dataset
             delta_timestamps = {}
@@ -173,7 +192,11 @@ class VlaDataset(Dataset):
                 else:
                     raise ValueError(f"Unsupported delta_timestamps format for key '{key}': {type(config)}. Expected dict or list.")
 
-            logging.info(f"Creating MultiLeRobotDataset for {data_config.dataset_name} with {len(repo_id_list)} sub-datasets...")
+            module_logger.info(
+                "Creating MultiLeRobotDataset for %s with %s sub-datasets...",
+                data_config.dataset_name,
+                len(repo_id_list),
+            )
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 repo_id_list,
                 delta_timestamps=delta_timestamps,
@@ -181,15 +204,19 @@ class VlaDataset(Dataset):
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
                 tolerances_s={repo_id: 200.0 for repo_id in repo_id_list},
-                use_coarse_task=data_config.use_coarse_task if hasattr(data_config, 'use_coarse_task') else False,
+                use_coarse_task=data_config.use_coarse_task,
                 load_images=self.load_images,
                 camera_keys_filter=self.camera_keys_filter,
                 video_resolution=self.video_resolution,
             )
-            logging.info(f"✓ Finished creating MultiLeRobotDataset for {data_config.dataset_name}")
+            module_logger.info("Finished creating MultiLeRobotDataset for %s", data_config.dataset_name)
 
-            logging.info(f"{data_config.dataset_name} lerobot dataset total frames num: {dataset.num_frames}")
-            datasets.append(dataset)
+            module_logger.info(
+                "%s lerobot dataset total frames num: %s",
+                data_config.dataset_name,
+                dataset.num_frames,
+            )
+            train_datasets.append(dataset)
 
             if len(eval_repo_id_list) > 0:
                 eval_dataset = lerobot_dataset.MultiLeRobotDataset(
@@ -199,7 +226,7 @@ class VlaDataset(Dataset):
                     root=data_config.dataset_root,
                     episodes=eval_episodes_dict,
                     tolerances_s={repo_id: 200.0 for repo_id in eval_repo_id_list},
-                    use_coarse_task=data_config.use_coarse_task if hasattr(data_config, 'use_coarse_task') else False,
+                    use_coarse_task=data_config.use_coarse_task,
                     load_images=self.load_images,
                     camera_keys_filter=self.camera_keys_filter,
                     video_resolution=self.video_resolution,
@@ -212,35 +239,33 @@ class VlaDataset(Dataset):
             dataset_skip_frames.append(data_config.skip_frames + 1)
 
         eval_datasets = ConcatDataset(eval_datasets) if len(eval_datasets) > 0 else None
-        return datasets, dataset_names, eval_datasets, dataset_skip_frames
+        return train_datasets, eval_datasets, dataset_names, dataset_skip_frames
 
-    def get_num_frames(self):
-        num_frames = 0
-        for idx, dataset in enumerate(self.action_dataset):
-            # up round
-            used_frames = math.ceil(dataset.num_frames / self.dataset_skip_frames[idx])
-            num_frames += used_frames
-        return num_frames
-    
-    def get_num_episodes(self):
-        num_episodes = 0
-        for dataset in self.action_dataset:
-            num_episodes += dataset.num_episodes
-        return num_episodes
-    
+    def _build_sample_index(self) -> None:
+        cumulative_lengths: list[int] = []
+        total_length = 0
+        for idx, dataset in enumerate(self.train_datasets):
+            skip = self.dataset_skip_frames[idx]
+            dataset_length = len(dataset)
+            total_length += math.ceil(dataset_length / skip) if dataset_length > 0 else 0
+            cumulative_lengths.append(total_length)
+        self._dataset_cumulative_lengths = cumulative_lengths
+
+    def _get_num_episodes(self):
+        return sum(dataset.num_episodes for dataset in self.train_datasets)
+
     def __len__(self):
         return self.num_frames
-    
-    def __getitem__(self, index):
-        for idx, dataset in enumerate(self.action_dataset):
-            dataset_length = math.ceil(len(dataset) / self.dataset_skip_frames[idx])
-            if index < dataset_length:
-                data_dict = dataset[index * self.dataset_skip_frames[idx]]
-                data_dict = {**data_dict, "dataset_name": self.dataset_names[idx]}
-                # Apply per_sample_transform if provided
-                if self.per_sample_transform is not None:
-                    data_dict = self.per_sample_transform(data_dict)
 
-                return data_dict
-            index -= dataset_length
-        raise IndexError("Index out of range")
+    def __getitem__(self, index):
+        dataset_idx = bisect_right(self._dataset_cumulative_lengths, index)
+        if dataset_idx >= len(self.train_datasets):
+            raise IndexError("Index out of range")
+
+        prev_cum_length = self._dataset_cumulative_lengths[dataset_idx - 1] if dataset_idx > 0 else 0
+        local_index = index - prev_cum_length
+        data_dict = self.train_datasets[dataset_idx][local_index * self.dataset_skip_frames[dataset_idx]]
+        data_dict["dataset_name"] = self.dataset_names[dataset_idx]
+        if self.per_sample_transform is not None:
+            data_dict = self.per_sample_transform(data_dict)
+        return data_dict

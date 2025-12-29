@@ -10,31 +10,25 @@ This single script handles the entire conversion pipeline:
 No dependencies on third_parts except the LeRobotDataset class itself.
 """
 
-import os
-import sys
 import h5py
 import json
 import shutil
 import argparse
 import logging
 import traceback
-import tempfile
-import cv2
+import time
 import torch
 import numpy as np
 from pathlib import Path
-from typing import List, Dict, Tuple, Optional
-from multiprocessing import Pool, cpu_count
+from typing import List, Dict, Optional
+from multiprocessing import cpu_count
 from tqdm import tqdm
 from dataclasses import dataclass
 from scipy.spatial.transform import Rotation as R
 
-# Import LeRobotDataset (the only external dependency)
-try:
-    from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
-except ImportError:
-    print("Error: Cannot import LeRobotDataset. Make sure lerobot is installed.")
-    sys.exit(1)
+from lerobot.common.datasets.lerobot_dataset import LeRobotDataset
+
+from src.utils.logging import setup_logging
 
 
 # ============================================================================
@@ -183,11 +177,10 @@ def preprocess_object(obj: str) -> str:
 # ============================================================================
 
 def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3):
-    """统一的prompt写入函数（List[str]版本）"""
+    """Unified prompt writer for HDF5 (List[str] version)."""
     if not hdf5_path.exists():
         logging.error(f"HDF5 file not found: {hdf5_path}")
         return False
-    import time
     for attempt in range(max_retries):
         try:
             with h5py.File(hdf5_path, 'r+') as f:
@@ -207,12 +200,12 @@ def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3
 
 
 def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=30):
-    """统一处理所有HDF5文件的prompts"""
+    """Process prompts for all HDF5 files."""
     hdf5_files = list(hdf5_dir.glob("*.hdf5"))
     if not hdf5_files:
         return 0
     
-    # 无JSON场景
+    # Case: no JSON annotations.
     if not json_dir or not json_dir.exists():
         if not custom_coarse_prompt:
             logging.error("No JSON and no custom_coarse_prompt")
@@ -227,7 +220,7 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
                 success_count += 1
         return success_count
     
-    # 有JSON场景
+    # Case: with JSON annotations.
     json_files = list(json_dir.rglob('*.json'))
     if not json_files:
         if not custom_coarse_prompt:
@@ -255,7 +248,7 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
             continue
 
         for labels in annotations:
-            # 1) 取每个 item 自己的 fileName（不要只取 [0]）
+            # 1) Use each item's own fileName (do not only take [0]).
             video_name = labels.get("fileName", "")
             if not video_name:
                 continue
@@ -316,7 +309,7 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
             if not fine_list:
                 continue
 
-            # 3) 按你要求的“旧版一致”填充方式展开到 num_frames
+            # 3) Expand prompts to num_frames with the same fill logic as the original script.
             with h5py.File(hdf5_path, "r") as f:
                 num_frames = f["joints_dict/joints_position_command"].shape[0]
 
@@ -430,7 +423,7 @@ def extract_episode_frames(
     hdf5_compressed: bool,
     replace_state_with_action: bool = False
 ):
-    """Extract frames from a single HDF5 episode (Generator版本 - 流式处理, 不包含视频)
+    """Extract frames from a single HDF5 episode (streaming generator, no videos).
 
     Args:
         episode_path: Path to episode HDF5 file
@@ -445,7 +438,7 @@ def extract_episode_frames(
     with h5py.File(episode_path, "r") as file:
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
-        # 流式生成每一帧 (不包含视频数据)
+        # Generate frames lazily (without video data).
         for frame_idx in range(num_frames):
             frame = {}
 
@@ -463,31 +456,19 @@ def extract_episode_frames(
                 #         text_list += [32] * (128 - len(text_list))
                 #         frame[feature_id] = torch.from_numpy(np.array(text_list))
 
-
+                # ROS2
                 elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
                     merge_pose = file['command_poses_dict/merge_pose'][frame_idx]
                     joint_pose = file['joints_dict/joints_position_command'][frame_idx]
                     torso = xyz_quat_to_so3(merge_pose[7:14])
                     left_hand = xyz_quat_to_so3(merge_pose[14:21])
-                    left_g = joint_pose[14]
+                    left_g = np.atleast_1d(joint_pose[14])
                     right_hand = xyz_quat_to_so3(merge_pose[21:28])
-                    right_g = joint_pose[22]
+                    right_g = np.atleast_1d(joint_pose[22])
                     head = joint_pose[-2:]
                     chassis = joint_pose[:3]
                     merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
                     frame[feature_id] = torch.from_numpy(merge)
-
-                # elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
-                #     torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx])
-                #     left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx])
-                #     left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx]
-                #     right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx])
-                #     right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx]
-                #     head = file['joints_dict/joints_position_command'][frame_idx][-2:]
-                #     chassis = file['joints_dict/joints_position_command'][frame_idx][:3]
-
-                #     merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-                #     frame[feature_id] = torch.from_numpy(merge)
 
                 elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
                     if replace_state_with_action and frame_idx > 0:
@@ -496,9 +477,9 @@ def extract_episode_frames(
                         prev_joint_pose = file['joints_dict/joints_position_command'][frame_idx - 1]
                         prev_torso = xyz_quat_to_so3(prev_merge_pose[7:14])
                         prev_left_hand = xyz_quat_to_so3(prev_merge_pose[14:21])
-                        prev_left_g = prev_joint_pose[14]
+                        prev_left_g = np.atleast_1d(prev_joint_pose[14])
                         prev_right_hand = xyz_quat_to_so3(prev_merge_pose[21:28])
-                        prev_right_g = prev_joint_pose[22]
+                        prev_right_g = np.atleast_1d(prev_joint_pose[22])
                         prev_head = prev_joint_pose[-2:]
                         prev_chassis = prev_joint_pose[:3]
 
@@ -516,6 +497,18 @@ def extract_episode_frames(
 
                         merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
                         frame[feature_id] = torch.from_numpy(merge)
+                # ROS1
+                # elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
+                #     torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx])
+                #     left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx])
+                #     left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx]
+                #     right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx])
+                #     right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx]
+                #     head = file['joints_dict/joints_position_command'][frame_idx][-2:]
+                #     chassis = file['joints_dict/joints_position_command'][frame_idx][:3]
+
+                #     merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+                #     frame[feature_id] = torch.from_numpy(merge)
 
                 # elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
                 #     if replace_state_with_action and frame_idx > 0:
@@ -557,7 +550,7 @@ def extract_episode_frames(
             else:
                 coarse_task = 'None'
 
-            # 流式yield每一帧，而不是append到列表
+            # Yield frames lazily instead of appending to a list.
             yield frame, tasks, coarse_task
 
 
@@ -570,31 +563,10 @@ class CompleteHDF5Converter:
 
     def __init__(self, config: ConverterConfig):
         self.config = config
-        self.setup_logging()
-
-    def setup_logging(self):
-        """Setup logging to console and file"""
-        # Create output directory for logs
-        output_dir = self.config.output_path / self.config.dataset_name
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-        # Log file path
-        log_file = output_dir / "conversion.log"
-
-        # Configure logging with both console and file handlers
-        logging.basicConfig(
-            level=logging.INFO,
-            format='%(asctime)s - [%(levelname)s] - %(message)s',
-            handlers=[
-                logging.StreamHandler(),  # Console output
-                logging.FileHandler(log_file, mode='w', encoding='utf-8')  # File output
-            ]
-        )
         self.logger = logging.getLogger(__name__)
-        self.logger.info(f"Logging to: {log_file}")
 
     def process_json_annotations(self):
-        """Step 1: Process JSON annotations (优化版)"""
+        """Step 1: Process JSON annotations (optimized)."""
         self.logger.info(f"\n{'='*60}\nStep 1: Processing JSON Annotations\n{'='*60}")
         hdf5_dir = self.config.raw_path / 'hdf5'
         json_dir = self.config.raw_path / 'Labels' if (self.config.raw_path / 'Labels').exists() else None
@@ -646,7 +618,7 @@ class CompleteHDF5Converter:
             try:
                 self.logger.info(f"Processing {idx+1}/{len(episode_list)}: {episode_path.name}")
 
-                # 流式处理：直接从生成器中读取并写入，无需构建完整frames列表
+                # Streaming: read from the generator and write directly (avoid building a full frames list).
                 coarse_task = "None"
                 valid_frame_num = 0
 
@@ -864,6 +836,7 @@ def parse_args():
 
 
 def main():
+    setup_logging(level="info")
     args = parse_args()
 
     if args.num_workers is None:

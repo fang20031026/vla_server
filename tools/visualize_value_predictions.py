@@ -1,49 +1,47 @@
 """
-Visualize value predictions on trajectories.
+Visualize per-frame values on trajectories.
 
-This script loads a value model and generates videos showing the predicted values
-for randomly sampled trajectories from the dataset.
+This script generates videos showing the per-frame `value` (or any specified key)
+stored in a LeRobot dataset. Values are read directly from dataset parquet files
+(e.g. written by tools/compute_values.py). No model inference is performed.
 """
-import yaml
-import json
-import tyro
-import torch
-import logging
-import numpy as np
 import dataclasses
-import cv2
+import json
+import logging
 from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import cv2
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import tyro
+import yaml
 from tqdm import tqdm
-from typing import Dict, Any
-from peft import PeftModel
-from transformers import HfArgumentParser, AutoProcessor
+from transformers import HfArgumentParser
 
-from src.datasets import VlaDataset
 from src.datasets.dataset import _resolve_lerobot_dataset
-from src.utils import WarningFilter
 from src.trainer import CustomTrainingArguments, DataArguments, ModelArguments
-from src.models.rm.pi06_value import Pi06ValueModel
-
-logging.getLogger().addFilter(WarningFilter())
+from src.utils.logging import setup_logging
 
 
 @dataclasses.dataclass
 class Args:
-    """Arguments for visualizing value predictions."""
-    # Path to the checkpoint directory of the pretrained value model
-    checkpoint_dir: str
+    """Arguments for visualizing values."""
     # Path to the training configuration YAML file
     config_path: str
     # Output directory for generated videos
     output_dir: str = "./value_visualizations"
     # Number of trajectories to sample per dataset
     num_trajectories: int = 5
-    # Attention implementation
-    attn_implementation: str = "flash_attention_2"
-    # Use expectation (soft selection) vs argmax (hard selection)
-    use_expectation: bool = True
+    # Dataset key to read values from (written by tools/compute_values.py)
+    value_key: str = "value"
+    # Camera key used to load frames for visualization (if not set, infer from config)
+    head_camera_key: Optional[str] = "images_dict.head.rgb"
+    # Specific episodes to visualize (optional, overrides num_trajectories and disables eval episodes)
+    episode_indices: List[int] = dataclasses.field(default_factory=list)
     # FPS for output video
-    fps: int = 10
+    fps: int = 30
 
 
 def get_train_eval_episodes(dataset_path, repo_id, train_ratio, num_train_episodes, seed, lerobot_version='v16'):
@@ -96,42 +94,53 @@ def get_train_eval_episodes(dataset_path, repo_id, train_ratio, num_train_episod
     return train_episodes, eval_episodes
 
 
-def get_episode_frames(dataset, episode_idx, dataset_meta):
-    """Get all frame indices for a specific episode."""
-    episode_start = sum(dataset_meta.episodes[i]['length'] for i in range(episode_idx))
-    episode_length = dataset_meta.episodes[episode_idx]['length']
-    return list(range(episode_start, episode_start + episode_length))
+def _read_info_json(dataset_root: Path, repo_id: str) -> Dict[str, Any]:
+    info_path = dataset_root / repo_id / "meta" / "info.json"
+    if not info_path.exists():
+        raise FileNotFoundError(f"info.json not found: {info_path}")
+    with open(info_path, "r") as f:
+        return json.load(f)
 
 
-def predict_values_for_trajectory(model, processor, dataset, frame_indices, use_expectation=True):
-    """Predict values for all frames in a trajectory.
+def _read_episode_values_from_parquet(
+    dataset_root: Path,
+    repo_id: str,
+    episode_idx: int,
+    chunks_size: int,
+    value_key: str,
+) -> List[float]:
+    parquet_path = (
+        dataset_root
+        / repo_id
+        / "data"
+        / f"chunk-{episode_idx // chunks_size:03d}"
+        / f"episode_{episode_idx:06d}.parquet"
+    )
+    if not parquet_path.exists():
+        raise FileNotFoundError(f"Episode parquet not found: {parquet_path}")
 
-    Note: Uses processed (resized) images for value prediction only.
-    """
-    values = []
+    table = pq.read_table(parquet_path, columns=[value_key])
+    if value_key not in table.column_names:
+        raise KeyError(
+            f"Parquet 缺少列 '{value_key}': {parquet_path}\n"
+            "请先运行 tools/compute_values.py 将 value 写回数据集。"
+        )
 
-    model.eval()
-    with torch.no_grad():
-        for frame_idx in tqdm(frame_indices, desc="Predicting values", leave=False):
-            # Get single frame
-            data = dataset[frame_idx]
+    col = table[value_key].combine_chunks()
 
-            # Process through processor
-            batch = [data]
-            processed = processor(batch)
+    # Handle scalar float column or list-of-floats (shape [1]) column
+    if pa.types.is_list(col.type) or pa.types.is_fixed_size_list(col.type):
+        values: List[float] = []
+        for item in col.to_pylist():
+            if item is None:
+                values.append(float("nan"))
+            elif isinstance(item, list) and len(item) > 0:
+                values.append(float(item[0]))
+            else:
+                values.append(float("nan"))
+        return values
 
-            # Predict value
-            value = model.predict_value(
-                input_ids=processed['input_ids'].to(model.device),
-                pixel_values=processed['pixel_values'].to(model.device),
-                attention_mask=processed['attention_mask'].to(model.device),
-                return_normalized=True,
-                use_expectation=use_expectation,
-            )
-
-            values.append(value.item())
-
-    return values
+    return col.to_numpy(zero_copy_only=False).astype(np.float32).tolist()
 
 
 def load_images_from_video(dataset_path, repo_id, episode_idx, head_camera_key, chunks_size=1000):
@@ -191,7 +200,15 @@ def load_images_from_video(dataset_path, repo_id, episode_idx, head_camera_key, 
     return images
 
 
-def load_original_images(repo_id, dataset_path, episode_idx, dataset_meta, head_camera_key, lerobot_version='v16'):
+def load_original_images(
+    repo_id,
+    dataset_path,
+    episode_idx,
+    dataset_meta,
+    head_camera_key,
+    lerobot_version="v16",
+    chunks_size: int = 1000,
+):
     """Load original high-resolution images.
 
     First tries to load from video file (fast), falls back to loading from dataset (slow).
@@ -213,7 +230,7 @@ def load_original_images(repo_id, dataset_path, episode_idx, dataset_meta, head_
         repo_id,
         episode_idx,
         head_camera_key,
-        chunks_size=1000  # Default LeRobot chunk size
+        chunks_size=chunks_size
     )
 
     if images is not None:
@@ -421,71 +438,12 @@ def create_video_with_values(images, values, output_path, fps=10):
 
 
 def main(args: Args) -> None:
-    checkpoint_dir = Path(args.checkpoint_dir)
-    if not checkpoint_dir.exists():
-        raise FileNotFoundError(f"Checkpoint directory not found: {checkpoint_dir}")
-
     config_path = Path(args.config_path)
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
 
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    # Load model
-    logging.info("Loading model...")
-    if args.attn_implementation == "flash_attention_2":
-        torch_dtype = torch.bfloat16
-    else:
-        torch_dtype = torch.float32
-
-    adapter_config_path = checkpoint_dir / "adapter_config.json"
-    if adapter_config_path.exists():
-        logging.info("Detected LoRA checkpoint for value model")
-
-        # Load base model from ../base_model (relative to checkpoint)
-        base_model_path = checkpoint_dir.parent / "base_model"
-
-        if not base_model_path.exists():
-            raise FileNotFoundError(
-                f"Base model not found at: {base_model_path}\n"
-                f"When using LoRA checkpoints, base model should be saved at output_dir/base_model"
-            )
-
-        logging.info(f"Loading base value model from {base_model_path}")
-        model = Pi06ValueModel.from_pretrained(
-            str(base_model_path),
-            device_map="auto",
-            torch_dtype=torch_dtype,
-            attn_implementation=args.attn_implementation,
-        )
-
-        # Load LoRA adapter
-        logging.info(f"Loading LoRA adapter from {checkpoint_dir}")
-        model = PeftModel.from_pretrained(
-            model,
-            str(checkpoint_dir),
-            is_trainable=False
-        )
-
-        # Merge for inference
-        logging.info("Merging LoRA weights...")
-        model = model.merge_and_unload()
-        logging.info("LoRA value model loaded and merged")
-    else:
-        # Regular checkpoint
-        model = Pi06ValueModel.from_pretrained(
-            checkpoint_dir,
-            device_map="auto",
-            torch_dtype=torch_dtype,
-            attn_implementation=args.attn_implementation,
-        )
-
-    # Load processor
-    logging.info(f"Loading processor...")
-    processor_args: Dict[str, Any] = {}
-    processor_args["phase"] = "eval"
-    processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
 
     # Load dataset config
     with open(config_path, "r") as f:
@@ -498,6 +456,20 @@ def main(args: Args) -> None:
     # Extract seed from config (default to 42 if not specified)
     seed = cfgs.get('seed', 42)
     logging.info(f"Using seed {seed} for train/eval split (must match training seed)")
+
+    # Resolve head camera key from args or config (best-effort)
+    resolved_head_camera_key: Optional[str] = args.head_camera_key
+    if resolved_head_camera_key is None:
+        try:
+            images_map = (
+                cfgs.get("processor_kwargs", {})
+                .get("key_mapping", {})
+                .get("images", {})
+            )
+            if isinstance(images_map, dict) and len(images_map) > 0:
+                resolved_head_camera_key = images_map.get("head") or next(iter(images_map.values()))
+        except Exception:
+            resolved_head_camera_key = None
 
     # Process each dataset
     for robot_dataset in data_args.robot_datasets:
@@ -523,19 +495,23 @@ def main(args: Args) -> None:
             logging.info(f"\nRepository: {repo_id}")
             train_ratio = train_ratios[idx]
 
-            # Get train and eval episodes using the same split as training
             dataset_path = dataset_root
-            train_episodes, eval_episodes = get_train_eval_episodes(
-                dataset_path,
-                repo_id,
-                train_ratio,
-                args.num_trajectories,
-                seed,
-                robot_dataset['lerobot_version']
-            )
-
-            logging.info(f"Train episodes: {len(train_episodes)} total, visualizing {len(train_episodes)} episodes")
-            logging.info(f"Eval episodes: {len(eval_episodes)} total, visualizing ALL episodes")
+            if args.episode_indices:
+                train_episodes = args.episode_indices
+                eval_episodes = []
+                logging.info(f"Using specified episodes: {train_episodes}")
+            else:
+                # Get train and eval episodes using the same split as training
+                train_episodes, eval_episodes = get_train_eval_episodes(
+                    dataset_path,
+                    repo_id,
+                    train_ratio,
+                    args.num_trajectories,
+                    seed,
+                    robot_dataset['lerobot_version']
+                )
+                logging.info(f"Train episodes: {len(train_episodes)} total, visualizing {len(train_episodes)} episodes")
+                logging.info(f"Eval episodes: {len(eval_episodes)} total, visualizing ALL episodes")
 
             # Load dataset metadata
             lerobot_module = _resolve_lerobot_dataset(robot_dataset['lerobot_version'])
@@ -545,24 +521,35 @@ def main(args: Args) -> None:
                 local_files_only=True
             )
 
-            # Create dataset for this repo (without delta_timestamps)
-            single_repo_dataset = robot_dataset.copy()
-            single_repo_dataset['repo_id_list'] = [[repo_id, 1.0]]
-            single_repo_dataset['skip_frames'] = 0
-            single_repo_dataset['delta_timestamps'] = {}  # No multi-frame
+            # Read dataset info.json to get chunks_size and optionally infer camera keys
+            info = _read_info_json(dataset_root, repo_id)
+            chunks_size = int(info.get("chunks_size", 1000)) if isinstance(info, dict) else 1000
 
-            vla_dataset = VlaDataset(
-                robot_datasets=[single_repo_dataset],
-                seed=seed,
-                per_sample_transform=processor.input_transforms,
-                camera_keys_filter=processor.key_mapping['images'].values()
-            )
-
-            # Get head camera key
-            head_camera_key = processor.key_mapping['images'].get('head', None)
+            head_camera_key: Optional[str] = resolved_head_camera_key
             if head_camera_key is None:
-                logging.warning("No 'head' camera found in key_mapping, skipping")
-                continue
+                features = info.get("features", {}) if isinstance(info, dict) else {}
+                if isinstance(features, dict):
+                    # Prefer head rgb
+                    for key in features.keys():
+                        key_l = key.lower()
+                        if "head" in key_l and ("rgb" in key_l or "image" in key_l):
+                            head_camera_key = key
+                            break
+                    # Fallback: first image-like key
+                    if head_camera_key is None:
+                        for key in features.keys():
+                            key_l = key.lower()
+                            if "image" in key_l or "rgb" in key_l:
+                                head_camera_key = key
+                                break
+
+            if head_camera_key is None:
+                logging.warning("No head camera key found, using default 'images_dict.head.rgb'")
+                head_camera_key = "images_dict.head.rgb"
+
+            logging.info(
+                f"Using camera key: {head_camera_key} | value key: {args.value_key} | chunks_size={chunks_size}"
+            )
 
             # Create subfolder for this repo_id
             # Extract first two parts: "0827_Fold_clothes_s1_19/lerobot_so3_data_30hz" -> "0827_Fold_clothes_s1_19"
@@ -579,34 +566,50 @@ def main(args: Args) -> None:
                 logging.info(f"\nProcessing TRAIN episodes, saving to: {train_output_dir}")
 
                 for episode_idx in train_episodes:
-                    logging.info(f"  Processing train episode {episode_idx}...")
+                    try:
+                        logging.info(f"  Processing train episode {episode_idx}...")
 
-                    # Get frame indices for this episode
-                    frame_indices = get_episode_frames(vla_dataset, episode_idx, dataset_meta)
+                        values = _read_episode_values_from_parquet(
+                            dataset_root=dataset_root,
+                            repo_id=repo_id,
+                            episode_idx=episode_idx,
+                            chunks_size=chunks_size,
+                            value_key=args.value_key,
+                        )
 
-                    # Predict values for all frames (uses resized images internally)
-                    values = predict_values_for_trajectory(
-                        model, processor, vla_dataset, frame_indices, args.use_expectation
-                    )
+                        images = load_original_images(
+                            repo_id=repo_id,
+                            dataset_path=dataset_path,
+                            episode_idx=episode_idx,
+                            dataset_meta=dataset_meta,
+                            head_camera_key=head_camera_key,
+                            lerobot_version=robot_dataset['lerobot_version'],
+                            chunks_size=chunks_size,
+                        )
 
-                    # Load ORIGINAL high-resolution images for visualization
-                    images = load_original_images(
-                        repo_id=repo_id,
-                        dataset_path=dataset_path,
-                        episode_idx=episode_idx,
-                        dataset_meta=dataset_meta,
-                        head_camera_key=head_camera_key,
-                        lerobot_version=robot_dataset['lerobot_version']
-                    )
+                        if len(images) == 0:
+                            logging.warning(f"Skipping episode {episode_idx}: no images loaded")
+                            continue
 
-                    # Create video
-                    video_filename = f"episode_{episode_idx:04d}.mp4"
-                    video_path = train_output_dir / video_filename
+                        if len(images) != len(values):
+                            logging.warning(
+                                f"Episode {episode_idx}: frame count mismatch "
+                                f"(images: {len(images)}, values: {len(values)}), truncating."
+                            )
+                            n = min(len(images), len(values))
+                            images = images[:n]
+                            values = values[:n]
 
-                    create_video_with_values(images, values, video_path, fps=args.fps)
+                        video_path = train_output_dir / f"episode_{episode_idx:04d}.mp4"
+                        create_video_with_values(images, values, video_path, fps=args.fps)
 
-                    # Log statistics
-                    logging.info(f"    Frames: {len(values)}, Value range: [{min(values):.4f}, {max(values):.4f}], Mean: {np.mean(values):.4f}")
+                        logging.info(
+                            f"    Frames: {len(values)}, Value range: [{min(values):.4f}, {max(values):.4f}], "
+                            f"Mean: {np.mean(values):.4f}"
+                        )
+                    except Exception as e:
+                        logging.error(f"Error processing train episode {episode_idx}: {e}")
+                        continue
 
             # Process eval episodes
             if len(eval_episodes) > 0:
@@ -615,38 +618,54 @@ def main(args: Args) -> None:
                 logging.info(f"\nProcessing EVAL episodes (ALL {len(eval_episodes)} episodes), saving to: {eval_output_dir}")
 
                 for episode_idx in eval_episodes:
-                    logging.info(f"  Processing eval episode {episode_idx}...")
+                    try:
+                        logging.info(f"  Processing eval episode {episode_idx}...")
 
-                    # Get frame indices for this episode
-                    frame_indices = get_episode_frames(vla_dataset, episode_idx, dataset_meta)
+                        values = _read_episode_values_from_parquet(
+                            dataset_root=dataset_root,
+                            repo_id=repo_id,
+                            episode_idx=episode_idx,
+                            chunks_size=chunks_size,
+                            value_key=args.value_key,
+                        )
 
-                    # Predict values for all frames (uses resized images internally)
-                    values = predict_values_for_trajectory(
-                        model, processor, vla_dataset, frame_indices, args.use_expectation
-                    )
+                        images = load_original_images(
+                            repo_id=repo_id,
+                            dataset_path=dataset_path,
+                            episode_idx=episode_idx,
+                            dataset_meta=dataset_meta,
+                            head_camera_key=head_camera_key,
+                            lerobot_version=robot_dataset['lerobot_version'],
+                            chunks_size=chunks_size,
+                        )
 
-                    # Load ORIGINAL high-resolution images for visualization
-                    images = load_original_images(
-                        repo_id=repo_id,
-                        dataset_path=dataset_path,
-                        episode_idx=episode_idx,
-                        dataset_meta=dataset_meta,
-                        head_camera_key=head_camera_key,
-                        lerobot_version=robot_dataset['lerobot_version']
-                    )
+                        if len(images) == 0:
+                            logging.warning(f"Skipping episode {episode_idx}: no images loaded")
+                            continue
 
-                    # Create video
-                    video_filename = f"episode_{episode_idx:04d}.mp4"
-                    video_path = eval_output_dir / video_filename
+                        if len(images) != len(values):
+                            logging.warning(
+                                f"Episode {episode_idx}: frame count mismatch "
+                                f"(images: {len(images)}, values: {len(values)}), truncating."
+                            )
+                            n = min(len(images), len(values))
+                            images = images[:n]
+                            values = values[:n]
 
-                    create_video_with_values(images, values, video_path, fps=args.fps)
+                        video_path = eval_output_dir / f"episode_{episode_idx:04d}.mp4"
+                        create_video_with_values(images, values, video_path, fps=args.fps)
 
-                    # Log statistics
-                    logging.info(f"    Frames: {len(values)}, Value range: [{min(values):.4f}, {max(values):.4f}], Mean: {np.mean(values):.4f}")
+                        logging.info(
+                            f"    Frames: {len(values)}, Value range: [{min(values):.4f}, {max(values):.4f}], "
+                            f"Mean: {np.mean(values):.4f}"
+                        )
+                    except Exception as e:
+                        logging.error(f"Error processing eval episode {episode_idx}: {e}")
+                        continue
 
     logging.info(f"\nAll videos saved to {output_dir}")
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, force=True)
+    setup_logging(level="info")
     main(tyro.cli(Args))

@@ -1,20 +1,22 @@
+"""Offline inference helper script for inspecting model predictions."""
+
+import argparse
 import json
+import logging
+import math
+from pathlib import Path
+from typing import Dict, Sequence
+
+import matplotlib.pyplot as plt
+import numpy as np
 import torch
 import yaml
-import math
-import logging
-import argparse
-import numpy as np
-import matplotlib.pyplot as plt
-from typing import Sequence, Dict
-from pathlib import Path
 from tqdm import tqdm
 from torch.utils.data import DataLoader
-from src.utils import WarningFilter
-from src.datasets import VlaDataset
-from src.serving import create_trained_policy
 
-logging.getLogger().addFilter(WarningFilter())
+from src.serving import create_trained_policy
+from src.utils.logging import setup_logging
+from src.datasets import VlaDataset
 
 STATE_KEY = "cartesian_so3_dict.cartesian_pose_state"
 ACTION_KEY = "cartesian_so3_dict.cartesian_pose_command"
@@ -268,23 +270,23 @@ def draw_picture(pred_action_list: np.ndarray, gt_actions_list: np.ndarray, outp
     
     sub_graph_labels = sub_graph_labels[joint_range[0]:joint_range[1]]
 
-    # 创建子图
+    # Create subplots.
     N = pred_action_list.shape[1]
     fig, axs = plt.subplots(N, 1, figsize=(15, 15), sharex=True)
-    axs = np.atleast_1d(axs)  # 处理 N=1 的情况
+    axs = np.atleast_1d(axs)  # Handle the N=1 case.
 
 
-    # 遍历每个变量画图
+    # Plot each dimension.
     for i in range(N):
         axs[i].plot(pred_action_list[:, i], color='green', label='pred')
         axs[i].plot(gt_actions_list[:, i], color='blue', linestyle='--', label='action')
         axs[i].set_ylabel(sub_graph_labels[i])
         axs[i].grid(True)
 
-    # 添加图例
+    # Add legend.
     axs[N-1].legend(loc='lower right')
 
-    # 调整子图之间的间距
+    # Adjust spacing between subplots.
     plt.tight_layout()
     plt.savefig(output_path)
     print(f"save picture to {output_path}")
@@ -299,6 +301,7 @@ def _to_numpy(array_like):
 
 
 def main():
+    setup_logging(level="info")
     np.set_printoptions(precision=3)
 
     args = parse_args()
@@ -352,7 +355,7 @@ def main():
         collate_fn=Collate_fn(model._processor),
     )
 
-    # 执行开环推理
+    # Run open-loop inference.
     num_batches = len(dataloader)
     num_iterations = min(args.requested_samples, num_batches)
     print(f"Starting open-loop inference over {num_iterations} / {num_batches} batches")

@@ -1,5 +1,4 @@
 import math
-import pytest
 import logging
 
 import torch
@@ -11,12 +10,14 @@ from typing import Literal, List, Optional, Callable, Dict
 from dataclasses import dataclass
 
 from transformers import PreTrainedModel, GemmaForCausalLM, PaliGemmaForConditionalGeneration
+from transformers.cache_utils import Cache
 from transformers.models.auto import CONFIG_MAPPING
 from transformers.models.gemma import modeling_gemma
 from transformers.modeling_outputs import ModelOutput
 
 from .configuration_pi0 import Pi0Config
 
+module_logger = logging.getLogger(__name__)
 
 @dataclass
 class PI0_VLAOutput(ModelOutput):
@@ -115,7 +116,7 @@ class PaliGemmaWithExpertModel(nn.Module):
         self,
         attention_mask: torch.Tensor | None = None,
         position_ids: torch.LongTensor | None = None,
-        past_key_values: list[torch.FloatTensor] | pytest.Cache | None = None,
+        past_key_values: list[torch.FloatTensor] | Cache | None = None,
         inputs_embeds: list[torch.FloatTensor] | None = None,
         use_cache: bool | None = None,
         adarms_cond: list[torch.Tensor] | None = None,
@@ -160,7 +161,7 @@ class PaliGemmaWithExpertModel(nn.Module):
             # Force enable gradient checkpointing if we're in training mode and the model supports it
             if self.training and hasattr(self.gemma_expert.model, "gradient_checkpointing"):
                 if not self.gemma_expert.model.gradient_checkpointing:
-                    logging.info("Forcing gradient checkpointing to be enabled for Gemma expert model")
+                    module_logger.info("Forcing gradient checkpointing to be enabled for Gemma expert model")
                     self.gemma_expert.model.gradient_checkpointing = True
                 use_gradient_checkpointing = True
 

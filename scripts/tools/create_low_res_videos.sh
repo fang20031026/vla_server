@@ -1,5 +1,5 @@
 #!/bin/bash
-# Create low-resolution video copies for faster data loading
+# Create low-resolution video copies for faster data loading.
 #
 # Usage:
 #   bash scripts/tools/create_low_res_videos.sh <config_name> [height] [width] [workers] [ffmpeg_threads]
@@ -22,29 +22,84 @@
 #   bash scripts/tools/create_low_res_videos.sh example_pi0 224 224 8 4
 #   # This will use: 8 workers × 4 threads = 32 total threads
 
-export HF_HOME=/kpfs-regular/xavier/.cache/huggingface
-export https_proxy=http://10.5.0.191:6666
+set -euo pipefail
+
+export HF_HOME="${HF_HOME:-/kpfs-regular/xavier/.cache/huggingface}"
+export https_proxy="${https_proxy:-http://10.5.0.191:6666}"
 
 export CUDA_VISIBLE_DEVICES=0
 export CUDA_HOME=/usr/local/cuda-12.4
-export CONDA_PREFIX=/kpfs-regular/xavier/miniconda3/bin/activate
-export CONDA_ENV=vla_new
 
-apt install ffmpeg -y
+CONFIG_NAME="${1:-}"
+if [ -z "$CONFIG_NAME" ]; then
+  echo "Usage: bash $0 <config_name> [height] [width] [workers] [ffmpeg_threads]" >&2
+  exit 1
+fi
 
-source $CONDA_PREFIX
-conda activate $CONDA_ENV
+HEIGHT="${2:-224}"
+WIDTH="${3:-224}"
+WORKERS="${4:-}"
+FFMPEG_THREADS="${5:-2}"
+
+ensure_ffmpeg() {
+  if command -v ffmpeg >/dev/null 2>&1; then
+    return 0
+  fi
+
+  echo "未找到 ffmpeg，尝试通过 apt 安装..." >&2
+
+  local -a sudo_cmd=()
+  if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+    if command -v sudo >/dev/null 2>&1; then
+      sudo_cmd=(sudo)
+    else
+      echo "当前用户非 root 且未安装 sudo，无法自动安装 ffmpeg。" >&2
+      return 1
+    fi
+  fi
+
+  export DEBIAN_FRONTEND=noninteractive
+  if command -v apt-get >/dev/null 2>&1; then
+    "${sudo_cmd[@]}" apt-get update
+    "${sudo_cmd[@]}" apt-get install -y ffmpeg
+  elif command -v apt >/dev/null 2>&1; then
+    "${sudo_cmd[@]}" apt update
+    "${sudo_cmd[@]}" apt install -y ffmpeg
+  else
+    echo "未找到 apt/apt-get，无法自动安装 ffmpeg，请手动安装后重试。" >&2
+    return 1
+  fi
+
+  if ! command -v ffmpeg >/dev/null 2>&1; then
+    echo "自动安装 ffmpeg 失败，请手动安装后重试。" >&2
+    return 1
+  fi
+}
+
+ensure_ffmpeg
+
+if [ -z "$WORKERS" ]; then
+  if command -v nproc >/dev/null 2>&1; then
+    CPU_COUNT="$(nproc)"
+  else
+    CPU_COUNT=8
+  fi
+  if [ "$FFMPEG_THREADS" -gt 0 ] 2>/dev/null; then
+    WORKERS="$(( CPU_COUNT / FFMPEG_THREADS ))"
+  else
+    WORKERS="$CPU_COUNT"
+  fi
+  if [ "$WORKERS" -lt 1 ]; then
+    WORKERS=1
+  fi
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
-CONFIG_NAME="$1"
-if [ -z "$CONFIG_NAME" ]; then
-  echo "Error: config_name is required" >&2
-  echo "Usage: bash $0 <config_name> [height] [width] [workers] [ffmpeg_threads]" >&2
-  exit 1
-fi
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
 CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
 # CONFIG_PATH="configs/train_example/${CONFIG_NAME}.yaml"
@@ -54,32 +109,22 @@ if [ ! -f "$CONFIG_PATH" ]; then
   exit 1
 fi
 
-# Default resolution is 224x224, can be overridden with arguments
-HEIGHT="${2:-224}"
-WIDTH="${3:-224}"
+CMD=(python tools/create_low_res_videos.py
+  --config "$CONFIG_PATH"
+  --height "$HEIGHT"
+  --width "$WIDTH"
+  --workers "$WORKERS"
+  --ffmpeg_threads "$FFMPEG_THREADS"
+)
 
-# Optional: Parallel workers (default: auto-detect)
-WORKERS="${4:-32}"
-# Optional: FFmpeg threads per worker (default: 2)
-FFMPEG_THREADS="${5:-10}"
-
-echo "Processing datasets from config: $CONFIG_PATH"
-echo "Target resolution: ${HEIGHT}x${WIDTH}"
-if [ -n "$WORKERS" ]; then
-    echo "Parallel workers: $WORKERS"
-fi
-echo "FFmpeg threads per worker: $FFMPEG_THREADS"
+echo "=========================================="
+echo "Create Low-Res Videos"
+echo "=========================================="
+echo "Config:          $CONFIG_PATH"
+echo "Resolution:      ${HEIGHT}x${WIDTH}"
+echo "Workers:         $WORKERS"
+echo "FFmpeg threads:  $FFMPEG_THREADS"
+echo "=========================================="
 echo ""
 
-CMD="python tools/create_low_res_videos.py \
-    --config=\"${CONFIG_PATH}\" \
-    --height=\"${HEIGHT}\" \
-    --width=\"${WIDTH}\" \
-    --ffmpeg_threads=\"${FFMPEG_THREADS}\""
-
-# Add workers parameter if specified
-if [ -n "$WORKERS" ]; then
-    CMD="$CMD --workers=\"${WORKERS}\""
-fi
-
-eval $CMD
+"${CMD[@]}"

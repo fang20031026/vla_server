@@ -1,27 +1,28 @@
-import yaml
-import json
-import tyro
-import torch
-import logging
-import numpy as np
+"""Compute N-step advantages and write them back to a LeRobot dataset."""
+
 import dataclasses
+import json
+import logging
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any, Dict, List
+
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import torch
+import tyro
+import yaml
 from peft import PeftModel
-from pathlib import Path
-from tqdm import tqdm
-from typing import Any, Dict, List
 from torch.utils.data import DataLoader
-from contextlib import nullcontext
-from transformers import HfArgumentParser, AutoProcessor
+from tqdm import tqdm
+from transformers import AutoProcessor, HfArgumentParser
 
 from src.datasets import VlaDataset
 from src.datasets.dataset import _resolve_lerobot_dataset
-from src.utils import WarningFilter
-from src.trainer import CustomTrainingArguments, DataArguments, ModelArguments
 from src.models.rm.pi06_value import Pi06ValueModel
-
-logging.getLogger().addFilter(WarningFilter())
+from src.trainer import CustomTrainingArguments, DataArguments, ModelArguments
+from src.utils.logging import setup_logging
 
 
 @dataclasses.dataclass
@@ -592,5 +593,5 @@ def main(args: Args) -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, force=True)
+    setup_logging(level="info")
     main(tyro.cli(Args))

@@ -5,8 +5,9 @@ export WANDB_API_KEY=your_wandb_api_key
 export WANDB_DIR=your_wandb_dir
 export WANDB_PROJECT=your_project_name
 
-export CONDA_PREFIX=your_conda_prefix
-export CONDA_ENV=your_conda_env
+# Optional override:
+#   export CONDA_BASE=/path/to/miniconda3
+#   export CONDA_ENV=robot_learning
 
 export NPROC_PER_NODE=1
 MASTER_ADDR=${MASTER_ADDR:-"127.0.0.1"}
@@ -33,8 +34,8 @@ shift
 EXTRA_ARGS=("$@")
 
 set --
-source "$CONDA_PREFIX"
-conda activate "$CONDA_ENV"
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
 
 torchrun \
   --nproc_per_node=${NPROC_PER_NODE} \
