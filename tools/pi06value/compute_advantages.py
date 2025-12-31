@@ -3,6 +3,7 @@
 import dataclasses
 import json
 import logging
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List
@@ -360,6 +361,9 @@ def main(args: Args) -> None:
         torch_dtype = torch.float32
         logging.info("Using float32 for non-flash attention")
 
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    device_map = {"": local_rank} if torch.cuda.is_available() else {"": "cpu"}
+
     # Check if checkpoint is LoRA
     checkpoint_path = Path(checkpoint_dir)
     adapter_config_path = checkpoint_path / "adapter_config.json"
@@ -379,7 +383,8 @@ def main(args: Args) -> None:
         logging.info(f"Loading base value model from {base_model_path}")
         model = Pi06ValueModel.from_pretrained(
             str(base_model_path),
-            device_map="auto",
+            device_map=device_map,
+            tp_plan=None,
             torch_dtype=torch_dtype,
             attn_implementation=args.attn_implementation,
         )
@@ -400,7 +405,8 @@ def main(args: Args) -> None:
         # Regular checkpoint
         model = Pi06ValueModel.from_pretrained(
             checkpoint_dir,
-            device_map="auto",
+            device_map=device_map,
+            tp_plan=None,
             torch_dtype=torch_dtype,
             attn_implementation=args.attn_implementation,
         )

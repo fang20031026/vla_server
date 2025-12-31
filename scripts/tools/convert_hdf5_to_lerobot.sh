@@ -1,16 +1,76 @@
 #!/bin/bash
-# Batch HDF5 to LeRobot Conversion Script.
-# Supports multi-directory processing with parallel conversion.
+# Convert HDF5 to LeRobot datasets (supports multiple datasets).
 #
 # Usage:
-#   1) 在脚本内的 “Configuration / Dataset List” 区域配置路径与 DATASETS
-#   2) 运行：bash scripts/tools/convert_hdf5_to_lerobot.sh
+#   bash scripts/tools/convert_hdf5_to_lerobot.sh --raw_root <dir> --output_root <dir> (--dataset <spec> | --datasets_file <file>) [--mode fast|standard] [--fps N] [--robot_type STR] [--nproc N] [--nthreads N] [--num_workers N] [--replace_state_with_action]
+#
+# Options:
+#       --raw_root                    Raw root directory (required)
+#       --output_root                 Output root directory (required)
+#       --dataset                     Dataset spec, can be repeated (see format below)
+#       --datasets_file               Text file with dataset specs (one per line, supports # comments)
+#       --mode                        fast|standard (default: fast)
+#       --fps                         FPS (default: 30)
+#       --robot_type                  Robot type (default: S1-stationary)
+#       --nproc                       Processes (default: 2)
+#       --nthreads                    Threads per process (default: 2)
+#       --num_workers                 DataLoader workers (optional)
+#       --replace_state_with_action   Enable replace-state-with-action
+#
+# Dataset spec format:
+#   subdir:repo_id[:coarse_prompt]
+#
+# Examples:
+#   bash scripts/tools/convert_hdf5_to_lerobot.sh --raw_root /data/raw --output_root /data/lerobot --dataset "hdf5_out_001:Fold/lerobot_so3_data_30hz"
+#   bash scripts/tools/convert_hdf5_to_lerobot.sh --raw_root /data/raw --output_root /data/lerobot --datasets_file ./datasets.txt --mode fast
 
 set -euo pipefail
 
 export HDF5_USE_FILE_LOCKING=FALSE
 
-# Get repository root directory
+RAW_ROOT=""
+OUTPUT_ROOT=""
+MODE="fast"
+FPS=30
+ROBOT_TYPE="S1-stationary"
+NPROC=2
+NTHREADS=2
+NUM_WORKERS=""
+REPLACE_STATE_WITH_ACTION="false"
+DATASETS_FILE=""
+DATASETS=()
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --raw_root)                  RAW_ROOT="$2"; shift 2 ;;
+    --output_root)               OUTPUT_ROOT="$2"; shift 2 ;;
+    --dataset)                   DATASETS+=("$2"); shift 2 ;;
+    --datasets_file)             DATASETS_FILE="$2"; shift 2 ;;
+    --mode)                      MODE="$2"; shift 2 ;;
+    --fps)                       FPS="$2"; shift 2 ;;
+    --robot_type)                ROBOT_TYPE="$2"; shift 2 ;;
+    --nproc)                     NPROC="$2"; shift 2 ;;
+    --nthreads)                  NTHREADS="$2"; shift 2 ;;
+    --num_workers)               NUM_WORKERS="$2"; shift 2 ;;
+    --replace_state_with_action) REPLACE_STATE_WITH_ACTION="true"; shift 1 ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
+
+[[ -z "$RAW_ROOT" ]] && { echo "Error: --raw_root is required" >&2; exit 1; }
+[[ -z "$OUTPUT_ROOT" ]] && { echo "Error: --output_root is required" >&2; exit 1; }
+[[ -d "$RAW_ROOT" ]] || { echo "Raw root not found: $RAW_ROOT" >&2; exit 1; }
+
+if [[ -n "$DATASETS_FILE" ]]; then
+  [[ -f "$DATASETS_FILE" ]] || { echo "Datasets file not found: $DATASETS_FILE" >&2; exit 1; }
+  while IFS= read -r line; do
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    DATASETS+=("$line")
+  done < "$DATASETS_FILE"
+fi
+
+[[ ${#DATASETS[@]} -gt 0 ]] || { echo "Error: provide --dataset or --datasets_file" >&2; exit 1; }
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "$REPO_ROOT"
@@ -18,204 +78,74 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-# ============================================================================
-# Mode Configuration: "fast" or "standard"
-# ============================================================================
-CONVERSION_MODE="fast"
-
-if [[ "${CONVERSION_MODE}" == "fast" ]]; then
-    CONVERTER_SCRIPT="${REPO_ROOT}/tools/convert_hdf5_to_lerobot_fast.py"
+if [[ "$MODE" == "fast" ]]; then
+  CONVERTER_SCRIPT="tools/convert_hdf5_to_lerobot_fast.py"
+elif [[ "$MODE" == "standard" ]]; then
+  CONVERTER_SCRIPT="tools/convert_hdf5_to_lerobot.py"
 else
-    CONVERTER_SCRIPT="${REPO_ROOT}/tools/convert_hdf5_to_lerobot.py"
+  echo "Error: --mode must be fast|standard, got: $MODE" >&2
+  exit 1
 fi
 
-if [[ ! -f "${CONVERTER_SCRIPT}" ]]; then
-    echo "[ERROR] Converter script not found: ${CONVERTER_SCRIPT}" >&2
+[[ -f "$CONVERTER_SCRIPT" ]] || { echo "Converter script not found: $CONVERTER_SCRIPT" >&2; exit 1; }
+
+mkdir -p "$OUTPUT_ROOT"
+
+for dataset_spec in "${DATASETS[@]}"; do
+  subdir="${dataset_spec%%:*}"
+  rest="${dataset_spec#*:}"
+  repo_id="${rest%%:*}"
+  coarse_prompt=""
+  if [[ "$rest" == *:* ]]; then
+    coarse_prompt="${rest#*:}"
+  fi
+
+  raw_path="${RAW_ROOT%/}/$subdir"
+  [[ -d "$raw_path/hdf5" ]] || { echo "HDF5 dir not found: $raw_path/hdf5" >&2; exit 1; }
+  if [[ -z "$coarse_prompt" && ! -d "$raw_path/Labels" ]]; then
+    echo "Labels dir not found (and no coarse_prompt): $raw_path/Labels" >&2
     exit 1
-fi
+  fi
 
-# ============================================================================
-# Configuration
-# ============================================================================
+  CMD=(python "$CONVERTER_SCRIPT"
+    --raw-path "$raw_path"
+    --output-path "$OUTPUT_ROOT"
+    --dataset-name "$repo_id"
+    --fps "$FPS"
+    --robot-type "$ROBOT_TYPE"
+    --nproc "$NPROC"
+    --nthreads "$NTHREADS"
+  )
+  if [[ -n "$NUM_WORKERS" ]]; then
+    CMD+=(--num-workers "$NUM_WORKERS")
+  fi
+  if [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]]; then
+    CMD+=(--replace-state-with-action)
+  fi
+  if [[ -n "$coarse_prompt" ]]; then
+    CMD+=(--coarse-prompt "$coarse_prompt")
+  fi
 
-# Base directories
-BASE_RAW_DIR="/home/xavierzeng/workspace/mnt/nas_data/temp-data/S1_data/processed_data/RL_clothes_Fold_clothes"
-BASE_OUTPUT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
+  echo "=========================================="
+  echo "Convert HDF5 -> LeRobot"
+  echo "=========================================="
+  echo "mode:         $MODE"
+  echo "raw_path:     $raw_path"
+  echo "output_root:  $OUTPUT_ROOT"
+  echo "dataset_name: $repo_id"
+  echo "fps:          $FPS"
+  echo "robot_type:   $ROBOT_TYPE"
+  echo "nproc:        $NPROC"
+  echo "nthreads:     $NTHREADS"
+  if [[ -n "$NUM_WORKERS" ]]; then
+    echo "num_workers:  $NUM_WORKERS"
+  fi
+  if [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]]; then
+    echo "replace_state_with_action: true"
+  fi
+  echo "=========================================="
+  echo ""
 
-# Conversion settings
-FPS=30
-ROBOT_TYPE="S1-stationary"
-HDF5_COMPRESSED="--hdf5-compressed"
-VIDEO_ENCODING="--video-encoding"
-REPLACE_STATE_WITH_ACTION="--replace-state-with-action"  # Set to "--replace-state-with-action" to enable and "" to disable
-NPROC=2
-NTHREADS=2
-NUM_WORKERS=4
+  "${CMD[@]}"
+done
 
-# Parallel processing settings
-MAX_PARALLEL_JOBS=5  # Number of datasets to process in parallel
-
-# ============================================================================
-# Dataset List
-# ============================================================================
-
-# Format: "subdirectory:dataset_repo_id[:coarse_prompt]"
-# The third field (coarse_prompt) is optional. If provided, it will override the prompt from JSON.
-DATASETS=(
-    "hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_1:hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_1_left_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_2:hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_2_left_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_3:hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_3_right_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_right_1:hdf5_output_20251219_RL_clothes_Fold_clothes_S1_19_right_1_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251222_RL_clothes_Fold_clothes_S1_5_left_3:hdf5_output_20251222_RL_clothes_Fold_clothes_S1_5_left_3_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251222_RL_clothes_Fold_clothes_S1_5_right_1:hdf5_output_20251222_RL_clothes_Fold_clothes_S1_5_right_1_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-    "hdf5_output_20251222_RL_clothes_Fold_clothes_S1_19_left_1:hdf5_output_20251222_RL_clothes_Fold_clothes_S1_19_left_1_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251222_RL_clothes_Fold_clothes_S1_19_left_2:hdf5_output_20251222_RL_clothes_Fold_clothes_S1_19_left_2_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251223_RL_clothes_Fold_clothes_S1_5_left_3:hdf5_output_20251223_RL_clothes_Fold_clothes_S1_5_left_3_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_1:hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_1_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_2/hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_2_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    "hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_4:hdf5_output_20251223_RL_clothes_Fold_clothes_S1_19_left_4_tidy/lerobot_so3_data_30hz:Orient the garment with the neckline facing left, then fold it."
-    # "hdf5_output_20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2:20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2_right/lerobot_so3_data_30hz:Orient the garment with the neckline facing right, then fold it."
-)
-
-# ============================================================================
-# Helper Functions
-# ============================================================================
-
-log_error() {
-    echo "[ERROR] $1" >&2
-}
-
-# ============================================================================
-# Main Processing Function
-# ============================================================================
-
-process_dataset() {
-    local dataset_spec="$1"
-
-    # Parse dataset specification (subdirectory:repo_id[:coarse_prompt])
-    local subdir="${dataset_spec%%:*}"
-    local rest="${dataset_spec#*:}"
-    local repo_id="${rest%%:*}"
-    local coarse_prompt=""
-
-    if [[ "${rest}" == *:* ]]; then
-        coarse_prompt="${rest#*:}"
-    fi
-
-    local raw_path="${BASE_RAW_DIR}/${subdir}"
-    local output_path="${BASE_OUTPUT_DIR}"
-
-    echo "=========================================="
-    echo "Processing: ${subdir}"
-    echo "=========================================="
-
-    # Validate paths
-    if [[ ! -d "${raw_path}/hdf5" ]]; then
-        log_error "HDF5 directory not found: ${raw_path}/hdf5"
-        echo "FAIL:${dataset_spec}" >> "${TEMP_RESULT_FILE}" 2>/dev/null || true
-        return 1
-    fi
-
-    if [[ -z "${coarse_prompt}" ]] && [[ ! -d "${raw_path}/Labels" ]]; then
-        log_error "Labels directory not found and no custom prompt provided"
-        echo "FAIL:${dataset_spec}" >> "${TEMP_RESULT_FILE}" 2>/dev/null || true
-        return 1
-    fi
-
-    # Run conversion (Python script handles all logging)
-    mkdir -p "${output_path}"
-
-    local -a cmd=(
-        python "${CONVERTER_SCRIPT}"
-        --raw-path "${raw_path}"
-        --output-path "${output_path}"
-        --dataset-name "${repo_id}"
-        --fps "${FPS}"
-        --robot-type "${ROBOT_TYPE}"
-        --nproc "${NPROC}"
-        --nthreads "${NTHREADS}"
-        --num-workers "${NUM_WORKERS}"
-    )
-
-    if [[ -n "${HDF5_COMPRESSED}" ]]; then
-        cmd+=(${HDF5_COMPRESSED})
-    fi
-    if [[ -n "${VIDEO_ENCODING}" ]]; then
-        cmd+=(${VIDEO_ENCODING})
-    fi
-    if [[ -n "${REPLACE_STATE_WITH_ACTION}" ]]; then
-        cmd+=(${REPLACE_STATE_WITH_ACTION})
-    fi
-    if [[ -n "${coarse_prompt}" ]]; then
-        cmd+=(--coarse-prompt "${coarse_prompt}")
-    fi
-
-    if "${cmd[@]}"; then
-        echo "✓ ${subdir}"
-        echo "SUCCESS:${dataset_spec}" >> "${TEMP_RESULT_FILE}" 2>/dev/null || true
-        return 0
-    else
-        echo "✗ ${subdir}"
-        echo "FAIL:${dataset_spec}" >> "${TEMP_RESULT_FILE}" 2>/dev/null || true
-        return 1
-    fi
-}
-
-# ============================================================================
-# Main Execution
-# ============================================================================
-
-main() {
-    echo "=========================================="
-    echo "HDF5 to LeRobot Batch Converter"
-    echo "Datasets: ${#DATASETS[@]}"
-    echo "Parallel Jobs: ${MAX_PARALLEL_JOBS}"
-    echo "=========================================="
-
-    mkdir -p "${BASE_OUTPUT_DIR}"
-
-    # Track successes and failures
-    declare -a SUCCESS_LIST
-    declare -a FAILURE_LIST
-
-    # Create temporary result file for parallel processing
-    TEMP_RESULT_FILE="$(mktemp)"
-    export TEMP_RESULT_FILE
-    trap 'rm -f "${TEMP_RESULT_FILE:-}"' EXIT
-
-    # Process datasets
-    if [[ ${MAX_PARALLEL_JOBS} -gt 1 ]]; then
-        # Export functions for parallel execution
-        export -f process_dataset log_error
-        export BASE_RAW_DIR BASE_OUTPUT_DIR FPS ROBOT_TYPE HDF5_COMPRESSED VIDEO_ENCODING REPLACE_STATE_WITH_ACTION NPROC NTHREADS NUM_WORKERS CONVERTER_SCRIPT TEMP_RESULT_FILE
-
-        printf '%s\n' "${DATASETS[@]}" | \
-            xargs -I {} -P ${MAX_PARALLEL_JOBS} bash -c 'process_dataset "$@"' _ {} || true
-
-        # Read results
-        if [[ -f "${TEMP_RESULT_FILE}" ]]; then
-            while IFS=: read -r status dataset_spec; do
-                [[ "${status}" == "SUCCESS" ]] && SUCCESS_LIST+=("${dataset_spec}")
-                [[ "${status}" == "FAIL" ]] && FAILURE_LIST+=("${dataset_spec}")
-            done < "${TEMP_RESULT_FILE}"
-        fi
-    else
-        for dataset_spec in "${DATASETS[@]}"; do
-            if process_dataset "${dataset_spec}"; then
-                SUCCESS_LIST+=("${dataset_spec}")
-            else
-                FAILURE_LIST+=("${dataset_spec}")
-            fi
-        done
-    fi
-
-    # Print summary
-    echo "=========================================="
-    echo "Summary: ${#SUCCESS_LIST[@]} succeeded, ${#FAILURE_LIST[@]} failed"
-    echo "=========================================="
-
-    [[ ${#FAILURE_LIST[@]} -gt 0 ]] && exit 1
-}
-
-# Run main function
-main "$@"

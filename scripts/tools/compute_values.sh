@@ -1,36 +1,42 @@
 #!/bin/bash
-# Compute per-frame value predictions and write them back to the dataset (key: value)
+# Compute per-frame value predictions and write them back to the dataset (key: value).
 #
 # Usage:
-#   bash scripts/tools/compute_values.sh <config_name> [checkpoint_dir] [batch_size] [num_workers]
+#   bash scripts/tools/compute_values.sh -c <path> --checkpoint_dir <dir> [-b N] [-w N]
+#
+# Options:
+#   -c, --config          Config file path (required)
+#       --checkpoint_dir  Checkpoint directory path (required)
+#   -b, --batch_size      Batch size (default: 64)
+#   -w, --num_workers     DataLoader workers (default: 32)
 #
 # Examples:
-#   # Use default checkpoint_dir below
-#   bash scripts/tools/compute_values.sh pi06value_base
-#
-#   # Specify checkpoint_dir explicitly
-#   bash scripts/tools/compute_values.sh pi06value_base /path/to/checkpoint-30000 64 32
+#   bash scripts/tools/compute_values.sh -c configs/train_ksy/pi06value_fold_clothes_1229.yaml --checkpoint_dir /path/to/checkpoint-40000
+#   bash scripts/tools/compute_values.sh -c configs/train_ksy/pi06value_fold_clothes_1229.yaml --checkpoint_dir /path/to/checkpoint-40000 -b 64 -w 32
 
 set -euo pipefail
 
 export CUDA_VISIBLE_DEVICES=0
-export CUDA_HOME=/usr/local/cuda-12.4
 
-# Default checkpoint location (edit these if needed)
-BASE_DIR=/kpfs-regular/xavier/code/checkpoints/pi06_value
-JOB_NAME=pi06value_fold_clothes_1225
-MODEL_DIR=checkpoint-30000
-DEFAULT_CHECKPOINT_DIR="${BASE_DIR}/${JOB_NAME}/${MODEL_DIR}"
+# Defaults
+CONFIG_PATH=""
+CHECKPOINT_DIR=""
+BATCH_SIZE=64
+NUM_WORKERS=32
 
-CONFIG_NAME="${1:-}"
-if [ -z "$CONFIG_NAME" ]; then
-  echo "Usage: bash $0 <config_name> [checkpoint_dir] [batch_size] [num_workers]" >&2
-  exit 1
-fi
+# Parse named arguments
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -c|--config)         CONFIG_PATH="$2"; shift 2 ;;
+    --checkpoint_dir)    CHECKPOINT_DIR="$2"; shift 2 ;;
+    -b|--batch_size)     BATCH_SIZE="$2"; shift 2 ;;
+    -w|--num_workers)    NUM_WORKERS="$2"; shift 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
 
-CHECKPOINT_DIR="${2:-$DEFAULT_CHECKPOINT_DIR}"
-BATCH_SIZE="${3:-64}"
-NUM_WORKERS="${4:-32}"
+[[ -z "$CONFIG_PATH" ]] && { echo "Error: --config is required" >&2; exit 1; }
+[[ -z "$CHECKPOINT_DIR" ]] && { echo "Error: --checkpoint_dir is required" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -39,30 +45,27 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-# CONFIG_PATH="configs/train_example/${CONFIG_NAME}.yaml"
-
 if [ ! -f "$CONFIG_PATH" ]; then
-  echo "配置文件不存在: $CONFIG_PATH" >&2
+  echo "Config file not found: $CONFIG_PATH" >&2
   exit 1
 fi
 
 if [ ! -d "$CHECKPOINT_DIR" ]; then
-  echo "Checkpoint 目录不存在: $CHECKPOINT_DIR" >&2
+  echo "Checkpoint dir not found: $CHECKPOINT_DIR" >&2
   exit 1
 fi
 
 echo "=========================================="
 echo "Compute Values"
 echo "=========================================="
-echo "Config:      $CONFIG_PATH"
-echo "Checkpoint:  $CHECKPOINT_DIR"
-echo "Batch size:  $BATCH_SIZE"
-echo "Num workers: $NUM_WORKERS"
+echo "Config:          $CONFIG_PATH"
+echo "checkpoint_dir:  $CHECKPOINT_DIR"
+echo "batch_size:      $BATCH_SIZE"
+echo "num_workers:     $NUM_WORKERS"
 echo "=========================================="
 echo ""
 
-CMD=(python tools/compute_values.py
+CMD=(python tools/pi06value/compute_values.py
   --checkpoint_dir "$CHECKPOINT_DIR"
   --config_path "$CONFIG_PATH"
   --batch_size "$BATCH_SIZE"

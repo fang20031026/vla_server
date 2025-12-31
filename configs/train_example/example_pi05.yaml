@@ -60,23 +60,25 @@ processor_kwargs:
   normalization_mode: "quantile" # "mean_std", "quantile", "none"
   normalization_per_timestep: false # true if using per-timestep normalization stats for actions
   normalization_stats_share: true # true if using the same normalization stats for all datasets
-  normalization_base_path: "/kpfs-regular/xavier/norm" # path to normalization stats
+  normalization_base_path: "examples/norm" # path to normalization stats
   max_token_length: 200 # max length of the prompt tokens
 
 ### Dataset Arguments:
+video_resolution: [224, 224]
 robot_datasets:
   # you can set multiple datasets here
   - dataset_name: "astribot"
-    lerobot_version: "v16" # v16 or v20
+    lerobot_version: "v20" # v16 or v20
     repo_id_list:
-      - ["pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz", 0.9]
-    dataset_root: "/kpfs-regular/autodeploy_dataset/popcorn"
+      - ["lerobot_so3_data_30hz", 0.9]
+    dataset_root: "examples/data"
     delta_timestamps: 
       cartesian_so3_dict.cartesian_pose_command: 
         stride: 1
         length: 32
     local_files_only: true
     skip_frames: 0
+    use_coarse_task: true
 
 ### Training Arguments:
 # deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
@@ -112,7 +114,7 @@ gradient_checkpointing_kwargs:
 fp16: false
 bf16: true
 remove_unused_columns: false
-output_dir: "/kpfs-regular/xavier/code/checkpoints/pi05"
+output_dir: "examples/checkpoints/pi05"
 log_level: "info"
 logging_strategy: "steps"
 logging_steps: 100

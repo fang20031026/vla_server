@@ -2,10 +2,42 @@
 # Merge multiple LeRobot datasets into one.
 #
 # Usage:
-#   1) 在脚本内的 “Configuration” 区域配置路径与参数
-#   2) 运行：bash scripts/tools/merge_lerobot_datasets.sh
+#   bash scripts/tools/merge_lerobot_datasets.sh -i <dir1,dir2,...> -o <dir> [--root_dir DIR] [--repo_id ID] [--chunk_size N] [--max_workers N]
+#
+# Options:
+#   -i, --input_dirs  Comma-separated dataset directories (required)
+#   -o, --output_dir  Output directory (required)
+#       --root_dir    Prefix for relative paths
+#       --repo_id     Append repo_id to input/output dirs
+#       --chunk_size  Chunk size (default: 1000)
+#       --max_workers Max workers (default: 20)
+#
+# Example:
+#   bash scripts/tools/merge_lerobot_datasets.sh -i "A,B,C" -o Merged --root_dir /data/lerobot --repo_id lerobot_so3_data_30hz
 
 set -euo pipefail
+
+INPUT_DIRS=""
+OUTPUT_DIR=""
+ROOT_DIR=""
+REPO_ID=""
+CHUNK_SIZE=1000
+MAX_WORKERS=20
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -i|--input_dirs)  INPUT_DIRS="$2"; shift 2 ;;
+    -o|--output_dir)  OUTPUT_DIR="$2"; shift 2 ;;
+    --root_dir)       ROOT_DIR="$2"; shift 2 ;;
+    --repo_id)        REPO_ID="$2"; shift 2 ;;
+    --chunk_size)     CHUNK_SIZE="$2"; shift 2 ;;
+    --max_workers)    MAX_WORKERS="$2"; shift 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
+
+[[ -z "$INPUT_DIRS" ]] && { echo "Error: --input_dirs is required" >&2; exit 1; }
+[[ -z "$OUTPUT_DIR" ]] && { echo "Error: --output_dir is required" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -14,107 +46,50 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-# ============================================================================
-# Configuration
-# ============================================================================
-# Root directory (used to convert relative paths to absolute paths)
-ROOT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
-# Example: ROOT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
-# Input directories list
-INPUT_DIRS=(
-    "0828_Fold_clothes_s1_19_right"
-    "20250917_fold_clothes_second_s1_26_right"
-    "20250917_fold_clothes_second_s1_26_right"
-    "20251126_Diversity_Folding_clothes_S1_42_horizon_paved_2_right"
-    "20251127_Diversity_Folding_clothes_S1_42_horizon_paved_1_right"
-    "20251201_Diversity_Folding_clothes_S1_5_horizon_paved_1_right"
-    "20251202_Diversity_Folding_clothes_S1_5_horizon_paved_1_right"
-    "20251204_Diversity_Folding_clothes_S1_30_horizon_paved_1_right"
-    "20251205_Diversity_Folding_clothes_S1_10_horizon_paved_2_right"
-    "20251219_RL_clothes_Fold_clothes_S1_19_3_right"
-    "20251219_RL_clothes_Fold_clothes_S1_19_right_1_right"
-)
-# Output directory
-OUTPUT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes/Fold_clothes_Right"
-# Example: OUTPUT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes_merged"
+MERGE_SCRIPT="tools/merge_lerobot_datasets.py"
+[[ -f "$MERGE_SCRIPT" ]] || { echo "Merge script not found: $MERGE_SCRIPT" >&2; exit 1; }
 
-# Other parameters
-CHUNK_SIZE=1000
-MAX_WORKERS=20
-REPO_ID="lerobot_so3_data_30hz"
+IFS=',' read -r -a INPUT_DIR_LIST <<< "$INPUT_DIRS"
 
-# ============================================================================
-
-# Validate configuration
-if [[ ${#INPUT_DIRS[@]} -eq 0 || -z "$OUTPUT_DIR" ]]; then
-  echo "错误: 请在脚本内部配置 INPUT_DIRS 和 OUTPUT_DIR" >&2
-  exit 1
-fi
-
-# Build input directory list
-INPUT_DIR_LIST=("${INPUT_DIRS[@]}")
-
-# Process root directory: convert relative paths to absolute paths
-if [[ -n "$ROOT_DIR" ]]; then
-  __TMP_LIST=()
-  for d in "${INPUT_DIR_LIST[@]}"; do
-    d_trimmed=$(printf "%s" "$d" | xargs)
-    if [[ -z "$d_trimmed" ]]; then
-      continue
-    fi
-    if [[ "$d_trimmed" == /* ]]; then
-      # Absolute path, keep as-is
-      __TMP_LIST+=("$d_trimmed")
-    else
-      # Relative path, prepend ROOT_DIR
-      __TMP_LIST+=("${ROOT_DIR%/}/$d_trimmed")
-    fi
-  done
-  INPUT_DIR_LIST=("${__TMP_LIST[@]}")
-fi
-
-# Append REPO_ID to each input directory and output directory
-if [[ -n "$REPO_ID" ]]; then
-  __TMP_LIST=()
-  for d in "${INPUT_DIR_LIST[@]}"; do
-    __TMP_LIST+=("${d%/}/$REPO_ID")
-  done
-  INPUT_DIR_LIST=("${__TMP_LIST[@]}")
-  OUTPUT_DIR="${OUTPUT_DIR%/}/$REPO_ID"
-fi
-
-# Validate input directories exist
+RESOLVED_INPUTS=()
 for d in "${INPUT_DIR_LIST[@]}"; do
-  d_trimmed=$(printf "%s" "$d" | xargs)
-  if [[ ! -d "$d_trimmed" ]]; then
-    echo "错误: 输入目录不存在: $d_trimmed" >&2
-    exit 1
+  [[ -z "$d" ]] && continue
+  if [[ -n "$ROOT_DIR" && "$d" != /* ]]; then
+    d="${ROOT_DIR%/}/$d"
   fi
+  if [[ -n "$REPO_ID" ]]; then
+    d="${d%/}/$REPO_ID"
+  fi
+  [[ -d "$d" ]] || { echo "Input dir not found: $d" >&2; exit 1; }
+  RESOLVED_INPUTS+=("$d")
 done
 
-# Get merge script path
-MERGE_SCRIPT="tools/merge_lerobot_datasets.py"
+[[ ${#RESOLVED_INPUTS[@]} -gt 0 ]] || { echo "Error: empty --input_dirs" >&2; exit 1; }
 
-# Check script exists
-if [[ ! -f "$MERGE_SCRIPT" ]]; then
-  echo "错误: 合并脚本不存在: $MERGE_SCRIPT" >&2
-  exit 1
+OUT="$OUTPUT_DIR"
+if [[ -n "$ROOT_DIR" && "$OUT" != /* ]]; then
+  OUT="${ROOT_DIR%/}/$OUT"
 fi
-
-# Join input directories with comma
-INPUT_DIRS_JOINED=$(printf "%s," "${INPUT_DIR_LIST[@]}")
-INPUT_DIRS_JOINED=${INPUT_DIRS_JOINED%,}
-
-echo "[INFO] 合并数据集: $INPUT_DIRS_JOINED"
-echo "[INFO] 输出目录: $OUTPUT_DIR"
-echo "[INFO] chunk-size=$CHUNK_SIZE, max-workers=$MAX_WORKERS"
 if [[ -n "$REPO_ID" ]]; then
-  echo "[INFO] repo-id 已追加到路径: $REPO_ID"
+  OUT="${OUT%/}/$REPO_ID"
 fi
 
-# Execute merge script
+INPUT_DIRS_JOINED="$(printf "%s," "${RESOLVED_INPUTS[@]}")"
+INPUT_DIRS_JOINED="${INPUT_DIRS_JOINED%,}"
+
+echo "=========================================="
+echo "Merge LeRobot Datasets"
+echo "=========================================="
+echo "dataset_dirs:    $INPUT_DIRS_JOINED"
+echo "output_dir:      $OUT"
+echo "chunk_size:      $CHUNK_SIZE"
+echo "max_workers:     $MAX_WORKERS"
+echo "=========================================="
+echo ""
+
 exec python "$MERGE_SCRIPT" \
   --dataset-dirs "$INPUT_DIRS_JOINED" \
-  --output-dir "$OUTPUT_DIR" \
+  --output-dir "$OUT" \
   --chunk-size "$CHUNK_SIZE" \
   --max-workers "$MAX_WORKERS"
+

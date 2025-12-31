@@ -2,29 +2,40 @@
 # Compute N-step advantages from saved per-frame values (no model inference).
 #
 # Usage:
-#   bash scripts/tools/compute_advantages_fast.sh <config_name> [n_step] [value_key] [output_dir]
+#   bash scripts/tools/compute_advantages_fast.sh -c <path> [-n N] [-k KEY] [-o DIR]
+#
+# Options:
+#   -c, --config      Config file path (required)
+#   -n, --n_step      N-step value (default: 32)
+#   -k, --value_key   Value key (default: value)
+#   -o, --output_dir  Output directory
 #
 # Examples:
-#   # Default: n_step=32, value_key=value, save_statistics=true
-#   bash scripts/tools/compute_advantages_fast.sh pi05_fold_clothes_300
-#
-#   # Custom settings
-#   bash scripts/tools/compute_advantages_fast.sh pi05_fold_clothes_300 16 value /kpfs-regular/xavier/norm
+#   bash scripts/tools/compute_advantages_fast.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml
+#   bash scripts/tools/compute_advantages_fast.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml -n 16
 
 set -euo pipefail
 
 export CUDA_VISIBLE_DEVICES=0
-export CUDA_HOME=/usr/local/cuda-12.4
 
-CONFIG_NAME="${1:-}"
-if [ -z "$CONFIG_NAME" ]; then
-  echo "Usage: bash $0 <config_name> [n_step] [value_key] [output_dir]" >&2
-  exit 1
-fi
+# Defaults
+CONFIG_PATH=""
+N_STEP=32
+VALUE_KEY="value"
+OUTPUT_DIR=""
 
-N_STEP="${2:-32}"
-VALUE_KEY="${3:-value}"
-OUTPUT_DIR="${4:-}"
+# Parse named arguments
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    -c|--config)     CONFIG_PATH="$2"; shift 2 ;;
+    -n|--n_step)     N_STEP="$2"; shift 2 ;;
+    -k|--value_key)  VALUE_KEY="$2"; shift 2 ;;
+    -o|--output_dir) OUTPUT_DIR="$2"; shift 2 ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
+  esac
+done
+
+[[ -z "$CONFIG_PATH" ]] && { echo "Error: --config is required" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -33,15 +44,12 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-CONFIG_PATH="configs/train_ksy/${CONFIG_NAME}.yaml"
-# CONFIG_PATH="configs/train_example/${CONFIG_NAME}.yaml"
-
 if [ ! -f "$CONFIG_PATH" ]; then
-  echo "配置文件不存在: $CONFIG_PATH" >&2
+  echo "Config file not found: $CONFIG_PATH" >&2
   exit 1
 fi
 
-CMD=(python tools/compute_advantages_fast.py
+CMD=(python tools/pi06value/compute_advantages_fast.py
   --config_path "$CONFIG_PATH"
   --n_step "$N_STEP"
   --value_key "$VALUE_KEY"
@@ -52,7 +60,7 @@ if [ -n "$OUTPUT_DIR" ]; then
 fi
 
 echo "=========================================="
-echo "Compute Advantages (Fast)"
+echo "Compute Advantages"
 echo "=========================================="
 echo "Config:          $CONFIG_PATH"
 echo "n_step:          $N_STEP"
