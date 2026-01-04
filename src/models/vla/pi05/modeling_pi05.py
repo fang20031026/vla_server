@@ -122,6 +122,7 @@ class PaliGemmaWithExpertModel(nn.Module):
         inputs_embeds: list[torch.FloatTensor] | None = None,
         use_cache: bool | None = None,
         adarms_cond: list[torch.Tensor] | None = None,
+        knowledge_insulating: bool = False,
     ):
         if adarms_cond is None:
             adarms_cond = [None, None]
@@ -211,7 +212,10 @@ class PaliGemmaWithExpertModel(nn.Module):
                 scaling = self.paligemma.language_model.layers[layer_idx].self_attn.scaling
 
                 # Attention computation
-                attention_interface: Callable = modeling_gemma.eager_attention_forward
+                if knowledge_insulating:
+                    attention_interface: Callable = modeling_gemma.eager_attention_forward_ki
+                else:
+                    attention_interface: Callable = modeling_gemma.eager_attention_forward
                 att_output, _ = attention_interface(
                     self.paligemma.language_model.layers[layer_idx].self_attn,
                     query_states,
@@ -219,6 +223,7 @@ class PaliGemmaWithExpertModel(nn.Module):
                     value_states,
                     attention_mask,
                     scaling,
+                    prefix_len=inputs_embeds[0].shape[1],
                 )
                 # Get head_dim from the current layer, not from the model
                 head_dim = self.paligemma.language_model.layers[layer_idx].self_attn.head_dim
@@ -362,6 +367,86 @@ def make_att_2d_masks(pad_masks, att_masks):
     att_2d_masks = cumsum[:, None, :] <= cumsum[:, :, None]
     pad_2d_masks = pad_masks[:, None, :] * pad_masks[:, :, None]
     return att_2d_masks & pad_2d_masks
+
+
+def apply_causal_mask_to_ar_tokens(
+    att_2d_masks: torch.Tensor,
+    prefix_len: int,
+    labels: torch.Tensor,
+) -> torch.Tensor:
+    """
+    Apply causal attention among ar tokens in the prefix.
+
+    ar tokens:
+      - can attend to all non-ar tokens
+      - can attend to previous ar tokens
+      - cannot attend to future ar tokens
+    """
+    labels_len = labels.shape[1]
+    start_idx = prefix_len - labels_len
+    end_idx = prefix_len
+
+    # (batch, labels_len)
+    action_mask = labels != -100
+
+    # (labels_len, labels_len)
+    causal = torch.tril(
+        torch.ones(labels_len, labels_len, device=labels.device, dtype=torch.bool)
+    )
+
+    att_2d_masks = att_2d_masks.clone()
+
+    # Extract sub-block
+    submask = att_2d_masks[:, start_idx:end_idx, start_idx:end_idx]
+
+    # Both query and key are action tokens
+    both_action = action_mask[:, :, None] & action_mask[:, None, :]
+
+    # Apply causal only where both are action tokens
+    submask = submask & (~both_action | causal[None])
+
+    att_2d_masks[:, start_idx:end_idx, start_idx:end_idx] = submask
+    return att_2d_masks
+
+
+def mask_ar_tokens_from_suffix(
+    att_2d_masks: torch.Tensor,
+    prefix_len: int,
+    labels: torch.Tensor,
+) -> torch.Tensor:
+    """Modify attention mask so that suffix tokens cannot attend to action tokens in prefix.
+
+    Args:
+        att_2d_masks: Attention mask of shape (batch, total_len, total_len)
+        prefix_len: Length of the prefix sequence
+        labels: Labels tensor of shape (batch, labels_len), where != -100 indicates action tokens
+
+    Returns:
+        Modified att_2d_masks with action tokens masked from suffix's attention
+    """
+    batch_size = att_2d_masks.shape[0]
+    total_len = att_2d_masks.shape[1]
+    suffix_len = total_len - prefix_len
+    labels_len = labels.shape[1]
+
+    # Identify action token positions (where labels != -100)
+    action_token_mask = (labels != -100)  # (batch, labels_len)
+
+    # Create a mask for the entire prefix, with action token positions marked
+    # labels corresponds to the last `labels_len` positions of the prefix
+    prefix_action_mask = torch.zeros(batch_size, prefix_len, dtype=torch.bool, device=labels.device)
+    prefix_action_mask[:, -labels_len:] = action_token_mask
+
+    # Expand to match suffix's view of prefix: (batch, suffix_len, prefix_len)
+    prefix_action_mask_expanded = prefix_action_mask[:, None, :].expand(batch_size, suffix_len, prefix_len)
+
+    # Mask out action tokens from suffix's attention to prefix
+    # att_2d_masks[:, prefix_len:, :prefix_len] is suffix attending to prefix
+    att_2d_masks[:, prefix_len:, :prefix_len] = (
+        att_2d_masks[:, prefix_len:, :prefix_len] & ~prefix_action_mask_expanded
+    )
+
+    return att_2d_masks
 
 
 class Pi05Model(PreTrainedModel):
@@ -553,10 +638,25 @@ class Pi05Model(PreTrainedModel):
         actions: torch.Tensor,
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
+        labels: Optional[torch.Tensor] = None,
         noise: Optional[torch.Tensor] = None,
         time: Optional[torch.Tensor] = None,
-    ) -> Tensor:
-        """Do a full training forward pass and compute the loss (batch_size x num_steps x num_motors)"""
+    ) -> PI05_VLAOutput:
+        """Do a full training forward pass and compute the loss (batch_size x num_steps x num_motors)
+
+        Args:
+            images: List of image tensors
+            image_masks: List of image masks
+            state: State tensor
+            actions: Action tensor for flow matching
+            input_ids: Token ids (prompt + action_tokens if AR training)
+            attention_mask: Attention mask for input_ids
+            labels: Optional labels for AR training (-100 for ignored positions)
+            noise: Optional noise for flow matching
+            time: Optional time for flow matching
+        """
+        extra_metrics = {}
+
         if noise is None:
             noise = self.sample_noise(actions.shape, actions.device)
 
@@ -568,8 +668,10 @@ class Pi05Model(PreTrainedModel):
         u_t = noise - actions
         u_t = u_t.to(dtype=self.action_out_proj.weight.dtype)
 
+        # embed_prefix now handles full input_ids (prompt + action_tokens if AR training)
         prefix_embs, prefix_pad_masks, prefix_att_masks, _ = self.embed_prefix(images, image_masks, input_ids, attention_mask)
         suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time)
+
         if (
             self.paligemma_with_expert.paligemma.language_model.layers[0].self_attn.q_proj.weight.dtype
             == torch.bfloat16
@@ -581,14 +683,19 @@ class Pi05Model(PreTrainedModel):
         att_masks = torch.cat([prefix_att_masks, suffix_att_masks], dim=1)
 
         att_2d_masks = make_att_2d_masks(pad_masks, att_masks)
-        position_ids = torch.cumsum(pad_masks, dim=1) - 1
 
-        # Prepare attention masks
+        # Apply causal mask to ar tokens and mask from suffix for AR training
+        if labels is not None:
+            prefix_len = prefix_pad_masks.shape[1]
+            att_2d_masks = apply_causal_mask_to_ar_tokens(att_2d_masks, prefix_len, labels)
+            att_2d_masks = mask_ar_tokens_from_suffix(att_2d_masks, prefix_len, labels)
+
+        position_ids = torch.cumsum(pad_masks, dim=1) - 1
         att_2d_masks_4d = self._prepare_attention_masks_4d(att_2d_masks)
 
-        # Apply gradient checkpointing if enabled
+        # paligemma_with_expert.forward returns both prefix_out and suffix_out
         def forward_func(prefix_embs, suffix_embs, att_2d_masks_4d, position_ids, adarms_cond):
-            (_, suffix_out), _ = self.paligemma_with_expert.forward(
+            (prefix_out, suffix_out), _ = self.paligemma_with_expert.forward(
                 attention_mask=att_2d_masks_4d,
                 position_ids=position_ids,
                 past_key_values=None,
@@ -596,27 +703,56 @@ class Pi05Model(PreTrainedModel):
                 use_cache=False,
                 adarms_cond=[None, adarms_cond],
             )
-            return suffix_out
+            return prefix_out, suffix_out
 
-        suffix_out = self._apply_checkpoint(
+        prefix_out, suffix_out = self._apply_checkpoint(
             forward_func, prefix_embs, suffix_embs, att_2d_masks_4d, position_ids, adarms_cond
         )
 
+        # ==================== FM Loss ====================
         suffix_out = suffix_out[:, -self.config.chunk_size :]
         suffix_out = suffix_out.to(dtype=torch.float32)
 
-        # Apply gradient checkpointing to final action projection if enabled
         suffix_out = suffix_out.to(dtype=self.action_out_proj.weight.dtype)
         def action_out_proj_func(suffix_out):
             return self.action_out_proj(suffix_out)
 
         v_t = self._apply_checkpoint(action_out_proj_func, suffix_out)
 
-        loss = F.mse_loss(u_t, v_t, reduction="mean")
+        fm_loss = F.mse_loss(u_t, v_t, reduction="mean")
+        extra_metrics["fm_loss"] = fm_loss.detach()
+
+        # ==================== AR Loss ====================
+        ar_loss = None
+        if labels is not None:
+            labels_len = labels.size(1)
+            lang_hidden = prefix_out[:, -labels_len:, :]
+            # Only compute lm_head for valid positions (non -100 labels)
+            shift_labels = labels[:, 1:]  # (batch, seq_len-1)
+            shift_hidden = lang_hidden[:, :-1, :]  # (batch, seq_len-1, hidden_dim)
+
+            valid_mask = shift_labels != -100  # (batch, seq_len-1)
+            valid_hidden = shift_hidden[valid_mask]  # (num_valid, hidden_dim)
+            valid_labels = shift_labels[valid_mask]  # (num_valid,)
+
+            def lm_head_func(hidden):
+                return self.paligemma_with_expert.paligemma.lm_head(hidden)
+
+            valid_logits = self._apply_checkpoint(lm_head_func, valid_hidden)  # (num_valid, vocab_size)
+
+            ar_loss = F.cross_entropy(valid_logits, valid_labels)
+            extra_metrics["ar_loss"] = ar_loss.detach()
+
+        # ==================== Combine Losses ====================
+        if ar_loss is not None:
+            ar_loss_weight = getattr(self.config, "ar_loss_weight", 1.0)
+            total_loss = fm_loss + ar_loss_weight * ar_loss
+        else:
+            total_loss = fm_loss
 
         return PI05_VLAOutput(
-            loss=loss,
-            extra_metrics={}
+            loss=total_loss,
+            extra_metrics=extra_metrics,
         )
 
     @torch.no_grad()

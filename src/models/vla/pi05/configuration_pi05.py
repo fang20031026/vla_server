@@ -56,6 +56,8 @@ class Pi05Config(PretrainedConfig):
         denoise_num_steps: int = 10,
         dtype: str = "bfloat16",
         remove_image_padding: bool = True,
+        knowledge_insulating: bool = False,
+        ar_loss_weight: float = 1.0,
         cfg_use: bool = False,
         cfg_beta: float = 1.5,
         **kwargs):
@@ -67,6 +69,8 @@ class Pi05Config(PretrainedConfig):
         self.denoise_num_steps = denoise_num_steps
         self.dtype = dtype
         self.remove_image_padding = remove_image_padding
+        self.knowledge_insulating = knowledge_insulating
+        self.ar_loss_weight = ar_loss_weight
         self.cfg_use = cfg_use
         self.cfg_beta = cfg_beta
         super().__init__(**kwargs)

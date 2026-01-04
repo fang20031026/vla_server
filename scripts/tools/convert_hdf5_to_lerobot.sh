@@ -79,9 +79,9 @@ source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
 if [[ "$MODE" == "fast" ]]; then
-  CONVERTER_SCRIPT="tools/convert_hdf5_to_lerobot_fast.py"
+  CONVERTER_SCRIPT="tools/lerobot_dataset/convert_hdf5_to_lerobot_fast.py"
 elif [[ "$MODE" == "standard" ]]; then
-  CONVERTER_SCRIPT="tools/convert_hdf5_to_lerobot.py"
+  CONVERTER_SCRIPT="tools/lerobot_dataset/convert_hdf5_to_lerobot.py"
 else
   echo "Error: --mode must be fast|standard, got: $MODE" >&2
   exit 1

@@ -237,6 +237,7 @@ def eager_attention_forward(
     value: torch.Tensor,
     attention_mask: Optional[torch.Tensor],
     scaling: float,
+    prefix_len: int,          
     dropout: float = 0.0,
     **kwargs,
 ):
@@ -254,6 +255,78 @@ def eager_attention_forward(
     attn_output = attn_output.transpose(1, 2).contiguous()
 
     return attn_output, attn_weights
+
+
+def eager_attention_forward_ki(
+    module: nn.Module,
+    query: torch.Tensor,         
+    key: torch.Tensor,            
+    value: torch.Tensor,        
+    attention_mask: Optional[torch.Tensor], 
+    scaling: float,
+    prefix_len: int,            
+    dropout: float = 0.0,
+    **kwargs,
+):
+    """
+    KI attention:
+      - block backbone queries attending to expert keys (P_ba = 0)
+      - stop-grad on backbone K/V when used by expert queries (Q_a @ sg(K_b), P_ab @ sg(V_b))
+    """
+
+    key_states = repeat_kv(key, module.num_key_value_groups)      
+    value_states = repeat_kv(value, module.num_key_value_groups)  
+
+    B, H, L, D = query.shape
+    assert 0 <= prefix_len <= L
+    Lb = prefix_len
+    La = L - Lb
+
+    # split Q/K/V into backbone part (b) and action/expert part (a)
+    q_b, q_a = query[:, :, :Lb, :], query[:, :, Lb:, :]
+    k_b, k_a = key_states[:, :, :Lb, :], key_states[:, :, Lb:, :]
+    v_b, v_a = value_states[:, :, :Lb, :], value_states[:, :, Lb:, :]
+
+    # ---- logits blocks ----
+    # bb: normal
+    logits_bb = torch.matmul(q_b, k_b.transpose(2, 3)) * scaling 
+
+    # ba: forbidden => -inf
+    # logits_ba = torch.full(
+    #     (B, H, Lb, La),
+    #     float("-inf"),
+    #     device=query.device,
+    #     dtype=logits_bb.dtype,
+    # )
+    logits_ba = torch.matmul(q_b, k_a.transpose(2, 3)) * scaling
+
+    # ab: stop-grad on K_b
+    logits_ab = torch.matmul(q_a, k_b.detach().transpose(2, 3)) * scaling  
+
+    # aa: normal
+    logits_aa = torch.matmul(q_a, k_a.transpose(2, 3)) * scaling 
+
+    # stitch full logits (B,H,L,L)
+    top = torch.cat([logits_bb, logits_ba], dim=-1)   # queries in backbone
+    bot = torch.cat([logits_ab, logits_aa], dim=-1)   # queries in expert
+    attn_weights = torch.cat([top, bot], dim=-2)      # concat along query length => (B,H,L,L)
+
+    if attention_mask is not None:
+        attn_weights = attn_weights + attention_mask[:, :, :L, :L]
+
+    attn_probs = F.softmax(attn_weights, dim=-1, dtype=torch.float32).to(query.dtype)
+    attn_probs = F.dropout(attn_probs, p=dropout, training=module.training)
+
+    # ---- value aggregation with KI ----
+    # E_b = P_bb V_b (since P_ba = 0)
+    out_b = torch.matmul(attn_probs[:, :, :Lb, :Lb], v_b)  
+
+    # E_a = P_ab sg(V_b) + P_aa V_a
+    out_a = torch.matmul(attn_probs[:, :, Lb:, :Lb], v_b.detach()) + torch.matmul(attn_probs[:, :, Lb:, Lb:], v_a)       
+
+    attn_output = torch.cat([out_b, out_a], dim=2)  
+    attn_output = attn_output.transpose(1, 2).contiguous()  
+    return attn_output, attn_probs
 
 
 class GemmaAttention(nn.Module):

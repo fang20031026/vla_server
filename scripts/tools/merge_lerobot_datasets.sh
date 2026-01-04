@@ -46,7 +46,7 @@ cd "$REPO_ROOT"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-MERGE_SCRIPT="tools/merge_lerobot_datasets.py"
+MERGE_SCRIPT="tools/lerobot_dataset/merge_lerobot_datasets.py"
 [[ -f "$MERGE_SCRIPT" ]] || { echo "Merge script not found: $MERGE_SCRIPT" >&2; exit 1; }
 
 IFS=',' read -r -a INPUT_DIR_LIST <<< "$INPUT_DIRS"

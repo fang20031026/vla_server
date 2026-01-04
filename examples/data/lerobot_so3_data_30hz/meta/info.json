@@ -294,6 +294,13 @@
         1
       ],
       "names": "advantage"
+    },
+    "action_token": {
+      "dtype": "int64",
+      "shape": [
+        -1
+      ],
+      "names": null
     }
   },
   "video_224_224_path": "videos_224_224/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4"

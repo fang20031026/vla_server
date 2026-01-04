@@ -1,7 +1,7 @@
 ### Model Arguments:
 # === Load the pretrained weights === #
 model_name_or_path: "/kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16" # make sure already downloaded the pretrained weights
-attn_implementation: "eager" # only support "eager" for pi05 model
+attn_implementation: "flash_attention_2" # only support "eager" for pi05 model
 
 model_kwargs:
   max_action_dim: 32
@@ -9,6 +9,7 @@ model_kwargs:
   denoise_num_steps: 10
   dtype: "bfloat16"
   remove_image_padding: true  # Remove image padding (black borders) from vision embeddings (tokens 48:208)
+  knowledge_insulating: true
 
 processor_kwargs:
   key_mapping:
@@ -18,6 +19,7 @@ processor_kwargs:
       right_wrist: "images_dict.right.rgb"
     state: "cartesian_so3_dict.cartesian_pose_state"
     actions: "cartesian_so3_dict.cartesian_pose_command"
+    action_token: "action_token"
     prompt: "prompt"
   image_resolution:
     head: [224, 224]
@@ -82,10 +84,10 @@ robot_datasets:
 
 ### Training Arguments:
 # deepspeed: "configs/deepspeed/zero1.json" # only used in multi-gpu training
-ddp_find_unused_parameters: true # true if using DDP with unused parameters
+# ddp_find_unused_parameters: true # true if using DDP with unused parameters
 max_steps: 20_000
 dataloader_num_workers: 16  # per device
-per_device_train_batch_size: 40
+per_device_train_batch_size: 30
 # per_device_eval_batch_size: 40
 # eval_strategy: "steps"
 # eval_steps: 2_000
@@ -117,7 +119,7 @@ remove_unused_columns: false
 output_dir: "examples/checkpoints/pi05"
 log_level: "info"
 logging_strategy: "steps"
-logging_steps: 100
+logging_steps: 20
 report_to: "none" # "none" "tensorboard" "wandb" "all"
 overwrite_output_dir: true
 save_safetensors: true

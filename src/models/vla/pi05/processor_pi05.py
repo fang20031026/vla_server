@@ -28,6 +28,7 @@ from src.utils.BaseProcessor import BaseProcessor
 from src.utils.normalize import save
 
 _STATE_DIGITIZE_BINS = np.linspace(-1.0, 1.0, 257, dtype=np.float32)[:-1]  # 256 bins
+_IGNORE_INDEX = -100
 
 @register_processor("pi05")
 class Pi05Processor(ProcessorMixin, BaseProcessor):
@@ -376,6 +377,7 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         state_key = self.key_mapping["state"]
         actions_key = self.key_mapping.get("actions")
         prompt_key = self.key_mapping["prompt"]
+        action_token_key = self.key_mapping.get("action_token")
         # Build reversible mapping for image keys
         images_mapping = dict(self.key_mapping["images"])
         reverse_images_mapping = {v: k for k, v in images_mapping.items()}
@@ -429,11 +431,48 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             add_special_tokens=True,
             truncation=True,
             max_length=self.max_token_length,
-            padding=True if self.phase == "train" else "max_length",
-            return_tensors="pt",
+            padding=False,
+            return_tensors=None,
         )
-        processed["input_ids"] = inputs["input_ids"]
-        processed["attention_mask"] = inputs["attention_mask"].bool()
+
+        input_ids_list = [torch.tensor(ids, dtype=torch.long) for ids in inputs["input_ids"]]
+        prompt_lengths = [len(ids) for ids in input_ids_list]
+
+        if (
+            self.is_train
+            and action_token_key is not None
+            and action_token_key in instances[0]
+        ):
+            action_tokens = [inst[action_token_key] for inst in instances]
+
+            # Concatenate: prompt + action_tokens + EOS
+            input_ids_list = [
+                torch.cat([
+                    input_ids_list[i],
+                    action_tokens[i],
+                    torch.tensor([self.tokenizer.eos_token_id], dtype=torch.long),
+                ], dim=0)
+                for i in range(len(instances))
+            ]
+
+            labels_list = [ids.clone() for ids in input_ids_list]
+            for i in range(len(instances)):
+                prompt_len = prompt_lengths[i]
+                labels_list[i][:prompt_len] = -100
+
+            processed["labels"] = torch.nn.utils.rnn.pad_sequence(
+                labels_list,
+                batch_first=True,
+                padding_value=-100,
+            )
+
+        processed["input_ids"] = torch.nn.utils.rnn.pad_sequence(
+            input_ids_list,
+            batch_first=True,
+            padding_value=self.tokenizer.pad_token_id,
+        )
+        processed["attention_mask"] = (processed["input_ids"] != self.tokenizer.pad_token_id).bool()
+
         return BatchFeature(data=processed)
 
     # ---------- Post-processing ----------
