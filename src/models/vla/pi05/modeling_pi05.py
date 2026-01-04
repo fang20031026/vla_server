@@ -369,46 +369,6 @@ def make_att_2d_masks(pad_masks, att_masks):
     return att_2d_masks & pad_2d_masks
 
 
-def apply_causal_mask_to_ar_tokens(
-    att_2d_masks: torch.Tensor,
-    prefix_len: int,
-    labels: torch.Tensor,
-) -> torch.Tensor:
-    """
-    Apply causal attention among ar tokens in the prefix.
-
-    ar tokens:
-      - can attend to all non-ar tokens
-      - can attend to previous ar tokens
-      - cannot attend to future ar tokens
-    """
-    labels_len = labels.shape[1]
-    start_idx = prefix_len - labels_len
-    end_idx = prefix_len
-
-    # (batch, labels_len)
-    action_mask = labels != -100
-
-    # (labels_len, labels_len)
-    causal = torch.tril(
-        torch.ones(labels_len, labels_len, device=labels.device, dtype=torch.bool)
-    )
-
-    att_2d_masks = att_2d_masks.clone()
-
-    # Extract sub-block
-    submask = att_2d_masks[:, start_idx:end_idx, start_idx:end_idx]
-
-    # Both query and key are action tokens
-    both_action = action_mask[:, :, None] & action_mask[:, None, :]
-
-    # Apply causal only where both are action tokens
-    submask = submask & (~both_action | causal[None])
-
-    att_2d_masks[:, start_idx:end_idx, start_idx:end_idx] = submask
-    return att_2d_masks
-
-
 def mask_ar_tokens_from_suffix(
     att_2d_masks: torch.Tensor,
     prefix_len: int,
@@ -666,10 +626,18 @@ class Pi05Model(PreTrainedModel):
         time_expanded = time[:, None, None]
         x_t = time_expanded * noise + (1 - time_expanded) * actions
         u_t = noise - actions
-        u_t = u_t.to(dtype=self.action_out_proj.weight.dtype)
+        u_t = u_t.to(dtype=self.action_out_proj.weight.dtype) 
 
         # embed_prefix now handles full input_ids (prompt + action_tokens if AR training)
         prefix_embs, prefix_pad_masks, prefix_att_masks, _ = self.embed_prefix(images, image_masks, input_ids, attention_mask)
+
+        # Set causal attention for AR tokens via att_masks
+        if labels is not None:
+            labels_len = labels.size(1)
+            action_mask = (labels != -100)  # (batch, labels_len)
+            prefix_att_masks = prefix_att_masks.clone()
+            prefix_att_masks[:, -labels_len:] = prefix_att_masks[:, -labels_len:] | action_mask
+
         suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time)
 
         if (
@@ -684,10 +652,9 @@ class Pi05Model(PreTrainedModel):
 
         att_2d_masks = make_att_2d_masks(pad_masks, att_masks)
 
-        # Apply causal mask to ar tokens and mask from suffix for AR training
+        # Mask AR tokens from suffix's attention for AR training
         if labels is not None:
             prefix_len = prefix_pad_masks.shape[1]
-            att_2d_masks = apply_causal_mask_to_ar_tokens(att_2d_masks, prefix_len, labels)
             att_2d_masks = mask_ar_tokens_from_suffix(att_2d_masks, prefix_len, labels)
 
         position_ids = torch.cumsum(pad_masks, dim=1) - 1

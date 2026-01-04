@@ -94,7 +94,6 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
             for dataset_name, stats in self.normalization_stats.items()
             if dataset_name != "share_norm" and "episode_length" in stats
         }
-
         # Prepare vision-language processor
         self.max_token_length = max_token_length
         if vl_processor is None:
