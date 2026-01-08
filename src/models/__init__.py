@@ -15,6 +15,7 @@ _MODEL_IMPORTS = {
     # VLA (Vision-Language-Action) models
     "pi0": "src.models.vla.pi0",
     "pi05": "src.models.vla.pi05",
+    "pi0fast": "src.models.vla.pi0fast",
     "rdt2vq": "src.models.vla.rdt2vq",
     "rdt2fm": "src.models.vla.rdt2fm",
     "wall_x": "src.models.vla.wall_x",
@@ -24,7 +25,8 @@ _MODEL_IMPORTS = {
     # RM (Reward Model) models
     "pi06value": "src.models.rm.pi06_value",
 
-    # RL models (reserved for future)
+    # RL models
+    "pi05star": "src.models.rl.pi05star",
     # ...
 }
 

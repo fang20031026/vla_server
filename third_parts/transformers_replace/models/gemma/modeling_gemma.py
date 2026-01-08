@@ -237,7 +237,7 @@ def eager_attention_forward(
     value: torch.Tensor,
     attention_mask: Optional[torch.Tensor],
     scaling: float,
-    prefix_len: int,          
+    prefix_len: Optional[int] = None,          
     dropout: float = 0.0,
     **kwargs,
 ):

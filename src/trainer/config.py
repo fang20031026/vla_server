@@ -166,7 +166,7 @@ class CustomTrainingArguments(TrainingArguments):
     )
 
     checkpoint_cleanup_on_train_end: bool = field(
-        default=False,
+        default=True,
         metadata={
             "help": (
                 "If True, prune each `checkpoint-*` directory under `output_dir` after training finishes, "

@@ -451,7 +451,6 @@ class Pi0Model(PreTrainedModel):
         att_masks = []
 
         # Process images
-        num_img_embs_sum = 0
         for img, img_mask in zip(images, img_masks, strict=True):
             def image_embed_func(img):
                 return self.paligemma_with_expert.embed_image(img)
@@ -459,8 +458,9 @@ class Pi0Model(PreTrainedModel):
             img_emb = self._apply_checkpoint(image_embed_func, img)
 
             # Remove image padding (black borders) if configured
-            if self.config.remove_image_padding:
-                img_emb = img_emb[:, 48:208]
+            if self.config.remove_image_padding is not None:
+                start, end = self.config.remove_image_padding
+                img_emb = img_emb[:, start:end]
 
             bsize, num_img_embs = img_emb.shape[:2]
 
@@ -469,7 +469,6 @@ class Pi0Model(PreTrainedModel):
 
             # Create attention masks so that image tokens attend to each other
             att_masks += [0] * num_img_embs
-            num_img_embs_sum += num_img_embs
 
         # Process language tokens
         def lang_embed_func(lang_tokens):
@@ -494,7 +493,7 @@ class Pi0Model(PreTrainedModel):
         bsize = pad_masks.shape[0]
         att_masks = att_masks[None, :].expand(bsize, len(att_masks))
 
-        return embs, pad_masks, att_masks, num_img_embs_sum
+        return embs, pad_masks, att_masks
 
     def embed_suffix(self, state, noisy_actions, timestep):
         """Embed state, noisy_actions, timestep to prepare for Expert Gemma processing."""
@@ -588,7 +587,7 @@ class Pi0Model(PreTrainedModel):
         u_t = noise - actions
         u_t = u_t.to(dtype=self.action_out_proj.weight.dtype)
 
-        prefix_embs, prefix_pad_masks, prefix_att_masks, _ = self.embed_prefix(images, image_masks, input_ids, attention_mask)
+        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
         suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time)
         if (
             self.paligemma_with_expert.paligemma.language_model.layers[0].self_attn.q_proj.weight.dtype
@@ -658,46 +657,7 @@ class Pi0Model(PreTrainedModel):
             actions_shape = (bsize, self.config.chunk_size, self.config.max_action_dim)
             noise = self.sample_noise(actions_shape, device)
 
-        prefix_embs, prefix_pad_masks, prefix_att_masks, num_img_embs_sum = self.embed_prefix(images, image_masks, input_ids, attention_mask)
-
-        if self.config.cfg_use and cfg_beta != 1.0:
-            # copy state and noise for uncondition infer
-            bsize = bsize * 2
-            state = torch.cat([state, state], dim=0)
-            noise = torch.cat([noise, noise], dim=0)
-            # remove advantage condition
-            seq_len = prefix_embs.shape[1]
-            uncond_mask = torch.ones(seq_len, dtype=torch.bool, device=prefix_embs.device)
-            uncond_mask[num_img_embs_sum + 1] = False
-            prefix_embs_uncond = prefix_embs[:, uncond_mask]
-            prefix_pad_masks_uncond = prefix_pad_masks[:, uncond_mask]
-            prefix_att_masks_uncond = prefix_att_masks[:, uncond_mask]
-
-            prefix_embs_uncond = torch.nn.functional.pad(
-                prefix_embs_uncond,
-                (0, 0, 0, 1), 
-                mode='constant',
-                value=0
-            )
-
-            prefix_pad_masks_uncond = torch.nn.functional.pad(
-                prefix_pad_masks_uncond,
-                (0, 1), 
-                mode='constant',
-                value=False
-            )
-
-            prefix_att_masks_uncond = torch.nn.functional.pad(
-                prefix_att_masks_uncond,
-                (0, 1),
-                mode='constant',
-                value=True
-            )
-
-            prefix_embs = torch.cat([prefix_embs, prefix_embs_uncond], dim=0)
-            prefix_pad_masks = torch.cat([prefix_pad_masks, prefix_pad_masks_uncond], dim=0)
-            prefix_att_masks = torch.cat([prefix_att_masks, prefix_att_masks_uncond], dim=0)
-
+        prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
         prefix_att_2d_masks = make_att_2d_masks(prefix_pad_masks, prefix_att_masks)
         prefix_position_ids = torch.cumsum(prefix_pad_masks, dim=1) - 1
 
@@ -728,21 +688,9 @@ class Pi0Model(PreTrainedModel):
                 x_t,
                 expanded_time,
             )
-
-            if self.config.cfg_use and cfg_beta != 1.0:
-                half_bsize = bsize // 2
-                v_t_cond = v_t[:half_bsize] 
-                v_t_uncond = v_t[half_bsize:]     
-                # Classifier-Free Guidance
-                v_t_guided = v_t_uncond + cfg_beta * (v_t_cond - v_t_uncond)
-                v_t = torch.cat([v_t_guided, v_t_guided], dim=0)
             # Euler step - use new tensor assignment instead of in-place operation
             x_t = x_t + dt * v_t
             time += dt
-
-        if self.config.cfg_use and cfg_beta != 1.0:
-            x_t = x_t[:x_t.shape[0] // 2]
-
         return x_t
 
     def denoise_step(

@@ -1,3 +1,5 @@
+from typing import List, Optional
+
 from transformers import PretrainedConfig
 
 class GemmaConfig(PretrainedConfig):
@@ -51,9 +53,7 @@ class Pi0Config(PretrainedConfig):
         max_action_dim: int = 32,
         denoise_num_steps: int = 10,
         dtype: str = "bfloat16",
-        remove_image_padding: bool = True,
-        cfg_use: bool = False,
-        cfg_beta: float = 1.5,
+        remove_image_padding: Optional[List[int]] = [48, 208],
         **kwargs):
 
         self.paligemma_config = self.sub_configs["paligemma_config"](**paligemma_config)
@@ -63,6 +63,4 @@ class Pi0Config(PretrainedConfig):
         self.denoise_num_steps = denoise_num_steps
         self.dtype = dtype
         self.remove_image_padding = remove_image_padding
-        self.cfg_use = cfg_use
-        self.cfg_beta = cfg_beta
         super().__init__(**kwargs)

@@ -8,19 +8,12 @@ class RDT2VQConfig(PretrainedConfig):
 
     def __init__(
         self,
-        n_obs_steps: int = 1,
-        chunk_size: int = 24,
-        max_state_dim: int = 20,
-        max_action_dim: int = 20,
-        normalizer_path: str = "",
         quad_end_token_id: int = 151651,
         action_token_id: int = 151665,
         tokenizer_vocab_size: int = 151643,
         qwen2_5_vl_config: Optional[dict] = None,
         **kwargs,
     ):
-        self.n_obs_steps = n_obs_steps
-        self.normalizer_path = normalizer_path
         self.action_token_id = action_token_id
         self.quad_end_token_id = quad_end_token_id
         self.tokenizer_vocab_size = tokenizer_vocab_size

@@ -230,7 +230,7 @@ class LeRobotDatasetMetadata:
         task_index = self.task_to_task_index.get(task, None)
         return task_index if task_index is not None else self.total_tasks
 
-    def save_episode(self, episode_index: int, episode_length: int, task: str, task_index: int, object: list[dict] | None = None) -> None:
+    def save_episode(self, episode_index: int, episode_length: int, task: str, task_index: int, is_episode_success: int = 1) -> None:
         self.info["total_episodes"] += 1
         self.info["total_frames"] += episode_length
 
@@ -255,6 +255,7 @@ class LeRobotDatasetMetadata:
             "episode_index": episode_index,
             "tasks": [task],
             "length": episode_length,
+            "is_episode_success": is_episode_success,
         }
         self.episodes.append(episode_dict)
         append_jsonlines(episode_dict, self.root / EPISODES_PATH)
@@ -978,7 +979,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
 
         self.consolidated = False
 
-    def save_episode_no_save(self, task: str, encode_videos: bool = True, episode_data: dict | None = None) -> None:
+    def save_episode_no_save(self, task: str, encode_videos: bool = True, episode_data: dict | None = None, is_episode_success: int = 1) -> None:
         """
         This will save to disk the current episode in self.episode_buffer. Note that since it affects files on
         disk, it sets self.consolidated to False to ensure proper consolidation later on before uploading to
@@ -1051,7 +1052,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
                 raise ValueError(key)
         self._save_episode_table(episode_buffer, episode_index)
 
-        self.meta.save_episode(episode_index, episode_length, task, task_index, object)
+        self.meta.save_episode(episode_index, episode_length, task, task_index, is_episode_success)
 
         if encode_videos and len(self.meta.video_keys) > 0:
             video_paths = {}

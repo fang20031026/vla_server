@@ -505,8 +505,9 @@ class Pi05Model(PreTrainedModel):
             img_emb = self._apply_checkpoint(image_embed_func, img)
 
             # Remove image padding (black borders) if configured
-            if self.config.remove_image_padding:
-                img_emb = img_emb[:, 48:208]
+            if self.config.remove_image_padding is not None:
+                start, end = self.config.remove_image_padding
+                img_emb = img_emb[:, start:end]
 
             bsize, num_img_embs = img_emb.shape[:2]
 
@@ -731,7 +732,6 @@ class Pi05Model(PreTrainedModel):
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
-        cfg_beta: Optional[torch.Tensor] = 1.5,
         **kwargs,
         ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
@@ -742,44 +742,6 @@ class Pi05Model(PreTrainedModel):
             noise = self.sample_noise(actions_shape, device)
 
         prefix_embs, prefix_pad_masks, prefix_att_masks, num_img_embs_sum = self.embed_prefix(images, image_masks, input_ids, attention_mask)
-
-        if self.config.cfg_use and cfg_beta != 1.0:
-            # copy state and noise for uncondition infer
-            bsize = bsize * 2
-            state = torch.cat([state, state], dim=0)
-            noise = torch.cat([noise, noise], dim=0)
-            # remove advantage condition
-            seq_len = prefix_embs.shape[1]
-            uncond_mask = torch.ones(seq_len, dtype=torch.bool, device=prefix_embs.device)
-            uncond_mask[num_img_embs_sum + 1] = False
-            prefix_embs_uncond = prefix_embs[:, uncond_mask]
-            prefix_pad_masks_uncond = prefix_pad_masks[:, uncond_mask]
-            prefix_att_masks_uncond = prefix_att_masks[:, uncond_mask]
-
-            prefix_embs_uncond = torch.nn.functional.pad(
-                prefix_embs_uncond,
-                (0, 0, 0, 1), 
-                mode='constant',
-                value=0
-            )
-
-            prefix_pad_masks_uncond = torch.nn.functional.pad(
-                prefix_pad_masks_uncond,
-                (0, 1), 
-                mode='constant',
-                value=False
-            )
-
-            prefix_att_masks_uncond = torch.nn.functional.pad(
-                prefix_att_masks_uncond,
-                (0, 1),
-                mode='constant',
-                value=True
-            )
-
-            prefix_embs = torch.cat([prefix_embs, prefix_embs_uncond], dim=0)
-            prefix_pad_masks = torch.cat([prefix_pad_masks, prefix_pad_masks_uncond], dim=0)
-            prefix_att_masks = torch.cat([prefix_att_masks, prefix_att_masks_uncond], dim=0)
 
         prefix_att_2d_masks = make_att_2d_masks(prefix_pad_masks, prefix_att_masks)
         prefix_position_ids = torch.cumsum(prefix_pad_masks, dim=1) - 1
@@ -812,19 +774,9 @@ class Pi05Model(PreTrainedModel):
                 expanded_time,
             )
 
-            if self.config.cfg_use and cfg_beta != 1.0:
-                half_bsize = bsize // 2
-                v_t_cond = v_t[:half_bsize] 
-                v_t_uncond = v_t[half_bsize:]     
-                # Classifier-Free Guidance
-                v_t_guided = v_t_uncond + cfg_beta * (v_t_cond - v_t_uncond)
-                v_t = torch.cat([v_t_guided, v_t_guided], dim=0)
-            # Euler step - use new tensor assignment instead of in-place operation
+            # Euler step
             x_t = x_t + dt * v_t
             time += dt
-
-        if self.config.cfg_use and cfg_beta != 1.0:
-            x_t = x_t[:x_t.shape[0] // 2]
 
         return x_t
 

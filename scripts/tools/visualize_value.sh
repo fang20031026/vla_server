@@ -99,7 +99,12 @@ if [ -n "$EPISODE_INDICES" ]; then
   CMD+=(--episode_indices "${EPISODES[@]}")
 fi
 if [ -n "$CHECKPOINT_DIR" ]; then
-  CMD+=(--checkpoint_dir "$CHECKPOINT_DIR" --attn_implementation "$ATTN_IMPLEMENTATION" --use_expectation "$USE_EXPECTATION")
+  CMD+=(--checkpoint_dir "$CHECKPOINT_DIR" --attn_implementation "$ATTN_IMPLEMENTATION")
+  if [ "$USE_EXPECTATION" = "true" ]; then
+    CMD+=(--use_expectation)
+  else
+    CMD+=(--no-use_expectation)
+  fi
 fi
 
 "${CMD[@]}"

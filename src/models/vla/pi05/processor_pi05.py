@@ -51,9 +51,6 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         normalization_per_timestep: bool = False,
         normalization_base_path: Optional[str] = None,
         normalization_stats_share: bool = True,
-        advantage_use: bool = False,
-        advantage_threshold_ratio: Optional[Dict[str, int]] = None,
-        advantage_dropout: float = 0.3,
         max_token_length: int = 200,
         tokenizer: Optional[GemmaTokenizer] = None,
         phase: Literal["train", "eval"] = "train",
@@ -83,16 +80,6 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         self.normalization_stats = self._load_normalization_stats(
             self.normalization_mode,
             self.normalization_base_path,
-        )
-
-        # Advantage-based filtering for prompts
-        self.advantage_use = advantage_use
-        self.advantage_threshold_ratio = advantage_threshold_ratio
-        self.advantage_dropout = advantage_dropout
-        self.advantage_threshold = self._load_advantage_threshold(
-            advantage_use=self.advantage_use,
-            normalization_base_path=self.normalization_base_path,
-            advantage_threshold_ratio=self.advantage_threshold_ratio,
         )
 
         # Text tokenization
@@ -130,9 +117,6 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             "normalization_per_timestep": self.normalization_per_timestep,
             "normalization_base_path": self.normalization_base_path,
             "normalization_stats_share": self.normalization_stats_share,
-            "advantage_use": self.advantage_use,
-            "advantage_threshold_ratio": self.advantage_threshold_ratio,
-            "advantage_dropout": self.advantage_dropout,
             "max_token_length": self.max_token_length,
         }
 
@@ -238,7 +222,6 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             "phase",
             "key_mapping",
             "normalization_base_path",
-            "advantage_use",
             "max_token_length",
         }
         user_overrides = {k: v for k, v in kwargs.items() if k in allowed_override_keys}
@@ -297,21 +280,12 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             mode=self.normalization_mode,
         )
 
-        # Advantage-aware prompt prefix
-        advantage_transform = self.create_advantage_prefix_transform(
-            advantage_use=self.advantage_use,
-            advantage_threshold=self.advantage_threshold,
-            advantage_dropout=self.advantage_dropout,
-            phase=self.phase,
-        )
-
         return self.compose_transforms(
             [
                 image_transform,
                 select_pad_transform,
                 action_mode_transform,
                 normalize_transform,
-                advantage_transform,
             ]
         )
 
@@ -418,13 +392,6 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             f"Task: {text}, State: {state};\nAction: "
             for text, state in zip(cleaned_texts, state_strings, strict=True)
         ]
-        # Apply advantage-based prefix if enabled
-        if self.advantage_use:
-            advantage_prefixs = [inst["advantage_prefix"] for inst in instances]
-            full_prompt = [
-                prefix + prompt
-                for prefix, prompt in zip(advantage_prefixs, full_prompt)
-            ]
 
         inputs = self.tokenizer(
             full_prompt,

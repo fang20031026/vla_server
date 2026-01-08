@@ -8,8 +8,8 @@ model_kwargs:
   chunk_size: 32
   denoise_num_steps: 10
   dtype: "bfloat16"
-  remove_image_padding: true  # Remove image padding (black borders) from vision embeddings (tokens 48:208)
-  knowledge_insulating: true
+  remove_image_padding: [48, 208]  # Remove image padding (black borders) from vision embeddings, null to disable
+  knowledge_insulating: false
 
 processor_kwargs:
   key_mapping:

@@ -75,6 +75,85 @@ def extract_compress_file(mp4_data: h5py.Dataset) -> np.ndarray:
     return np.array(frame_list)
 
 
+def extract_jpeg_frames(rgb_data: np.ndarray, rgb_size: np.ndarray) -> List[np.ndarray]:
+    """Extract frames from JPEG sequence data in HDF5.
+
+    Args:
+        rgb_data: 1D uint8 array containing concatenated JPEG bytes
+        rgb_size: 1D array containing the byte size of each JPEG frame
+
+    Returns:
+        List of decoded frames (H, W, C) in BGR format
+    """
+    frame_list = []
+    offset = 0
+    rgb_size = rgb_size.astype(int)
+
+    for i in range(len(rgb_size)):
+        jpeg_bytes = rgb_data[offset:offset + rgb_size[i]]
+        frame = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
+        if frame is not None:
+            frame_list.append(frame)
+        else:
+            logging.warning(f"Failed to decode JPEG frame {i}")
+            # Create a placeholder black frame if decode fails
+            frame_list.append(np.zeros((720, 1280, 3), dtype=np.uint8))
+        offset += rgb_size[i]
+
+    return frame_list
+
+
+def get_jpeg_frame_resolution(rgb_data: np.ndarray, rgb_size: np.ndarray) -> Tuple[int, int]:
+    """Get resolution (height, width) from the first JPEG frame.
+
+    Args:
+        rgb_data: 1D uint8 array containing concatenated JPEG bytes
+        rgb_size: 1D array containing the byte size of each JPEG frame
+
+    Returns:
+        Tuple of (height, width)
+    """
+    first_frame_size = int(rgb_size[0])
+    jpeg_bytes = rgb_data[:first_frame_size]
+    frame = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
+    if frame is not None:
+        return frame.shape[0], frame.shape[1]
+    else:
+        raise ValueError("Failed to decode first JPEG frame to get resolution")
+
+
+def get_episode_success_flag(episode_path: Path) -> int:
+    """Get the episode success flag from HDF5 file.
+
+    Checks 'traj_success_flag' first, then 'success_flag'.
+    Returns 1 if the last frame's flag is > 0, otherwise 0.
+    Default to 1 (success) if no flag is found.
+
+    Args:
+        episode_path: Path to the HDF5 episode file
+
+    Returns:
+        1 if episode is successful, 0 otherwise
+    """
+    with h5py.File(episode_path, 'r') as f:
+        # Try traj_success_flag first (trajectory-level success)
+        if 'traj_success_flag' in f:
+            flag = f['traj_success_flag'][-1]
+            if hasattr(flag, '__len__'):
+                flag = flag[0]
+            return 1 if float(flag) > 0 else 0
+
+        # Try success_flag (frame-level, use last frame)
+        if 'success_flag' in f:
+            flag = f['success_flag'][-1]
+            if hasattr(flag, '__len__'):
+                flag = flag[0]
+            return 1 if float(flag) > 0 else 0
+
+    # Default to success if no flag found
+    return 1
+
+
 def resize_image_with_padding(image: np.ndarray, target_size: int) -> np.ndarray:
     """Resize image to target size with aspect ratio preservation and padding
 
@@ -393,17 +472,43 @@ def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_enco
     topics = []
     features = {}
 
+    # Cameras to skip during conversion
+    SKIP_CAMERAS = ["torso"]
+
     with h5py.File(hdf5_path, "r") as f:
         f.visititems(lambda name, obj: topics.append(name) if isinstance(obj, h5py.Dataset) else None)
 
         for topic in topics:
-            if "rgb" in topic.split("/"):
-                sample = f[topic]
-                if "height" not in sample.attrs or "width" not in sample.attrs:
+            # Check if this is an RGB topic (e.g., images_dict/head/rgb)
+            topic_parts = topic.split("/")
+            if "rgb" in topic_parts and topic.endswith("/rgb"):
+                # Skip specified cameras
+                if any(cam in topic for cam in SKIP_CAMERAS):
+                    logging.info(f"Skipping camera: {topic}")
                     continue
 
-                height = int(sample.attrs["height"])
-                width = int(sample.attrs["width"])
+                sample = f[topic]
+
+                # Try to get resolution from attributes first
+                if "height" in sample.attrs and "width" in sample.attrs:
+                    height = int(sample.attrs["height"])
+                    width = int(sample.attrs["width"])
+                else:
+                    # For JPEG sequence format: get resolution from rgb_size and decode first frame
+                    rgb_size_key = topic.replace("/rgb", "/rgb_size")
+                    if rgb_size_key in f:
+                        # JPEG sequence format
+                        rgb_data = sample[:]
+                        rgb_size = f[rgb_size_key][:]
+                        try:
+                            height, width = get_jpeg_frame_resolution(rgb_data, rgb_size)
+                            logging.info(f"Detected JPEG sequence for {topic}: {width}x{height}")
+                        except ValueError as e:
+                            logging.warning(f"Failed to get resolution for {topic}: {e}")
+                            continue
+                    else:
+                        logging.warning(f"Skipping {topic}: no height/width attrs and no rgb_size found")
+                        continue
 
                 # Add original resolution feature
                 features[topic.replace("/", ".")] = {
@@ -421,7 +526,7 @@ def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_enco
                         "names": ["channel", "height", "width"],
                     }
 
-            elif "compress_len" in topic.split("/") or "timestamp" in topic:
+            elif "compress_len" in topic_parts or "timestamp" in topic or "rgb_size" in topic:
                 continue
 
             elif "joints_dict" in topic.split("/"):
@@ -435,19 +540,22 @@ def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_enco
                     "names": ASTRIBOT_FEATURES[topic_key],
                 }
 
-            elif topic == "poses_dict/merge_pose":
+            # elif topic == "poses_dict/merge_pose":
+            elif "poses_dict" in topic.split("/"):
                 features["cartesian_so3_dict.cartesian_pose_state"] = {
                     "dtype": str(f[topic][0].dtype),
                     "shape": (34,),
                     "names": ASTRIBOT_FEATURES["cartesian_so3_dict.cartesian_pose_state"],
                 }
 
-            elif topic == "command_poses_dict/merge_pose":
+            # elif topic == "command_poses_dict/merge_pose":
+            elif "command_poses_dict" in topic.split("/"):
                 features["cartesian_so3_dict.cartesian_pose_command"] = {
                     "dtype": str(f[topic][0].dtype),
                     "shape": (34,),
                     "names": ASTRIBOT_FEATURES["cartesian_so3_dict.cartesian_pose_command"],
                 }
+
 
     return features
 
@@ -464,7 +572,7 @@ def extract_episode_frames(
     Args:
         episode_path: Path to episode HDF5 file
         features: Feature definitions (includes both original and small resolution features)
-        hdf5_compressed: Whether HDF5 contains compressed images
+        hdf5_compressed: Whether HDF5 contains compressed images (MP4) or JPEG sequence
         small_image_size: Size for small resolution images (default: 224)
         replace_state_with_action: Replace state with previous action (except frame 0)
 
@@ -473,21 +581,32 @@ def extract_episode_frames(
     """
 
     with h5py.File(episode_path, "r") as file:
-        # Extract compressed images (only for original resolution features)
+        # Extract images (only for original resolution features)
         # Optimization: if small_image_size is None/0, skip decoding all frames for resize.
-        total_mp4_frames = {}
+        total_frames = {}
         for feature_id in features:
             # Skip small resolution features here - they'll be generated from originals
             if small_image_size and f"_{small_image_size}" in feature_id:
                 continue
 
             feature_name_hd5 = feature_id.replace(".", "/")
-            if "rgb" in feature_name_hd5:
-                if hdf5_compressed:
+            if feature_name_hd5.endswith("/rgb"):
+                # Check if this is JPEG sequence format (has rgb_size)
+                rgb_size_key = feature_name_hd5.replace("/rgb", "/rgb_size")
+                if rgb_size_key in file:
+                    # JPEG sequence format
+                    rgb_data = file[feature_name_hd5][:]
+                    rgb_size = file[rgb_size_key][:]
+                    frames = extract_jpeg_frames(rgb_data, rgb_size)
+                    total_frames[feature_name_hd5] = frames
+                elif hdf5_compressed:
+                    # MP4 compressed format
                     mp4_frames = extract_compress_file(file[feature_name_hd5])
+                    total_frames[feature_name_hd5] = mp4_frames
                 else:
+                    # Raw numpy array format (H, W, C) per frame
                     mp4_frames = np.array(file[feature_name_hd5])
-                total_mp4_frames[feature_name_hd5] = mp4_frames
+                    total_frames[feature_name_hd5] = mp4_frames
 
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
@@ -499,7 +618,7 @@ def extract_episode_frames(
                 feature_name_hd5 = feature_id.replace(".", "/")
 
                 # Handle RGB images
-                if "rgb" in feature_name_hd5 or "rgb_" in feature_id:
+                if feature_name_hd5.endswith("/rgb") or (small_image_size and f"_{small_image_size}" in feature_id):
                     # Check if this is a small resolution feature
                     if small_image_size and f"_{small_image_size}" in feature_id:
                         # Get the original feature name
@@ -507,7 +626,7 @@ def extract_episode_frames(
                         original_feature_hd5 = original_feature_id.replace(".", "/")
 
                         # Get original image and resize
-                        original_image = total_mp4_frames[original_feature_hd5][frame_idx]
+                        original_image = total_frames[original_feature_hd5][frame_idx]
                         # BGR to RGB first
                         rgb_image = original_image[..., ::-1]
                         # Resize with padding
@@ -515,7 +634,7 @@ def extract_episode_frames(
                         frame[feature_id] = resized_image
                     else:
                         # Original resolution image
-                        image = total_mp4_frames[feature_name_hd5][frame_idx]
+                        image = total_frames[feature_name_hd5][frame_idx]
                         # BGR to RGB
                         frame[feature_id] = image[..., ::-1]
 
@@ -645,6 +764,9 @@ class CompleteHDF5Converter:
             try:
                 self.logger.info(f"Processing {idx+1}/{len(episode_list)}: {episode_path.name}")
 
+                # Get episode success flag from HDF5
+                is_episode_success = get_episode_success_flag(episode_path)
+
                 # Streaming: read from the generator and write directly (avoid building a full frames list).
                 coarse_task = "None"
                 valid_frame_num = 0
@@ -666,11 +788,13 @@ class CompleteHDF5Converter:
                     self.logger.warning(f"Episode {episode_path.name} has no valid frames")
                     continue
 
-                dataset.save_episode_no_save(task=coarse_task, encode_videos=True)
+                dataset.save_episode_no_save(task=coarse_task, encode_videos=True, is_episode_success=is_episode_success)
 
             except Exception as e:
                 self.logger.error(f"Failed to process {episode_path}: {e}")
                 traceback.print_exc()
+                # Reset episode buffer on failure to allow next episode to process
+                dataset.episode_buffer = dataset.create_episode_buffer()
 
         # Consolidate dataset
         dataset.consolidate(run_compute_stats=False)
@@ -804,7 +928,7 @@ def parse_args():
     parser.add_argument("--robot-type", type=str, default="S1-stationary")
     parser.add_argument("--hdf5-compressed", action="store_true", default=True)
     parser.add_argument("--video-encoding", action="store_true", default=True)
-    parser.add_argument("--small-image-size", type=int, default=224, help="Size for low-resolution videos (default: 224)")
+    parser.add_argument("--small-image-size", type=int, default=0, help="Size for low-resolution videos (default: 224)")
     parser.add_argument("--nproc", type=int, default=2)
     parser.add_argument("--nthreads", type=int, default=2)
     parser.add_argument("--num-workers", type=int, default=None)
