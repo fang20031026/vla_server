@@ -968,6 +968,8 @@ class Pi0SmallModel(PreTrainedModel):
         state: torch.Tensor,
         noise: Optional[torch.Tensor] = None,
         time: Optional[torch.Tensor] = None,
+        denoise_num_steps: int = 10,
+        **kwargs,
     ):
         device = state.device
         bsize = state.shape[0]
@@ -978,7 +980,7 @@ class Pi0SmallModel(PreTrainedModel):
 
         cond_tokens = self.encoder(images, image_masks, state)
 
-        dt = -1.0 / self.config.denoise_num_steps
+        dt = -1.0 / denoise_num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise

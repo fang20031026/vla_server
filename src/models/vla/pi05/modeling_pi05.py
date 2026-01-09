@@ -6,7 +6,7 @@ from torch import Tensor
 from torch import nn
 import torch.nn.functional as F  # noqa: N812
 
-from typing import Literal, List, Optional, Callable, Dict
+from typing import List, Optional, Callable, Dict
 from dataclasses import dataclass
 from transformers import GemmaForCausalLM
 from transformers import PaliGemmaForConditionalGeneration
@@ -40,7 +40,6 @@ class PaliGemmaWithExpertModel(nn.Module):
         vlm_config,
         action_expert_config,
         use_adarms=None,
-        precision: Literal["bfloat16", "float32"] = "bfloat16",
     ):
         if use_adarms is None:
             use_adarms = [False, False]
@@ -84,17 +83,10 @@ class PaliGemmaWithExpertModel(nn.Module):
         self.gemma_expert = GemmaForCausalLM(config=action_expert_config_hf)
         self.gemma_expert.model.embed_tokens = None
 
-        self.to_bfloat16_for_selected_params(precision)
+        self.keep_selected_params_float32()
 
-    def to_bfloat16_for_selected_params(self, precision: Literal["bfloat16", "float32"] = "bfloat16"):
-        if precision == "bfloat16":
-            self.to(dtype=torch.bfloat16)
-        elif precision == "float32":
-            self.to(dtype=torch.float32)
-            return
-        else:
-            raise ValueError(f"Invalid precision: {precision}")
-
+    def keep_selected_params_float32(self):
+        """Keep selected parameters in float32 for numerical stability."""
         params_to_keep_float32 = [
             "vision_tower.vision_model.embeddings.patch_embedding.weight",
             "vision_tower.vision_model.embeddings.patch_embedding.bias",
@@ -434,7 +426,6 @@ class Pi05Model(PreTrainedModel):
             config.paligemma_config,
             config.action_expert_config,
             use_adarms=[False, True],
-            precision=config.dtype,
         )
 
         self.action_in_proj = nn.Linear(32, config.action_expert_config.width)
@@ -458,6 +449,18 @@ class Pi05Model(PreTrainedModel):
             raise ValueError(msg) from None
 
         self.post_init()
+        self.set_requires_grad()
+
+    def set_requires_grad(self):
+        if self.config.freeze_vision_encoder:
+            self.paligemma_with_expert.paligemma.model.vision_tower.eval()
+            for params in self.paligemma_with_expert.paligemma.model.vision_tower.parameters():
+                params.requires_grad = False
+
+        if self.config.train_expert_only:
+            self.paligemma_with_expert.paligemma.eval()
+            for params in self.paligemma_with_expert.paligemma.parameters():
+                params.requires_grad = False
 
     def _apply_checkpoint(self, func, *args, **kwargs):
         """Helper method to apply gradient checkpointing if enabled."""
@@ -732,6 +735,7 @@ class Pi05Model(PreTrainedModel):
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
+        denoise_num_steps: int = 10,
         **kwargs,
         ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
@@ -759,7 +763,7 @@ class Pi05Model(PreTrainedModel):
             use_cache=True,
         )
 
-        dt = -1.0 / self.config.denoise_num_steps
+        dt = -1.0 / denoise_num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise

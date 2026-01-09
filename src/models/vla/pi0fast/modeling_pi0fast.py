@@ -1,7 +1,7 @@
 import logging
 import math
 from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Optional
 
 import torch
 import torch.nn.functional as F
@@ -42,7 +42,6 @@ class PaliGemmaModel(nn.Module):
     def __init__(
         self,
         vlm_config,
-        precision: Literal["bfloat16", "float32"] = "bfloat16",
     ):
         super().__init__()
 
@@ -67,16 +66,11 @@ class PaliGemmaModel(nn.Module):
         vlm_config_hf.vision_config.torch_dtype = "bfloat16"
 
         self.paligemma = PaliGemmaForConditionalGeneration(config=vlm_config_hf)
-        self.to_bfloat16_for_selected_params(precision)
 
-    def to_bfloat16_for_selected_params(self, precision: Literal["bfloat16", "float32"] = "bfloat16"):
-        if precision == "float32":
-            self.to(dtype=torch.float32)
-            return
+        self.keep_selected_params_float32()
 
-        # precision == "bfloat16"
-        self.to(dtype=torch.bfloat16)
-
+    def keep_selected_params_float32(self):
+        """Keep selected parameters in float32 for numerical stability."""
         params_to_keep_float32 = [
             "vision_tower.vision_model.embeddings.patch_embedding.weight",
             "vision_tower.vision_model.embeddings.patch_embedding.bias",
@@ -127,14 +121,8 @@ def make_att_2d_masks(pad_masks, att_masks):
 
 
 class Pi0FastModel(PreTrainedModel):
-    """Pi0Fast: Pure autoregressive VLA model.
-
-    This model only uses AR (autoregressive) training to predict action tokens.
-    Unlike Pi05, it does not use:
-    - Flow Matching (FM) for continuous action prediction
-    - Gemma Expert (dual-stream architecture)
-    - CFG (Classifier-Free Guidance)
-    - KI (Knowledge Insulating) attention
+    """
+    A wrapper class for Pi0FastModel model.
     """
 
     config_class = Pi0FastConfig
@@ -142,6 +130,7 @@ class Pi0FastModel(PreTrainedModel):
 
     _supports_flash_attn_2 = True
     _supports_sdpa = True
+
     _can_compile_fullgraph = True
     _supports_flex_attn = True
     _supports_attention_backend = True
@@ -153,7 +142,6 @@ class Pi0FastModel(PreTrainedModel):
         # Only PaliGemma, no Gemma Expert
         self.paligemma_model = PaliGemmaModel(
             config.paligemma_config,
-            precision=config.dtype,
         )
 
         torch.set_float32_matmul_precision("high")
@@ -174,6 +162,17 @@ class Pi0FastModel(PreTrainedModel):
             raise ValueError(msg) from None
 
         self.post_init()
+        self.set_requires_grad()
+
+    def _set_gradient_checkpointing(self, enable: bool = True, gradient_checkpointing_func=None):
+        """Enable or disable gradient checkpointing for training."""
+        self.gradient_checkpointing = enable
+
+    def set_requires_grad(self):
+        if self.config.freeze_vision_encoder:
+            self.paligemma_model.paligemma.model.vision_tower.eval()
+            for params in self.paligemma_model.paligemma.model.vision_tower.parameters():
+                params.requires_grad = False
 
     def _apply_checkpoint(self, func, *args, **kwargs):
         """Helper method to apply gradient checkpointing if enabled."""
@@ -262,7 +261,7 @@ class Pi0FastModel(PreTrainedModel):
         image_masks: List[torch.BoolTensor],
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
-        labels: Optional[torch.Tensor] = None,
+        labels: torch.Tensor,
     ) -> PI0Fast_VLAOutput:
         """Forward pass for pure AR training.
 
@@ -282,11 +281,10 @@ class Pi0FastModel(PreTrainedModel):
         embs, pad_masks, att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
 
         # Set causal attention for action tokens based on labels
-        if labels is not None:
-            labels_len = labels.size(1)
-            action_mask = labels != -100  # (batch, labels_len)
-            att_masks = att_masks.clone()
-            att_masks[:, -labels_len:] = att_masks[:, -labels_len:] | action_mask
+        labels_len = labels.size(1)
+        action_mask = labels != -100  # (batch, labels_len)
+        att_masks = att_masks.clone()
+        att_masks[:, -labels_len:] = att_masks[:, -labels_len:] | action_mask
 
         # Create 2D attention mask
         att_2d_masks = make_att_2d_masks(pad_masks, att_masks)
@@ -308,31 +306,27 @@ class Pi0FastModel(PreTrainedModel):
                 use_cache=False,
             )
             return outputs.last_hidden_state
-
         hidden_states = self._apply_checkpoint(forward_func, embs, att_2d_masks_4d, position_ids)
 
-        # ==================== AR Loss ====================
-        ar_loss = None
-        if labels is not None:
-            labels_len = labels.size(1)
-            lang_hidden = hidden_states[:, -labels_len:, :]
+        labels_len = labels.size(1)
+        lang_hidden = hidden_states[:, -labels_len:, :]
 
-            # Shift for next token prediction
-            shift_labels = labels[:, 1:]  # (batch, seq_len-1)
-            shift_hidden = lang_hidden[:, :-1, :]  # (batch, seq_len-1, hidden_dim)
+        # Shift for next token prediction
+        shift_labels = labels[:, 1:]  # (batch, seq_len-1)
+        shift_hidden = lang_hidden[:, :-1, :]  # (batch, seq_len-1, hidden_dim)
 
-            # Only compute loss for valid positions (non -100 labels)
-            valid_mask = shift_labels != -100  # (batch, seq_len-1)
-            valid_hidden = shift_hidden[valid_mask]  # (num_valid, hidden_dim)
-            valid_labels = shift_labels[valid_mask]  # (num_valid,)
+        # Only compute loss for valid positions (non -100 labels)
+        valid_mask = shift_labels != -100  # (batch, seq_len-1)
+        valid_hidden = shift_hidden[valid_mask]  # (num_valid, hidden_dim)
+        valid_labels = shift_labels[valid_mask]  # (num_valid,)
 
-            def lm_head_func(hidden):
-                return self.paligemma_model.lm_head(hidden)
+        def lm_head_func(hidden):
+            return self.paligemma_model.lm_head(hidden)
 
-            valid_logits = self._apply_checkpoint(lm_head_func, valid_hidden)  # (num_valid, vocab_size)
+        valid_logits = self._apply_checkpoint(lm_head_func, valid_hidden)  # (num_valid, vocab_size)
 
-            ar_loss = F.cross_entropy(valid_logits, valid_labels)
-            extra_metrics["ar_loss"] = ar_loss.detach()
+        ar_loss = F.cross_entropy(valid_logits, valid_labels)
+        extra_metrics["ar_loss"] = ar_loss.detach()
 
         return PI0Fast_VLAOutput(
             loss=ar_loss,
@@ -348,6 +342,7 @@ class Pi0FastModel(PreTrainedModel):
         input_ids: torch.Tensor,
         attention_mask: torch.BoolTensor,
         max_new_tokens: Optional[int] = None,
+        **kwargs,
     ) -> Tensor:
         """Generate action tokens autoregressively.
 

@@ -48,13 +48,13 @@ class Pi0FastConfig(PretrainedConfig):
         },
         chunk_size: int = 32,
         max_action_dim: int = 32,
-        dtype: str = "bfloat16",
         remove_image_padding: Optional[List[int]] = [48, 208],
+        freeze_vision_encoder: bool = False,
         **kwargs,
     ):
         self.paligemma_config = self.sub_configs["paligemma_config"](**paligemma_config)
         self.chunk_size = chunk_size
         self.max_action_dim = max_action_dim
-        self.dtype = dtype
         self.remove_image_padding = remove_image_padding
+        self.freeze_vision_encoder = freeze_vision_encoder
         super().__init__(**kwargs)

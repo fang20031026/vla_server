@@ -16,12 +16,10 @@ class Pi0SmallConfig(PretrainedConfig):
         drop_rate: float = 0.0,
         attn_drop_rate: float = 0.0,
         num_image_inputs: int = 3,
-        denoise_num_steps: int = 10,
         vit_model_name: str = "facebook/dinov2-small",
         vit_use_pretrained: bool = True,
         vit_spatial_downsample: bool = False,
         vit_downsample_factor: int = 2,
-        dtype: str = "bfloat16",
         **kwargs):
         self.chunk_size = chunk_size
         self.max_state_dim = max_state_dim
@@ -32,10 +30,8 @@ class Pi0SmallConfig(PretrainedConfig):
         self.drop_rate = drop_rate
         self.attn_drop_rate = attn_drop_rate
         self.num_image_inputs = num_image_inputs
-        self.denoise_num_steps = denoise_num_steps
         self.vit_model_name = vit_model_name
         self.vit_use_pretrained = vit_use_pretrained
         self.vit_spatial_downsample = vit_spatial_downsample
         self.vit_downsample_factor = vit_downsample_factor
-        self.dtype = dtype
         super().__init__(**kwargs)

@@ -75,7 +75,7 @@ https://github.com/Dao-AILab/flash-attention/releases
 
 ### Choose Config File
 
-Example configs are in `configs/train_example/`; more specialized/experimental configs are in `configs/train_ksy/` (or create your own config directory).
+Example configs are in `configs/train_example/`.
 
 ### Recommended: Compute Normalization Stats First
 

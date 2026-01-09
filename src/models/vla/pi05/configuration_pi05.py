@@ -55,20 +55,20 @@ class Pi05Config(PretrainedConfig):
         },
         chunk_size: int = 32,
         max_action_dim: int = 32,
-        denoise_num_steps: int = 10,
-        dtype: str = "bfloat16",
         remove_image_padding: Optional[List[int]] = [48, 208],
         knowledge_insulating: bool = False,
         ar_loss_weight: float = 1.0,
+        freeze_vision_encoder: bool = False,
+        train_expert_only: bool = False,
         **kwargs):
 
         self.paligemma_config = self.sub_configs["paligemma_config"](**paligemma_config)
         self.action_expert_config = self.sub_configs["action_expert_config"](**action_expert_config)
         self.chunk_size = chunk_size
         self.max_action_dim = max_action_dim
-        self.denoise_num_steps = denoise_num_steps
-        self.dtype = dtype
         self.remove_image_padding = remove_image_padding
         self.knowledge_insulating = knowledge_insulating
         self.ar_loss_weight = ar_loss_weight
+        self.freeze_vision_encoder = freeze_vision_encoder
+        self.train_expert_only = train_expert_only
         super().__init__(**kwargs)

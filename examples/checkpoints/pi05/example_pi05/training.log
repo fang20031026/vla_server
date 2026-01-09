@@ -1,9 +1,9 @@
-INFO    2026-01-07 19:09:00 root: Logs will be saved to examples/checkpoints/pi05/example_pi05/training.log
-INFO    2026-01-07 19:09:00 __main__: exp_name: example_pi05
-INFO    2026-01-07 19:09:00 __main__: output_dir: examples/checkpoints/pi05/example_pi05
-INFO    2026-01-07 19:09:00 transformers.training_args: PyTorch: setting up devices
-INFO    2026-01-07 19:09:00 transformers.configuration_utils: loading configuration file /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/config.json
-INFO    2026-01-07 19:09:00 transformers.configuration_utils: Model config Pi05Config {
+INFO    2026-01-08 17:37:41 root: Logs will be saved to examples/checkpoints/pi05/example_pi05/training.log
+INFO    2026-01-08 17:37:41 __main__: exp_name: example_pi05
+INFO    2026-01-08 17:37:41 __main__: output_dir: examples/checkpoints/pi05/example_pi05
+INFO    2026-01-08 17:37:41 transformers.training_args: PyTorch: setting up devices
+INFO    2026-01-08 17:37:42 transformers.configuration_utils: loading configuration file /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/config.json
+INFO    2026-01-08 17:37:42 transformers.configuration_utils: Model config Pi05Config {
   "action_expert_config": {
     "attn_implementation": "eager",
     "depth": 18,
@@ -19,64 +19,8 @@ INFO    2026-01-07 19:09:00 transformers.configuration_utils: Model config Pi05C
     "Pi05Model"
   ],
   "chunk_size": 32,
-  "denoise_num_steps": 10,
   "dtype": "bfloat16",
-  "knowledge_insulating": true,
-  "max_action_dim": 32,
-  "model_type": "pi05",
-  "paligemma_config": {
-    "attn_implementation": "flash_attention_2",
-    "depth": 18,
-    "head_dim": 256,
-    "mlp_dim": 16384,
-    "model_type": "pi05_paligemma",
-    "num_heads": 8,
-    "num_kv_heads": 1,
-    "width": 2048
-  },
-  "remove_image_padding": true,
-  "torch_dtype": "bfloat16",
-  "transformers_version": "4.53.2"
-}
-
-INFO    2026-01-07 19:09:03 transformers.modeling_utils: loading weights file /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/model.safetensors.index.json
-INFO    2026-01-07 19:09:03 transformers.modeling_utils: Instantiating Pi05Model model under default dtype torch.bfloat16.
-WARNING 2026-01-07 19:09:03 transformers.modeling_utils: You are attempting to use Flash Attention 2.0 with a model not initialized on GPU. Make sure to move the model to GPU after initializing it on CPU with `model.to('cuda')`.
-INFO    2026-01-07 19:09:03 transformers.generation.configuration_utils: Generate config GenerationConfig {}
-
-INFO    2026-01-07 19:09:03 transformers.modeling_utils: Instantiating SiglipVisionModel model under default dtype torch.bfloat16.
-INFO    2026-01-07 19:09:03 transformers.modeling_utils: Instantiating GemmaModel model under default dtype torch.bfloat16.
-INFO    2026-01-07 19:09:03 transformers.generation.configuration_utils: Generate config GenerationConfig {
-  "bos_token_id": 2,
-  "eos_token_id": 1,
-  "pad_token_id": 0
-}
-
-INFO    2026-01-07 19:09:20 transformers.modeling_utils: All model checkpoint weights were used when initializing Pi05Model.
-
-WARNING 2026-01-07 19:09:20 transformers.modeling_utils: Some weights of Pi05Model were not initialized from the model checkpoint at /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16 and are newly initialized: ['paligemma_with_expert.paligemma.lm_head.weight']
-You should probably TRAIN this model on a down-stream task to be able to use it for predictions and inference.
-INFO    2026-01-07 19:09:20 src.trainer.train: Loaded model from /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16
-INFO    2026-01-07 19:09:20 src.trainer.train: Creating processor from /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16
-INFO    2026-01-07 19:09:20 transformers.configuration_utils: loading configuration file /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/config.json
-INFO    2026-01-07 19:09:20 transformers.configuration_utils: Model config Pi05Config {
-  "action_expert_config": {
-    "attn_implementation": "eager",
-    "depth": 18,
-    "head_dim": 256,
-    "mlp_dim": 4096,
-    "model_type": "pi05_paligemma",
-    "num_heads": 8,
-    "num_kv_heads": 1,
-    "width": 1024
-  },
-  "ar_loss_weight": 1.0,
-  "architectures": [
-    "Pi05Model"
-  ],
-  "chunk_size": 32,
-  "denoise_num_steps": 10,
-  "dtype": "bfloat16",
+  "freeze_vision_encoder": false,
   "knowledge_insulating": false,
   "max_action_dim": 32,
   "model_type": "pi05",
@@ -90,47 +34,108 @@ INFO    2026-01-07 19:09:20 transformers.configuration_utils: Model config Pi05C
     "num_kv_heads": 1,
     "width": 2048
   },
-  "remove_image_padding": true,
+  "remove_image_padding": [
+    48,
+    208
+  ],
   "torch_dtype": "bfloat16",
+  "train_expert_only": false,
   "transformers_version": "4.53.2"
 }
 
-WARNING 2026-01-07 19:09:20 src.trainer.train: AutoProcessor.from_pretrained failed for /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16 (Pi05Processor config file not found at /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/processor/processor_config.json. Make sure `save_pretrained` was called for this processor.); falling back to built-in processor
-INFO    2026-01-07 19:09:21 transformers.tokenization_utils_base: loading file tokenizer.model from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/tokenizer.model
-INFO    2026-01-07 19:09:21 transformers.tokenization_utils_base: loading file added_tokens.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/added_tokens.json
-INFO    2026-01-07 19:09:21 transformers.tokenization_utils_base: loading file special_tokens_map.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/special_tokens_map.json
-INFO    2026-01-07 19:09:21 transformers.tokenization_utils_base: loading file tokenizer_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/tokenizer_config.json
-INFO    2026-01-07 19:09:21 transformers.tokenization_utils_base: loading file tokenizer.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/tokenizer.json
-INFO    2026-01-07 19:09:21 transformers.tokenization_utils_base: loading file chat_template.jinja from cache at None
-INFO    2026-01-07 19:09:24 src.trainer.train: Filtering camera keys to load: ['images_dict.head.rgb', 'images_dict.left.rgb', 'images_dict.right.rgb']
-INFO    2026-01-07 19:09:24 src.datasets.dataset: Using seed 42 for dataset train/eval split
-INFO    2026-01-07 19:09:24 src.datasets.dataset: [data set 0]: root path examples/data/lerobot_so3_data_30hz
-INFO    2026-01-07 19:09:24 src.datasets.dataset: [data set 0]: total episode num: 5
-INFO    2026-01-07 19:09:24 src.datasets.dataset: [data set 0]: train episodes: 4, eval episodes: 1
-INFO    2026-01-07 19:09:24 src.datasets.dataset: [data set 0]: eval episode ids: [3]
-INFO    2026-01-07 19:09:24 src.datasets.dataset: Creating MultiLeRobotDataset for astribot with 1 sub-datasets...
-INFO    2026-01-07 19:09:27 src.datasets.dataset: Finished creating MultiLeRobotDataset for astribot
-INFO    2026-01-07 19:09:27 src.datasets.dataset: astribot lerobot dataset total frames num: 2362
-INFO    2026-01-07 19:09:30 src.trainer.train: Output dir: examples/checkpoints/pi05/example_pi05
-INFO    2026-01-07 19:09:30 src.trainer.train: dataset.num_frames=2362 (2K)
-INFO    2026-01-07 19:09:30 src.trainer.train: dataset.num_episodes=4 (4)
-INFO    2026-01-07 19:09:43 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpn7640zun/test.c -o /tmp/tmpn7640zun/test.o
-INFO    2026-01-07 19:09:43 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpn7640zun/test.o -laio -o /tmp/tmpn7640zun/a.out
-INFO    2026-01-07 19:09:43 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpl548khwk/test.c -o /tmp/tmpl548khwk/test.o
-INFO    2026-01-07 19:09:43 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpl548khwk/test.o -L/usr/local/cuda-12.4 -L/usr/local/cuda-12.4/lib64 -lcufile -o /tmp/tmpl548khwk/a.out
-INFO    2026-01-07 19:09:43 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpe1cwqixn/test.c -o /tmp/tmpe1cwqixn/test.o
-INFO    2026-01-07 19:09:43 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpe1cwqixn/test.o -laio -o /tmp/tmpe1cwqixn/a.out
-INFO    2026-01-07 19:09:45 transformers.trainer: max_steps is given, it will override any value given in num_train_epochs
-INFO    2026-01-07 19:09:45 transformers.trainer: Using auto half precision backend
-INFO    2026-01-07 19:09:45 transformers.trainer: ***** Running training *****
-INFO    2026-01-07 19:09:45 transformers.trainer:   Num examples = 2,362
-INFO    2026-01-07 19:09:45 transformers.trainer:   Num Epochs = 254
-INFO    2026-01-07 19:09:45 transformers.trainer:   Instantaneous batch size per device = 30
-INFO    2026-01-07 19:09:45 transformers.trainer:   Total train batch size (w. parallel, distributed & accumulation) = 30
-INFO    2026-01-07 19:09:45 transformers.trainer:   Gradient Accumulation steps = 1
-INFO    2026-01-07 19:09:45 transformers.trainer:   Total optimization steps = 20,000
-INFO    2026-01-07 19:09:45 transformers.trainer:   Number of trainable parameters = 4,143,404,816
-INFO    2026-01-07 19:09:51 src.models.vla.pi05.modeling_pi05: Forcing gradient checkpointing to be enabled for Gemma expert model
-INFO    2026-01-07 19:10:19 transformers.progress: {"loss": "13.8998", "extra_metrics": {"fm_loss": "0.7033", "ar_loss": "13.1965"}, "grad_norm": "5.2860", "learning_rate": "9.5000e-07", "epoch": "0.2500", "step": 20}
-INFO    2026-01-07 19:10:47 transformers.progress: {"loss": "13.8574", "extra_metrics": {"fm_loss": "0.6652", "ar_loss": "13.1923"}, "grad_norm": "5.3991", "learning_rate": "1.9500e-06", "epoch": "0.5100", "step": 40}
-INFO    2026-01-07 19:11:15 transformers.progress: {"loss": "13.8277", "extra_metrics": {"fm_loss": "0.6563", "ar_loss": "13.1714"}, "grad_norm": "5.5045", "learning_rate": "2.9500e-06", "epoch": "0.7600", "step": 60}
+INFO    2026-01-08 17:37:45 transformers.modeling_utils: loading weights file /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/model.safetensors.index.json
+INFO    2026-01-08 17:37:45 transformers.modeling_utils: Instantiating Pi05Model model under default dtype torch.bfloat16.
+WARNING 2026-01-08 17:37:45 transformers.modeling_utils: You are attempting to use Flash Attention 2.0 with a model not initialized on GPU. Make sure to move the model to GPU after initializing it on CPU with `model.to('cuda')`.
+INFO    2026-01-08 17:37:45 transformers.generation.configuration_utils: Generate config GenerationConfig {}
+
+INFO    2026-01-08 17:37:45 transformers.modeling_utils: Instantiating SiglipVisionModel model under default dtype torch.bfloat16.
+INFO    2026-01-08 17:37:45 transformers.modeling_utils: Instantiating GemmaModel model under default dtype torch.bfloat16.
+INFO    2026-01-08 17:37:45 transformers.generation.configuration_utils: Generate config GenerationConfig {
+  "bos_token_id": 2,
+  "eos_token_id": 1,
+  "pad_token_id": 0
+}
+
+INFO    2026-01-08 17:38:08 transformers.modeling_utils: All model checkpoint weights were used when initializing Pi05Model.
+
+WARNING 2026-01-08 17:38:08 transformers.modeling_utils: Some weights of Pi05Model were not initialized from the model checkpoint at /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16 and are newly initialized: ['paligemma_with_expert.paligemma.lm_head.weight']
+You should probably TRAIN this model on a down-stream task to be able to use it for predictions and inference.
+INFO    2026-01-08 17:38:08 src.trainer.train: Loaded model from /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16
+INFO    2026-01-08 17:38:08 src.trainer.train: Creating processor from /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16
+INFO    2026-01-08 17:38:08 transformers.configuration_utils: loading configuration file /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/config.json
+INFO    2026-01-08 17:38:08 transformers.configuration_utils: Model config Pi05Config {
+  "action_expert_config": {
+    "attn_implementation": "eager",
+    "depth": 18,
+    "head_dim": 256,
+    "mlp_dim": 4096,
+    "model_type": "pi05_paligemma",
+    "num_heads": 8,
+    "num_kv_heads": 1,
+    "width": 1024
+  },
+  "ar_loss_weight": 1.0,
+  "architectures": [
+    "Pi05Model"
+  ],
+  "chunk_size": 32,
+  "freeze_vision_encoder": false,
+  "knowledge_insulating": false,
+  "max_action_dim": 32,
+  "model_type": "pi05",
+  "paligemma_config": {
+    "attn_implementation": "flash_attention_2",
+    "depth": 18,
+    "head_dim": 256,
+    "mlp_dim": 16384,
+    "model_type": "pi05_paligemma",
+    "num_heads": 8,
+    "num_kv_heads": 1,
+    "width": 2048
+  },
+  "remove_image_padding": [
+    48,
+    208
+  ],
+  "torch_dtype": "bfloat16",
+  "train_expert_only": false,
+  "transformers_version": "4.53.2"
+}
+
+WARNING 2026-01-08 17:38:08 src.trainer.train: AutoProcessor.from_pretrained failed for /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16 (Pi05Processor config file not found at /kpfs-regular/xavier/code/checkpoints/pi05/pi05_base_bfloat16/processor/processor_config.json. Make sure `save_pretrained` was called for this processor.); falling back to built-in processor
+INFO    2026-01-08 17:38:13 transformers.tokenization_utils_base: loading file tokenizer.model from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/tokenizer.model
+INFO    2026-01-08 17:38:13 transformers.tokenization_utils_base: loading file added_tokens.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/added_tokens.json
+INFO    2026-01-08 17:38:13 transformers.tokenization_utils_base: loading file special_tokens_map.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/special_tokens_map.json
+INFO    2026-01-08 17:38:13 transformers.tokenization_utils_base: loading file tokenizer_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/tokenizer_config.json
+INFO    2026-01-08 17:38:13 transformers.tokenization_utils_base: loading file tokenizer.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--google--paligemma-3b-pt-224/snapshots/35e4f46485b4d07967e7e9935bc3786aad50687c/tokenizer.json
+INFO    2026-01-08 17:38:13 transformers.tokenization_utils_base: loading file chat_template.jinja from cache at None
+INFO    2026-01-08 17:38:16 src.trainer.train: Filtering camera keys to load: ['images_dict.head.rgb', 'images_dict.left.rgb', 'images_dict.right.rgb']
+INFO    2026-01-08 17:38:16 src.datasets.dataset: Using seed 42 for dataset train/eval split
+INFO    2026-01-08 17:38:16 src.datasets.dataset: [data set 0]: root path examples/data/lerobot_so3_data_30hz
+INFO    2026-01-08 17:38:16 src.datasets.dataset: [data set 0]: total episode num: 5
+INFO    2026-01-08 17:38:16 src.datasets.dataset: [data set 0]: train episodes: 4, eval episodes: 1
+INFO    2026-01-08 17:38:16 src.datasets.dataset: [data set 0]: eval episode ids: [3]
+INFO    2026-01-08 17:38:16 src.datasets.dataset: Creating MultiLeRobotDataset for astribot with 1 sub-datasets...
+INFO    2026-01-08 17:38:18 src.datasets.dataset: Finished creating MultiLeRobotDataset for astribot
+INFO    2026-01-08 17:38:18 src.datasets.dataset: astribot lerobot dataset total frames num: 2362
+INFO    2026-01-08 17:38:19 src.trainer.train: Output dir: examples/checkpoints/pi05/example_pi05
+INFO    2026-01-08 17:38:19 src.trainer.train: dataset.num_frames=2362 (2K)
+INFO    2026-01-08 17:38:19 src.trainer.train: dataset.num_episodes=4 (4)
+INFO    2026-01-08 17:38:42 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpgkbhkjzi/test.c -o /tmp/tmpgkbhkjzi/test.o
+INFO    2026-01-08 17:38:42 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpgkbhkjzi/test.o -laio -o /tmp/tmpgkbhkjzi/a.out
+INFO    2026-01-08 17:38:42 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpeovm7coz/test.c -o /tmp/tmpeovm7coz/test.o
+INFO    2026-01-08 17:38:42 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpeovm7coz/test.o -L/usr/local/cuda-12.4 -L/usr/local/cuda-12.4/lib64 -lcufile -o /tmp/tmpeovm7coz/a.out
+INFO    2026-01-08 17:38:42 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmplo8fj_z0/test.c -o /tmp/tmplo8fj_z0/test.o
+INFO    2026-01-08 17:38:42 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmplo8fj_z0/test.o -laio -o /tmp/tmplo8fj_z0/a.out
+INFO    2026-01-08 17:38:44 transformers.trainer: max_steps is given, it will override any value given in num_train_epochs
+INFO    2026-01-08 17:38:44 transformers.trainer: Using auto half precision backend
+INFO    2026-01-08 17:38:44 transformers.trainer: ***** Running training *****
+INFO    2026-01-08 17:38:44 transformers.trainer:   Num examples = 2,362
+INFO    2026-01-08 17:38:44 transformers.trainer:   Num Epochs = 254
+INFO    2026-01-08 17:38:44 transformers.trainer:   Instantaneous batch size per device = 30
+INFO    2026-01-08 17:38:44 transformers.trainer:   Total train batch size (w. parallel, distributed & accumulation) = 30
+INFO    2026-01-08 17:38:44 transformers.trainer:   Gradient Accumulation steps = 1
+INFO    2026-01-08 17:38:44 transformers.trainer:   Total optimization steps = 20,000
+INFO    2026-01-08 17:38:44 transformers.trainer:   Number of trainable parameters = 4,143,404,816
+INFO    2026-01-08 17:38:49 src.models.vla.pi05.modeling_pi05: Forcing gradient checkpointing to be enabled for Gemma expert model
+INFO    2026-01-08 17:39:17 transformers.progress: {"loss": "13.6791", "extra_metrics": {"fm_loss": "0.7032", "ar_loss": "12.9759"}, "grad_norm": "5.2222", "learning_rate": "9.5000e-07", "epoch": "0.2500", "step": 20}

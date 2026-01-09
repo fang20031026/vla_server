@@ -21,6 +21,7 @@ class ModelArguments:
     _META_KEYS = frozenset({
         "model_name_or_path",
         "attn_implementation",
+        "torch_dtype",
         "model_kwargs",
         "processor_name_or_path",
         "processor_kwargs",
@@ -40,6 +41,10 @@ class ModelArguments:
     attn_implementation: str = field(
         default="flash_attention_2",
         metadata={"help": "Attention implementation: 'eager' or 'flash_attention_2'"}
+    )
+    torch_dtype: Optional[str] = field(
+        default=None,
+        metadata={"help": "Torch dtype for model weights: 'bfloat16', 'float16', 'float32', or None (auto-detect)"}
     )
     model_kwargs: Dict[str, Any] = field(
         default_factory=dict,

@@ -39,7 +39,10 @@ class Args:
     dataset_name: str = "astribot"
 
     # Optional cfg beta for Classifier-Free Guidance
-    cfg_beta: float = 1.0 
+    cfg_beta: float = 1.0
+
+    # Number of denoising steps for flow matching inference
+    denoise_num_steps: int = 10
 
     # Server type: "sync" for blocking inference, "async" for smooth inference
     server_type: str = "async"  # "sync" or "async"
@@ -55,6 +58,7 @@ def create_policy(args: Args):
         torch_dtype=args.torch_dtype,
         warm_up_model=True,
         cfg_beta=args.cfg_beta,
+        denoise_num_steps=args.denoise_num_steps,
         metadata=metadata,
     )
 

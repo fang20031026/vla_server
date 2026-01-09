@@ -75,7 +75,7 @@ https://github.com/Dao-AILab/flash-attention/releases
 
 ### 选择配置文件
 
-示例配置位于 `configs/train_example/`；更细分/实验性配置位于 `configs/train_ksy/`（也可自建配置目录）。
+示例配置位于 `configs/train_example/`。
 
 ### 推荐：先计算归一化统计
 

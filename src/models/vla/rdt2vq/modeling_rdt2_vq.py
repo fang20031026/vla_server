@@ -122,7 +122,7 @@ class RDT2VQModel(PreTrainedModel):
         )
 
     @torch.no_grad()
-    def predict_actions(self, inputs: dict[str, Tensor], max_new_tokens: int = 30) -> Tensor:
+    def predict_actions(self, inputs: dict[str, Tensor], max_new_tokens: int = 30, **kwargs) -> Tensor:
         """
         Generate action tokens autoregressively.
 

@@ -42,14 +42,29 @@ def _parse_cfgs(cfgs: dict[str, Any]) -> tuple[ModelArguments, DataArguments, Cu
     return model_args, data_args, training_args
 
 
-def _resolve_torch_dtype(model_args: ModelArguments, training_args: CustomTrainingArguments) -> torch.dtype | None:
-    """Resolve torch dtype used when creating/loading the model."""
-    if getattr(training_args, "bf16", False):
-        return torch.bfloat16
-    if getattr(training_args, "fp16", False):
-        return torch.float16
+def _resolve_torch_dtype(model_args: ModelArguments) -> torch.dtype | None:
+    """Resolve torch dtype used when creating/loading the model.
+
+    Priority:
+    1. flash_attention_2 requires bfloat16 (technical requirement)
+    2. Explicit model_args.torch_dtype if specified
+    3. None (use model default)
+    """
+    # Priority 1: flash_attention_2 requires bfloat16
     if model_args.attn_implementation == "flash_attention_2":
         return torch.bfloat16
+
+    # Priority 2: Explicit torch_dtype from config
+    if model_args.torch_dtype is not None:
+        dtype_map = {
+            "bfloat16": torch.bfloat16,
+            "float16": torch.float16,
+            "float32": torch.float32,
+        }
+        if model_args.torch_dtype not in dtype_map:
+            raise ValueError(f"Invalid torch_dtype: {model_args.torch_dtype}. Must be one of {list(dtype_map.keys())}")
+        return dtype_map[model_args.torch_dtype]
+
     return None
 
 
@@ -62,7 +77,7 @@ def _build_model(
     """Build the model from a local path or from a registered config."""
     ensure_model_registered(model_args.model_name_or_path)
 
-    torch_dtype = _resolve_torch_dtype(model_args, training_args)
+    torch_dtype = _resolve_torch_dtype(model_args)
     model_path = Path(model_args.model_name_or_path)
     if model_path.exists():
         config = AutoConfig.from_pretrained(

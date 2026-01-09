@@ -1,9 +1,9 @@
-INFO    2026-01-07 21:03:21 root: Logs will be saved to examples/checkpoints/rdt2vq/example_rdt2vq/training.log
-INFO    2026-01-07 21:03:21 __main__: exp_name: example_rdt2vq
-INFO    2026-01-07 21:03:21 __main__: output_dir: examples/checkpoints/rdt2vq/example_rdt2vq
-INFO    2026-01-07 21:03:21 transformers.training_args: PyTorch: setting up devices
-INFO    2026-01-07 21:03:23 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/config.json
-INFO    2026-01-07 21:03:23 transformers.configuration_utils: Model config Qwen2_5_VLConfig {
+INFO    2026-01-08 18:56:44 root: Logs will be saved to examples/checkpoints/rdt2vq/example_rdt2vq/training.log
+INFO    2026-01-08 18:56:44 __main__: exp_name: example_rdt2vq
+INFO    2026-01-08 18:56:44 __main__: output_dir: examples/checkpoints/rdt2vq/example_rdt2vq
+INFO    2026-01-08 18:56:44 transformers.training_args: PyTorch: setting up devices
+INFO    2026-01-08 18:56:45 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/config.json
+INFO    2026-01-08 18:56:45 transformers.configuration_utils: Model config Qwen2_5_VLConfig {
   "architectures": [
     "Qwen2_5_VLForConditionalGeneration"
   ],
@@ -139,9 +139,9 @@ INFO    2026-01-07 21:03:23 transformers.configuration_utils: Model config Qwen2
   "vocab_size": 152064
 }
 
-INFO    2026-01-07 21:03:26 transformers.modeling_utils: Instantiating RDT2VQModel model under default dtype torch.bfloat16.
-INFO    2026-01-07 21:03:27 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/config.json
-INFO    2026-01-07 21:03:27 transformers.configuration_utils: Model config Qwen2_5_VLConfig {
+INFO    2026-01-08 18:56:48 transformers.modeling_utils: Instantiating RDT2VQModel model under default dtype torch.bfloat16.
+INFO    2026-01-08 18:56:49 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/config.json
+INFO    2026-01-08 18:56:49 transformers.configuration_utils: Model config Qwen2_5_VLConfig {
   "architectures": [
     "Qwen2_5_VLForConditionalGeneration"
   ],
@@ -277,23 +277,23 @@ INFO    2026-01-07 21:03:27 transformers.configuration_utils: Model config Qwen2
   "vocab_size": 152064
 }
 
-INFO    2026-01-07 21:03:27 transformers.modeling_utils: loading weights file model.safetensors from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/model.safetensors.index.json
-INFO    2026-01-07 21:03:27 transformers.modeling_utils: Instantiating Qwen2_5_VLForConditionalGeneration model under default dtype torch.bfloat16.
-WARNING 2026-01-07 21:03:27 transformers.modeling_utils: You are attempting to use Flash Attention 2.0 with a model not initialized on GPU. Make sure to move the model to GPU after initializing it on CPU with `model.to('cuda')`.
-INFO    2026-01-07 21:03:27 transformers.generation.configuration_utils: Generate config GenerationConfig {
+INFO    2026-01-08 18:56:49 transformers.modeling_utils: loading weights file model.safetensors from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/model.safetensors.index.json
+INFO    2026-01-08 18:56:49 transformers.modeling_utils: Instantiating Qwen2_5_VLForConditionalGeneration model under default dtype torch.bfloat16.
+WARNING 2026-01-08 18:56:49 transformers.modeling_utils: You are attempting to use Flash Attention 2.0 with a model not initialized on GPU. Make sure to move the model to GPU after initializing it on CPU with `model.to('cuda')`.
+INFO    2026-01-08 18:56:49 transformers.generation.configuration_utils: Generate config GenerationConfig {
   "bos_token_id": 151643,
   "eos_token_id": 151645,
   "use_cache": false
 }
 
-INFO    2026-01-07 21:03:27 transformers.modeling_utils: Instantiating Qwen2_5_VisionTransformerPretrainedModel model under default dtype torch.bfloat16.
-INFO    2026-01-07 21:03:27 transformers.modeling_utils: Instantiating Qwen2_5_VLTextModel model under default dtype torch.bfloat16.
-INFO    2026-01-07 21:03:28 transformers.modeling_utils: All model checkpoint weights were used when initializing Qwen2_5_VLForConditionalGeneration.
+INFO    2026-01-08 18:56:49 transformers.modeling_utils: Instantiating Qwen2_5_VisionTransformerPretrainedModel model under default dtype torch.bfloat16.
+INFO    2026-01-08 18:56:50 transformers.modeling_utils: Instantiating Qwen2_5_VLTextModel model under default dtype torch.bfloat16.
+INFO    2026-01-08 18:56:51 transformers.modeling_utils: All model checkpoint weights were used when initializing Qwen2_5_VLForConditionalGeneration.
 
-INFO    2026-01-07 21:03:28 transformers.modeling_utils: All the weights of Qwen2_5_VLForConditionalGeneration were initialized from the model checkpoint at robotics-diffusion-transformer/RDT2-VQ.
+INFO    2026-01-08 18:56:51 transformers.modeling_utils: All the weights of Qwen2_5_VLForConditionalGeneration were initialized from the model checkpoint at robotics-diffusion-transformer/RDT2-VQ.
 If your task is similar to the task the model of the checkpoint was trained on, you can already use Qwen2_5_VLForConditionalGeneration for predictions without further training.
-INFO    2026-01-07 21:03:29 transformers.generation.configuration_utils: loading configuration file generation_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/generation_config.json
-INFO    2026-01-07 21:03:29 transformers.generation.configuration_utils: Generate config GenerationConfig {
+INFO    2026-01-08 18:56:52 transformers.generation.configuration_utils: loading configuration file generation_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--robotics-diffusion-transformer--RDT2-VQ/snapshots/7957a5776f49f0d5eda8811173d34c762e799520/generation_config.json
+INFO    2026-01-08 18:56:52 transformers.generation.configuration_utils: Generate config GenerationConfig {
   "attn_implementation": "flash_attention_2",
   "bos_token_id": 151643,
   "do_sample": true,
@@ -306,13 +306,13 @@ INFO    2026-01-07 21:03:29 transformers.generation.configuration_utils: Generat
   "temperature": 1e-06
 }
 
-INFO    2026-01-07 21:03:29 src.trainer.train: Created model from config and training from scratch
-INFO    2026-01-07 21:03:29 src.trainer.train: Creating processor from rdt2vq
-WARNING 2026-01-07 21:03:30 src.trainer.train: AutoProcessor.from_pretrained failed for rdt2vq (rdt2vq is not a local folder and is not a valid model identifier listed on 'https://huggingface.co/models'
+INFO    2026-01-08 18:56:52 src.trainer.train: Created model from config and training from scratch
+INFO    2026-01-08 18:56:52 src.trainer.train: Creating processor from rdt2vq
+WARNING 2026-01-08 18:56:53 src.trainer.train: AutoProcessor.from_pretrained failed for rdt2vq (rdt2vq is not a local folder and is not a valid model identifier listed on 'https://huggingface.co/models'
 If this is a private repository, make sure to pass a token having permission to this repo either by logging in with `huggingface-cli login` or by passing `token=<your_token>`); falling back to built-in processor
-INFO    2026-01-07 21:03:31 transformers.image_processing_base: loading configuration file preprocessor_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/preprocessor_config.json
-INFO    2026-01-07 21:03:31 transformers.image_processing_base: loading configuration file preprocessor_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/preprocessor_config.json
-INFO    2026-01-07 21:03:32 transformers.image_processing_base: Image processor Qwen2VLImageProcessorFast {
+INFO    2026-01-08 18:56:54 transformers.image_processing_base: loading configuration file preprocessor_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/preprocessor_config.json
+INFO    2026-01-08 18:56:54 transformers.image_processing_base: loading configuration file preprocessor_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/preprocessor_config.json
+INFO    2026-01-08 18:56:54 transformers.image_processing_base: Image processor Qwen2VLImageProcessorFast {
   "crop_size": null,
   "data_format": "channels_first",
   "default_to_square": true,
@@ -350,17 +350,17 @@ INFO    2026-01-07 21:03:32 transformers.image_processing_base: Image processor 
   "temporal_patch_size": 2
 }
 
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file vocab.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/vocab.json
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file merges.txt from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/merges.txt
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file tokenizer.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/tokenizer.json
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file added_tokens.json from cache at None
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file special_tokens_map.json from cache at None
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file tokenizer_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/tokenizer_config.json
-INFO    2026-01-07 21:03:32 transformers.tokenization_utils_base: loading file chat_template.jinja from cache at None
-INFO    2026-01-07 21:03:40 transformers.tokenization_utils_base: Special tokens have been added in the vocabulary, make sure the associated word embeddings are fine-tuned or trained.
-WARNING 2026-01-07 21:03:40 transformers.video_processing_utils: You have video processor config saved in `preprocessor.json` file which is deprecated. Video processor configs should be saved in their own `video_preprocessor.json` file. You can rename the file or load and save the processor back which renames it automatically. Loading from `preprocessor.json` will be removed in v5.0.
-INFO    2026-01-07 21:03:40 transformers.video_processing_utils: loading configuration file preprocessor_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/preprocessor_config.json
-INFO    2026-01-07 21:03:40 transformers.video_processing_utils: Video processor Qwen2VLVideoProcessor {
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file vocab.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/vocab.json
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file merges.txt from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/merges.txt
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file tokenizer.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/tokenizer.json
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file added_tokens.json from cache at None
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file special_tokens_map.json from cache at None
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file tokenizer_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/tokenizer_config.json
+INFO    2026-01-08 18:56:54 transformers.tokenization_utils_base: loading file chat_template.jinja from cache at None
+INFO    2026-01-08 18:57:00 transformers.tokenization_utils_base: Special tokens have been added in the vocabulary, make sure the associated word embeddings are fine-tuned or trained.
+WARNING 2026-01-08 18:57:00 transformers.video_processing_utils: You have video processor config saved in `preprocessor.json` file which is deprecated. Video processor configs should be saved in their own `video_preprocessor.json` file. You can rename the file or load and save the processor back which renames it automatically. Loading from `preprocessor.json` will be removed in v5.0.
+INFO    2026-01-08 18:57:00 transformers.video_processing_utils: loading configuration file preprocessor_config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--Qwen--Qwen2.5-VL-7B-Instruct/snapshots/cc594898137f460bfe9f0759e9844b3ce807cfb5/preprocessor_config.json
+INFO    2026-01-08 18:57:00 transformers.video_processing_utils: Video processor Qwen2VLVideoProcessor {
   "crop_size": null,
   "data_format": "channels_first",
   "default_to_square": true,
@@ -404,7 +404,7 @@ INFO    2026-01-07 21:03:40 transformers.video_processing_utils: Video processor
   "video_processor_type": "Qwen2VLVideoProcessor"
 }
 
-INFO    2026-01-07 21:03:40 transformers.processing_utils: Processor Qwen2_5_VLProcessor:
+INFO    2026-01-08 18:57:00 transformers.processing_utils: Processor Qwen2_5_VLProcessor:
 - image_processor: Qwen2VLImageProcessorFast {
   "crop_size": null,
   "data_format": "channels_first",
@@ -517,31 +517,31 @@ INFO    2026-01-07 21:03:40 transformers.processing_utils: Processor Qwen2_5_VLP
   "processor_class": "Qwen2_5_VLProcessor"
 }
 
-INFO    2026-01-07 21:03:40 src.trainer.train: Filtering camera keys to load: ['images_dict.head.rgb', 'images_dict.left.rgb', 'images_dict.right.rgb']
-INFO    2026-01-07 21:03:40 src.datasets.dataset: Using seed 42 for dataset train/eval split
-INFO    2026-01-07 21:03:40 src.datasets.dataset: [data set 0]: root path examples/data/lerobot_so3_data_30hz
-INFO    2026-01-07 21:03:40 src.datasets.dataset: [data set 0]: total episode num: 5
-INFO    2026-01-07 21:03:40 src.datasets.dataset: [data set 0]: train episodes: 4, eval episodes: 1
-INFO    2026-01-07 21:03:40 src.datasets.dataset: [data set 0]: eval episode ids: [3]
-INFO    2026-01-07 21:03:40 src.datasets.dataset: Creating MultiLeRobotDataset for astribot with 1 sub-datasets...
-INFO    2026-01-07 21:03:43 src.datasets.dataset: Finished creating MultiLeRobotDataset for astribot
-INFO    2026-01-07 21:03:43 src.datasets.dataset: astribot lerobot dataset total frames num: 2362
-INFO    2026-01-07 21:03:43 src.trainer.train: Output dir: examples/checkpoints/rdt2vq/example_rdt2vq
-INFO    2026-01-07 21:03:43 src.trainer.train: dataset.num_frames=2362 (2K)
-INFO    2026-01-07 21:03:43 src.trainer.train: dataset.num_episodes=4 (4)
-INFO    2026-01-07 21:04:13 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpglth_1_n/test.c -o /tmp/tmpglth_1_n/test.o
-INFO    2026-01-07 21:04:13 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpglth_1_n/test.o -laio -o /tmp/tmpglth_1_n/a.out
-INFO    2026-01-07 21:04:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmp0t75r2n6/test.c -o /tmp/tmp0t75r2n6/test.o
-INFO    2026-01-07 21:04:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmp0t75r2n6/test.o -L/usr/local/cuda-12.4 -L/usr/local/cuda-12.4/lib64 -lcufile -o /tmp/tmp0t75r2n6/a.out
-INFO    2026-01-07 21:04:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmp9y4n0at5/test.c -o /tmp/tmp9y4n0at5/test.o
-INFO    2026-01-07 21:04:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmp9y4n0at5/test.o -laio -o /tmp/tmp9y4n0at5/a.out
-INFO    2026-01-07 21:04:17 transformers.trainer: max_steps is given, it will override any value given in num_train_epochs
-INFO    2026-01-07 21:04:17 transformers.trainer: Using auto half precision backend
-INFO    2026-01-07 21:04:17 transformers.trainer: ***** Running training *****
-INFO    2026-01-07 21:04:17 transformers.trainer:   Num examples = 2,362
-INFO    2026-01-07 21:04:17 transformers.trainer:   Num Epochs = 9
-INFO    2026-01-07 21:04:17 transformers.trainer:   Instantaneous batch size per device = 1
-INFO    2026-01-07 21:04:17 transformers.trainer:   Total train batch size (w. parallel, distributed & accumulation) = 1
-INFO    2026-01-07 21:04:17 transformers.trainer:   Gradient Accumulation steps = 1
-INFO    2026-01-07 21:04:17 transformers.trainer:   Total optimization steps = 20,000
-INFO    2026-01-07 21:04:17 transformers.trainer:   Number of trainable parameters = 8,292,166,656
+INFO    2026-01-08 18:57:00 src.trainer.train: Filtering camera keys to load: ['images_dict.head.rgb', 'images_dict.left.rgb', 'images_dict.right.rgb']
+INFO    2026-01-08 18:57:00 src.datasets.dataset: Using seed 42 for dataset train/eval split
+INFO    2026-01-08 18:57:01 src.datasets.dataset: [data set 0]: root path examples/data/lerobot_so3_data_30hz
+INFO    2026-01-08 18:57:01 src.datasets.dataset: [data set 0]: total episode num: 5
+INFO    2026-01-08 18:57:01 src.datasets.dataset: [data set 0]: train episodes: 4, eval episodes: 1
+INFO    2026-01-08 18:57:01 src.datasets.dataset: [data set 0]: eval episode ids: [3]
+INFO    2026-01-08 18:57:01 src.datasets.dataset: Creating MultiLeRobotDataset for astribot with 1 sub-datasets...
+INFO    2026-01-08 18:57:03 src.datasets.dataset: Finished creating MultiLeRobotDataset for astribot
+INFO    2026-01-08 18:57:03 src.datasets.dataset: astribot lerobot dataset total frames num: 2362
+INFO    2026-01-08 18:57:04 src.trainer.train: Output dir: examples/checkpoints/rdt2vq/example_rdt2vq
+INFO    2026-01-08 18:57:04 src.trainer.train: dataset.num_frames=2362 (2K)
+INFO    2026-01-08 18:57:04 src.trainer.train: dataset.num_episodes=4 (4)
+INFO    2026-01-08 18:57:18 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpq6lnm8b8/test.c -o /tmp/tmpq6lnm8b8/test.o
+INFO    2026-01-08 18:57:18 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpq6lnm8b8/test.o -laio -o /tmp/tmpq6lnm8b8/a.out
+INFO    2026-01-08 18:57:19 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmp81gfg18d/test.c -o /tmp/tmp81gfg18d/test.o
+INFO    2026-01-08 18:57:19 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmp81gfg18d/test.o -L/usr/local/cuda-12.4 -L/usr/local/cuda-12.4/lib64 -lcufile -o /tmp/tmp81gfg18d/a.out
+INFO    2026-01-08 18:57:19 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpcefj9pk9/test.c -o /tmp/tmpcefj9pk9/test.o
+INFO    2026-01-08 18:57:19 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpcefj9pk9/test.o -laio -o /tmp/tmpcefj9pk9/a.out
+INFO    2026-01-08 18:57:21 transformers.trainer: max_steps is given, it will override any value given in num_train_epochs
+INFO    2026-01-08 18:57:21 transformers.trainer: Using auto half precision backend
+INFO    2026-01-08 18:57:22 transformers.trainer: ***** Running training *****
+INFO    2026-01-08 18:57:22 transformers.trainer:   Num examples = 2,362
+INFO    2026-01-08 18:57:22 transformers.trainer:   Num Epochs = 9
+INFO    2026-01-08 18:57:22 transformers.trainer:   Instantaneous batch size per device = 1
+INFO    2026-01-08 18:57:22 transformers.trainer:   Total train batch size (w. parallel, distributed & accumulation) = 1
+INFO    2026-01-08 18:57:22 transformers.trainer:   Gradient Accumulation steps = 1
+INFO    2026-01-08 18:57:22 transformers.trainer:   Total optimization steps = 20,000
+INFO    2026-01-08 18:57:22 transformers.trainer:   Number of trainable parameters = 8,292,166,656

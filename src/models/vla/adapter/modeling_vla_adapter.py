@@ -1347,6 +1347,7 @@ class VlaAdapterModel(PreTrainedModel):
         attention_mask: Optional[torch.Tensor] = None,
         pixel_values: Optional[torch.FloatTensor] = None,
         proprio=None,
+        **kwargs,
     ):
 
         # Create fake labels tensor (needed for action mask)

@@ -73,11 +73,13 @@ class Policy(BasePolicy):
         warm_up_model: bool = False,
         seed: int = 0,
         cfg_beta: float = 1.0,
+        denoise_num_steps: int = 10,
         metadata: dict[str, Any] | None = None,
     ):
         self._model = model
         self._processor = processor
         self._cfg_beta = cfg_beta
+        self._denoise_num_steps = denoise_num_steps
         self._metadata = metadata or {}
         self._device = next(model.parameters()).device
         model.eval()
@@ -101,6 +103,7 @@ class Policy(BasePolicy):
         obs = (self._processor.input_transforms(obs),)
         batched_inputs = self._processor(obs).data
         batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
+        batched_inputs["denoise_num_steps"] = self._denoise_num_steps
         batched_inputs = self.move_to_device(batched_inputs)
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
@@ -111,6 +114,7 @@ class Policy(BasePolicy):
 
     def infer_batch(self, obs, raw_state, dataset_name: str):
         batched_inputs = self.move_to_device(obs.data)
+        batched_inputs["denoise_num_steps"] = self._denoise_num_steps
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)
@@ -141,6 +145,7 @@ def create_trained_policy(
     key_mapping: dict[str, Any] | None = None,
     warm_up_model: bool = False,
     cfg_beta: float = 1.0,
+    denoise_num_steps: int = 10,
     metadata: dict[str, Any] | None = None,
 ):
     module_logger.info("Loading model...")
@@ -211,5 +216,6 @@ def create_trained_policy(
         processor,
         warm_up_model=warm_up_model,
         cfg_beta=cfg_beta,
+        denoise_num_steps=denoise_num_steps,
         metadata=metadata,
     )

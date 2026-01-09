@@ -1,6 +1,6 @@
 ### Model Arguments:
 model_name_or_path: "rdt2vq"
-attn_implementation: "flash_attention_2"
+attn_implementation: "flash_attention_2"  # flash_attention_2 requires bfloat16 automatically
 
 model_kwargs:
   quad_end_token_id: 151651

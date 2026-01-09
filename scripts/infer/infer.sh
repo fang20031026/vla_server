@@ -6,6 +6,7 @@ JOB_NAME=example_pi0
 MODEL_DIR=checkpoint-100
 DATASET_NAME=astribot
 CFG_BETA=1.5
+DENOISE_NUM_STEPS=10
 PORT=8000
 ATTN_IMPLEMENTATION=eager
 TORCH_DTYPE=bfloat16
@@ -28,4 +29,5 @@ python src/serving/serve_policy.py \
     --torch_dtype="${TORCH_DTYPE}" \
     --dataset_name="${DATASET_NAME}" \
     --cfg_beta=${CFG_BETA} \
+    --denoise_num_steps=${DENOISE_NUM_STEPS} \
     --server_type="${SERVER_TYPE}"

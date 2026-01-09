@@ -1,0 +1,223 @@
+INFO    2026-01-08 17:35:45 root: Logs will be saved to examples/checkpoints/pi0small/example_pi0small/training.log
+INFO    2026-01-08 17:35:45 __main__: exp_name: example_pi0small
+INFO    2026-01-08 17:35:45 __main__: output_dir: examples/checkpoints/pi0small/example_pi0small
+INFO    2026-01-08 17:35:45 transformers.training_args: PyTorch: setting up devices
+INFO    2026-01-08 17:35:48 transformers.modeling_utils: Instantiating Pi0SmallModel model under default dtype torch.bfloat16.
+INFO    2026-01-08 17:35:50 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056/config.json
+INFO    2026-01-08 17:35:50 transformers.configuration_utils: Model config Dinov2Config {
+  "apply_layernorm": true,
+  "architectures": [
+    "Dinov2Model"
+  ],
+  "attention_probs_dropout_prob": 0.0,
+  "drop_path_rate": 0.0,
+  "hidden_act": "gelu",
+  "hidden_dropout_prob": 0.0,
+  "hidden_size": 384,
+  "image_size": 518,
+  "initializer_range": 0.02,
+  "layer_norm_eps": 1e-06,
+  "layerscale_value": 1.0,
+  "mlp_ratio": 4,
+  "model_type": "dinov2",
+  "num_attention_heads": 6,
+  "num_channels": 3,
+  "num_hidden_layers": 12,
+  "out_features": [
+    "stage12"
+  ],
+  "out_indices": [
+    12
+  ],
+  "patch_size": 14,
+  "qkv_bias": true,
+  "reshape_hidden_states": true,
+  "stage_names": [
+    "stem",
+    "stage1",
+    "stage2",
+    "stage3",
+    "stage4",
+    "stage5",
+    "stage6",
+    "stage7",
+    "stage8",
+    "stage9",
+    "stage10",
+    "stage11",
+    "stage12"
+  ],
+  "torch_dtype": "float32",
+  "transformers_version": "4.53.2",
+  "use_mask_token": true,
+  "use_swiglu_ffn": false
+}
+
+INFO    2026-01-08 17:35:50 transformers.modeling_utils: loading weights file model.safetensors from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors
+INFO    2026-01-08 17:35:51 transformers.modeling_utils: All model checkpoint weights were used when initializing Dinov2Model.
+
+INFO    2026-01-08 17:35:51 transformers.modeling_utils: All the weights of Dinov2Model were initialized from the model checkpoint at facebook/dinov2-small.
+If your task is similar to the task the model of the checkpoint was trained on, you can already use Dinov2Model for predictions without further training.
+INFO    2026-01-08 17:35:51 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056/config.json
+INFO    2026-01-08 17:35:51 transformers.configuration_utils: Model config Dinov2Config {
+  "apply_layernorm": true,
+  "architectures": [
+    "Dinov2Model"
+  ],
+  "attention_probs_dropout_prob": 0.0,
+  "drop_path_rate": 0.0,
+  "hidden_act": "gelu",
+  "hidden_dropout_prob": 0.0,
+  "hidden_size": 384,
+  "image_size": 518,
+  "initializer_range": 0.02,
+  "layer_norm_eps": 1e-06,
+  "layerscale_value": 1.0,
+  "mlp_ratio": 4,
+  "model_type": "dinov2",
+  "num_attention_heads": 6,
+  "num_channels": 3,
+  "num_hidden_layers": 12,
+  "out_features": [
+    "stage12"
+  ],
+  "out_indices": [
+    12
+  ],
+  "patch_size": 14,
+  "qkv_bias": true,
+  "reshape_hidden_states": true,
+  "stage_names": [
+    "stem",
+    "stage1",
+    "stage2",
+    "stage3",
+    "stage4",
+    "stage5",
+    "stage6",
+    "stage7",
+    "stage8",
+    "stage9",
+    "stage10",
+    "stage11",
+    "stage12"
+  ],
+  "torch_dtype": "float32",
+  "transformers_version": "4.53.2",
+  "use_mask_token": true,
+  "use_swiglu_ffn": false
+}
+
+INFO    2026-01-08 17:35:51 transformers.modeling_utils: loading weights file model.safetensors from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors
+INFO    2026-01-08 17:35:52 transformers.modeling_utils: All model checkpoint weights were used when initializing Dinov2Model.
+
+INFO    2026-01-08 17:35:52 transformers.modeling_utils: All the weights of Dinov2Model were initialized from the model checkpoint at facebook/dinov2-small.
+If your task is similar to the task the model of the checkpoint was trained on, you can already use Dinov2Model for predictions without further training.
+INFO    2026-01-08 17:35:53 transformers.configuration_utils: loading configuration file config.json from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056/config.json
+INFO    2026-01-08 17:35:53 transformers.configuration_utils: Model config Dinov2Config {
+  "apply_layernorm": true,
+  "architectures": [
+    "Dinov2Model"
+  ],
+  "attention_probs_dropout_prob": 0.0,
+  "drop_path_rate": 0.0,
+  "hidden_act": "gelu",
+  "hidden_dropout_prob": 0.0,
+  "hidden_size": 384,
+  "image_size": 518,
+  "initializer_range": 0.02,
+  "layer_norm_eps": 1e-06,
+  "layerscale_value": 1.0,
+  "mlp_ratio": 4,
+  "model_type": "dinov2",
+  "num_attention_heads": 6,
+  "num_channels": 3,
+  "num_hidden_layers": 12,
+  "out_features": [
+    "stage12"
+  ],
+  "out_indices": [
+    12
+  ],
+  "patch_size": 14,
+  "qkv_bias": true,
+  "reshape_hidden_states": true,
+  "stage_names": [
+    "stem",
+    "stage1",
+    "stage2",
+    "stage3",
+    "stage4",
+    "stage5",
+    "stage6",
+    "stage7",
+    "stage8",
+    "stage9",
+    "stage10",
+    "stage11",
+    "stage12"
+  ],
+  "torch_dtype": "float32",
+  "transformers_version": "4.53.2",
+  "use_mask_token": true,
+  "use_swiglu_ffn": false
+}
+
+INFO    2026-01-08 17:35:53 transformers.modeling_utils: loading weights file model.safetensors from cache at /kpfs-regular/xavier/.cache/huggingface/hub/models--facebook--dinov2-small/snapshots/ed25f3a31f01632728cabb09d1542f84ab7b0056/model.safetensors
+INFO    2026-01-08 17:35:53 transformers.modeling_utils: All model checkpoint weights were used when initializing Dinov2Model.
+
+INFO    2026-01-08 17:35:53 transformers.modeling_utils: All the weights of Dinov2Model were initialized from the model checkpoint at facebook/dinov2-small.
+If your task is similar to the task the model of the checkpoint was trained on, you can already use Dinov2Model for predictions without further training.
+INFO    2026-01-08 17:36:08 src.trainer.train: Created model from config and training from scratch
+INFO    2026-01-08 17:36:08 src.trainer.train: Creating processor from pi0_small
+WARNING 2026-01-08 17:36:08 src.trainer.train: AutoProcessor.from_pretrained failed for pi0_small (pi0_small is not a local folder and is not a valid model identifier listed on 'https://huggingface.co/models'
+If this is a private repository, make sure to pass a token having permission to this repo either by logging in with `huggingface-cli login` or by passing `token=<your_token>`); falling back to built-in processor
+INFO    2026-01-08 17:36:08 src.trainer.train: Filtering camera keys to load: ['images_dict.head.rgb', 'images_dict.left.rgb', 'images_dict.right.rgb']
+INFO    2026-01-08 17:36:08 src.datasets.dataset: Using seed 42 for dataset train/eval split
+INFO    2026-01-08 17:36:09 src.datasets.dataset: [data set 0]: root path examples/data/lerobot_so3_data_30hz
+INFO    2026-01-08 17:36:09 src.datasets.dataset: [data set 0]: total episode num: 5
+INFO    2026-01-08 17:36:09 src.datasets.dataset: [data set 0]: train episodes: 4, eval episodes: 1
+INFO    2026-01-08 17:36:09 src.datasets.dataset: [data set 0]: eval episode ids: [3]
+INFO    2026-01-08 17:36:09 src.datasets.dataset: Creating MultiLeRobotDataset for astribot with 1 sub-datasets...
+INFO    2026-01-08 17:36:10 src.datasets.dataset: Finished creating MultiLeRobotDataset for astribot
+INFO    2026-01-08 17:36:10 src.datasets.dataset: astribot lerobot dataset total frames num: 2362
+INFO    2026-01-08 17:36:11 src.trainer.train: Output dir: examples/checkpoints/pi0small/example_pi0small
+INFO    2026-01-08 17:36:11 src.trainer.train: dataset.num_frames=2362 (2K)
+INFO    2026-01-08 17:36:11 src.trainer.train: dataset.num_episodes=4 (4)
+INFO    2026-01-08 17:36:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmpmgc_vsyz/test.c -o /tmp/tmpmgc_vsyz/test.o
+INFO    2026-01-08 17:36:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmpmgc_vsyz/test.o -laio -o /tmp/tmpmgc_vsyz/a.out
+INFO    2026-01-08 17:36:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmp6n6k3_lx/test.c -o /tmp/tmp6n6k3_lx/test.o
+INFO    2026-01-08 17:36:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmp6n6k3_lx/test.o -L/usr/local/cuda-12.4 -L/usr/local/cuda-12.4/lib64 -lcufile -o /tmp/tmp6n6k3_lx/a.out
+INFO    2026-01-08 17:36:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat -DNDEBUG -fwrapv -O2 -Wall -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -O2 -isystem /kpfs-regular/xavier/miniconda3/envs/robot_learning/include -fPIC -c /tmp/tmp2057gs7f/test.c -o /tmp/tmp2057gs7f/test.o
+INFO    2026-01-08 17:36:14 root: gcc -pthread -B /kpfs-regular/xavier/miniconda3/envs/robot_learning/compiler_compat /tmp/tmp2057gs7f/test.o -laio -o /tmp/tmp2057gs7f/a.out
+INFO    2026-01-08 17:36:16 transformers.trainer: max_steps is given, it will override any value given in num_train_epochs
+INFO    2026-01-08 17:36:16 transformers.trainer: Using auto half precision backend
+INFO    2026-01-08 17:36:16 transformers.trainer: ***** Running training *****
+INFO    2026-01-08 17:36:16 transformers.trainer:   Num examples = 2,362
+INFO    2026-01-08 17:36:16 transformers.trainer:   Num Epochs = 834
+INFO    2026-01-08 17:36:16 transformers.trainer:   Instantaneous batch size per device = 40
+INFO    2026-01-08 17:36:16 transformers.trainer:   Total train batch size (w. parallel, distributed & accumulation) = 40
+INFO    2026-01-08 17:36:16 transformers.trainer:   Gradient Accumulation steps = 1
+INFO    2026-01-08 17:36:16 transformers.trainer:   Total optimization steps = 50,000
+INFO    2026-01-08 17:36:16 transformers.trainer:   Number of trainable parameters = 146,947,616
+WARNING 2026-01-08 17:36:21 transformers.modeling_utils: Could not estimate the number of tokens of the input, floating-point operations will not be computed
+INFO    2026-01-08 17:36:23 transformers.progress: {"loss": "2.5829", "grad_norm": "2.5312", "learning_rate": "4.5000e-07", "epoch": "0.1700", "step": 10}
+INFO    2026-01-08 17:36:25 transformers.progress: {"loss": "2.6096", "grad_norm": "2.3125", "learning_rate": "9.5000e-07", "epoch": "0.3300", "step": 20}
+INFO    2026-01-08 17:36:26 transformers.progress: {"loss": "2.5067", "grad_norm": "2.4219", "learning_rate": "1.4500e-06", "epoch": "0.5000", "step": 30}
+INFO    2026-01-08 17:36:28 transformers.progress: {"loss": "2.5237", "grad_norm": "2.2969", "learning_rate": "1.9500e-06", "epoch": "0.6700", "step": 40}
+INFO    2026-01-08 17:36:30 transformers.progress: {"loss": "2.5083", "grad_norm": "2.4375", "learning_rate": "2.4500e-06", "epoch": "0.8300", "step": 50}
+INFO    2026-01-08 17:36:31 transformers.progress: {"loss": "2.4936", "grad_norm": "8.1250", "learning_rate": "2.9500e-06", "epoch": "1.0000", "step": 60}
+INFO    2026-01-08 17:36:40 transformers.progress: {"loss": "2.4499", "grad_norm": "2.1562", "learning_rate": "3.4500e-06", "epoch": "1.1700", "step": 70}
+INFO    2026-01-08 17:36:42 transformers.progress: {"loss": "2.4187", "grad_norm": "2.2344", "learning_rate": "3.9500e-06", "epoch": "1.3300", "step": 80}
+INFO    2026-01-08 17:36:43 transformers.progress: {"loss": "2.3986", "grad_norm": "2.2812", "learning_rate": "4.4500e-06", "epoch": "1.5000", "step": 90}
+INFO    2026-01-08 17:36:45 transformers.progress: {"loss": "2.3241", "grad_norm": "2.6250", "learning_rate": "4.9500e-06", "epoch": "1.6700", "step": 100}
+INFO    2026-01-08 17:36:45 transformers.trainer: 
+***** Running Evaluation *****
+INFO    2026-01-08 17:36:45 transformers.trainer:   Num examples = 545
+INFO    2026-01-08 17:36:45 transformers.trainer:   Batch size = 40
+INFO    2026-01-08 17:36:48 transformers.progress: {"eval_loss": "2.5227", "eval_runtime": "3.2832", "eval_samples_per_second": "165.9970", "eval_steps_per_second": "4.2640", "epoch": "1.6700", "step": 100}
+INFO    2026-01-08 17:36:50 transformers.progress: {"loss": "2.2596", "grad_norm": "2.7656", "learning_rate": "5.4500e-06", "epoch": "1.8300", "step": 110}
+INFO    2026-01-08 17:36:52 transformers.progress: {"loss": "2.2245", "grad_norm": "9.8125", "learning_rate": "5.9500e-06", "epoch": "2.0000", "step": 120}
+INFO    2026-01-08 17:36:59 transformers.progress: {"loss": "2.1688", "grad_norm": "2.5625", "learning_rate": "6.4500e-06", "epoch": "2.1700", "step": 130}
+INFO    2026-01-08 17:37:00 transformers.progress: {"loss": "2.1487", "grad_norm": "4.0312", "learning_rate": "6.9500e-06", "epoch": "2.3300", "step": 140}
+INFO    2026-01-08 17:37:02 transformers.progress: {"loss": "2.0426", "grad_norm": "2.8594", "learning_rate": "7.4500e-06", "epoch": "2.5000", "step": 150}
