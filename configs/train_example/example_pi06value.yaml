@@ -88,6 +88,9 @@ processor_kwargs:
   normalization_per_timestep: false # true if using per-timestep normalization stats for actions
   normalization_stats_share: true # true if using the same normalization stats for all datasets
   normalization_base_path: "examples/norm"  # path to normalization stats
+  # Default prompts per dataset (null: use original prompts from dataset)
+  default_prompts:
+    astribot: "Arrange the garment and fold it."  # example default prompt
   max_token_length: 500 # max length of the prompt tokens
 
 ### Dataset Arguments:

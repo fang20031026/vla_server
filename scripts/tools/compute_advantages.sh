@@ -2,18 +2,17 @@
 # Compute N-step advantages by running a value model over the dataset.
 #
 # Usage:
-#   bash scripts/tools/compute_advantages.sh -c <path> --checkpoint_dir <dir> [-n N] [-b N] [-w N]
+#   bash scripts/tools/compute_advantages.sh -c <path> -d <dir> [-n N] [-b N] [-w N]
 #
 # Options:
 #   -c, --config          Config file path (required)
-#       --checkpoint_dir  Checkpoint directory path (required)
+#   -d, --checkpoint_dir  Checkpoint directory path (required)
 #   -n, --n_step          N-step (default: 32)
 #   -b, --batch_size      Batch size (default: 64)
 #   -w, --num_workers     DataLoader workers (default: 32)
 #
-# Examples:
-#   bash scripts/tools/compute_advantages.sh -c configs/train_ksy/pi06value_fold_clothes_1225.yaml --checkpoint_dir /path/to/checkpoint-30000
-#   bash scripts/tools/compute_advantages.sh -c configs/train_ksy/pi06value_fold_clothes_1225.yaml --checkpoint_dir /path/to/checkpoint-30000 -n 16 -b 64 -w 32
+# Example:
+#   bash scripts/tools/compute_advantages.sh -c configs/train_example/example_pi0.yaml -d /path/to/checkpoint
 
 set -euo pipefail
 
@@ -30,7 +29,7 @@ NUM_WORKERS=32
 while [[ $# -gt 0 ]]; do
   case $1 in
     -c|--config)         CONFIG_PATH="$2"; shift 2 ;;
-    --checkpoint_dir)    CHECKPOINT_DIR="$2"; shift 2 ;;
+    -d|--checkpoint_dir) CHECKPOINT_DIR="$2"; shift 2 ;;
     -n|--n_step)         N_STEP="$2"; shift 2 ;;
     -b|--batch_size)     BATCH_SIZE="$2"; shift 2 ;;
     -w|--num_workers)    NUM_WORKERS="$2"; shift 2 ;;

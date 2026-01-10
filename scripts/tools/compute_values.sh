@@ -2,17 +2,16 @@
 # Compute per-frame value predictions and write them back to the dataset (key: value).
 #
 # Usage:
-#   bash scripts/tools/compute_values.sh -c <path> --checkpoint_dir <dir> [-b N] [-w N]
+#   bash scripts/tools/compute_values.sh -c <path> -d <dir> [-b N] [-w N]
 #
 # Options:
 #   -c, --config          Config file path (required)
-#       --checkpoint_dir  Checkpoint directory path (required)
+#   -d, --checkpoint_dir  Checkpoint directory path (required)
 #   -b, --batch_size      Batch size (default: 64)
 #   -w, --num_workers     DataLoader workers (default: 32)
 #
-# Examples:
-#   bash scripts/tools/compute_values.sh -c configs/train_ksy/pi06value_fold_clothes_1229.yaml --checkpoint_dir /path/to/checkpoint-40000
-#   bash scripts/tools/compute_values.sh -c configs/train_ksy/pi06value_fold_clothes_1229.yaml --checkpoint_dir /path/to/checkpoint-40000 -b 64 -w 32
+# Example:
+#   bash scripts/tools/compute_values.sh -c configs/train_example/example_pi0.yaml -d /path/to/checkpoint
 
 set -euo pipefail
 
@@ -28,7 +27,7 @@ NUM_WORKERS=32
 while [[ $# -gt 0 ]]; do
   case $1 in
     -c|--config)         CONFIG_PATH="$2"; shift 2 ;;
-    --checkpoint_dir)    CHECKPOINT_DIR="$2"; shift 2 ;;
+    -d|--checkpoint_dir) CHECKPOINT_DIR="$2"; shift 2 ;;
     -b|--batch_size)     BATCH_SIZE="$2"; shift 2 ;;
     -w|--num_workers)    NUM_WORKERS="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;

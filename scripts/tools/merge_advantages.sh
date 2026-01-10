@@ -9,9 +9,8 @@
 #   -c, --config      Config file path (required)
 #   -o, --output_dir  Output directory (optional)
 #
-# Examples:
-#   bash scripts/tools/merge_advantages.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml
-#   bash scripts/tools/merge_advantages.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml -o /tmp/adv_stats
+# Example:
+#   bash scripts/tools/merge_advantages.sh -c configs/train_example/example_pi0.yaml
 
 set -euo pipefail
 

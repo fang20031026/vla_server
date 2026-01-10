@@ -11,10 +11,8 @@
 #   -f, --fps              FPS (default: 10)
 #   -e, --episode_indices  Comma-separated episode indices (optional, overrides num_trajectories)
 #
-# Examples:
-#   bash scripts/tools/visualize_advantage.sh -c configs/train_ksy/pi06value_base.yaml
-#   bash scripts/tools/visualize_advantage.sh -c configs/train_ksy/pi06value_base.yaml -o ./my_videos -n 10
-#   bash scripts/tools/visualize_advantage.sh -c configs/train_ksy/pi06value_base.yaml -o ./my_videos -e 0,5,10,15
+# Example:
+#   bash scripts/tools/visualize_advantage.sh -c configs/train_example/example_pi0.yaml
 
 set -euo pipefail
 

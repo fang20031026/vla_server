@@ -2,25 +2,17 @@
 # Create low-resolution video copies for faster data loading.
 #
 # Usage:
-#   bash scripts/tools/create_low_res_videos.sh -c <path> [-H N] [-W N] [--workers N] [--ffmpeg_threads N]
+#   bash scripts/tools/create_low_res_videos.sh -c <path> [-H N] [-W N] [-w N] [-t N]
 #
 # Options:
 #   -c, --config         Config file path (required)
 #   -H, --height         Target height (default: 224)
 #   -W, --width          Target width (default: 224)
-#       --workers        Parallel workers (default: auto)
-#       --ffmpeg_threads Threads per ffmpeg process (default: 2)
+#   -w, --workers        Parallel workers (default: auto)
+#   -t, --ffmpeg_threads Threads per ffmpeg process (default: 2)
 #
-# Examples:
-#   # Basic usage with defaults (224x224, auto workers, 2 threads/worker)
-#   bash scripts/tools/create_low_res_videos.sh -c configs/train_ksy/example_pi0.yaml
-#
-#   # Custom resolution
-#   bash scripts/tools/create_low_res_videos.sh -c configs/train_ksy/example_pi0.yaml -H 256 -W 256
-#
-#   # Custom resolution and parallel settings
-#   bash scripts/tools/create_low_res_videos.sh -c configs/train_ksy/example_pi0.yaml --workers 8 --ffmpeg_threads 4
-#   # This will use: 8 workers × 4 threads = 32 total threads
+# Example:
+#   bash scripts/tools/create_low_res_videos.sh -c configs/train_example/example_pi0.yaml
 
 set -euo pipefail
 
@@ -39,8 +31,8 @@ while [[ $# -gt 0 ]]; do
     -c|--config)        CONFIG_PATH="$2"; shift 2 ;;
     -H|--height)        HEIGHT="$2"; shift 2 ;;
     -W|--width)         WIDTH="$2"; shift 2 ;;
-    --workers)          WORKERS="$2"; shift 2 ;;
-    --ffmpeg_threads)   FFMPEG_THREADS="$2"; shift 2 ;;
+    -w|--workers)       WORKERS="$2"; shift 2 ;;
+    -t|--ffmpeg_threads) FFMPEG_THREADS="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done

@@ -41,6 +41,7 @@ class Pi05StarProcessor(ProcessorMixin, BaseProcessor):
         normalization_stats_share: bool = True,
         advantage_threshold_ratio: Optional[Dict[str, int]] = None,
         advantage_dropout: float = 0.3,
+        default_prompts: Optional[Dict[str, str]] = None,
         max_token_length: int = 200,
         tokenizer: Optional[GemmaTokenizer] = None,
         phase: Literal["train", "eval"] = "train",
@@ -81,6 +82,9 @@ class Pi05StarProcessor(ProcessorMixin, BaseProcessor):
             advantage_threshold_ratio=self.advantage_threshold_ratio,
         )
 
+        # Default prompts configuration
+        self.default_prompts = default_prompts
+
         # Text tokenization
         self.max_token_length = max_token_length
         if tokenizer is None:
@@ -118,6 +122,7 @@ class Pi05StarProcessor(ProcessorMixin, BaseProcessor):
             "normalization_stats_share": self.normalization_stats_share,
             "advantage_threshold_ratio": self.advantage_threshold_ratio,
             "advantage_dropout": self.advantage_dropout,
+            "default_prompts": self.default_prompts,
             "max_token_length": self.max_token_length,
         }
 
@@ -287,15 +292,23 @@ class Pi05StarProcessor(ProcessorMixin, BaseProcessor):
             phase=self.phase,
         )
 
-        return self.compose_transforms(
-            [
-                image_transform,
-                select_pad_transform,
-                action_mode_transform,
-                normalize_transform,
-                advantage_transform,
-            ]
-        )
+        transforms_list = [
+            image_transform,
+            select_pad_transform,
+            action_mode_transform,
+            normalize_transform,
+            advantage_transform,
+        ]
+
+        # Add default prompt transform if configured
+        if self.default_prompts is not None:
+            default_prompt_transform = self.create_default_prompt_transform(
+                default_prompts=self.default_prompts,
+                prompt_key=self.key_mapping.get("prompt", "prompt"),
+            )
+            transforms_list.append(default_prompt_transform)
+
+        return self.compose_transforms(transforms_list)
 
     def build_output_transforms(self) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
         """Build the output transform pipeline (unnorm → restore delta → remove padding)."""

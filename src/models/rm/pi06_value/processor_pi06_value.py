@@ -54,6 +54,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
         normalization_per_timestep: bool = False,
         normalization_base_path: Optional[str] = None,
         normalization_stats_share: bool = True,
+        default_prompts: Optional[Dict[str, str]] = None,
         max_token_length: int = 200,
         vl_processor: Optional[ProcessorMixin] = None,
         phase: Literal["train", "eval"] = "train",
@@ -87,6 +88,9 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
             self.normalization_mode,
             self.normalization_base_path,
         )
+
+        # Default prompts configuration
+        self.default_prompts = default_prompts
 
         # Preload episode_length max values for efficient lookup
         self._episode_length_max_cache = {
@@ -138,6 +142,7 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
             "normalization_per_timestep": self.normalization_per_timestep,
             "normalization_base_path": self.normalization_base_path,
             "normalization_stats_share": self.normalization_stats_share,
+            "default_prompts": self.default_prompts,
             "max_token_length": self.max_token_length,
         }
 
@@ -299,6 +304,14 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
                 normalize_transform,
             ])
 
+        # Add default prompt transform if configured
+        if self.default_prompts is not None:
+            default_prompt_transform = self.create_default_prompt_transform(
+                default_prompts=self.default_prompts,
+                prompt_key=self.key_mapping.get("prompt", "prompt"),
+            )
+            transforms.append(default_prompt_transform)
+
         return self.compose_transforms(transforms)
 
     def build_eval_transforms(self) -> Callable:
@@ -344,6 +357,14 @@ class Pi06ValueProcessor(ProcessorMixin, BaseProcessor):
                 action_mode_transform,
                 normalize_transform,
             ])
+
+        # Add default prompt transform if configured
+        if self.default_prompts is not None:
+            default_prompt_transform = self.create_default_prompt_transform(
+                default_prompts=self.default_prompts,
+                prompt_key=self.key_mapping.get("prompt", "prompt"),
+            )
+            transforms.append(default_prompt_transform)
 
         return self.compose_transforms(transforms)
 

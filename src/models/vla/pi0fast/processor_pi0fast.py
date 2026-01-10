@@ -58,6 +58,7 @@ class Pi0FastProcessor(ProcessorMixin, BaseProcessor):
         normalization_per_timestep: bool = False,
         normalization_base_path: Optional[str] = None,
         normalization_stats_share: bool = True,
+        default_prompts: Optional[Dict[str, str]] = None,
         max_token_length: int = 200,
         action_tokenizer_name: str = "physical-intelligence/fast",
         tokenizer: Optional[GemmaTokenizer] = None,
@@ -89,6 +90,9 @@ class Pi0FastProcessor(ProcessorMixin, BaseProcessor):
             self.normalization_mode,
             self.normalization_base_path,
         )
+
+        # Default prompts configuration
+        self.default_prompts = default_prompts
 
         # Text tokenization
         self.max_token_length = max_token_length
@@ -144,6 +148,7 @@ class Pi0FastProcessor(ProcessorMixin, BaseProcessor):
             "normalization_per_timestep": self.normalization_per_timestep,
             "normalization_base_path": self.normalization_base_path,
             "normalization_stats_share": self.normalization_stats_share,
+            "default_prompts": self.default_prompts,
             "max_token_length": self.max_token_length,
             "action_tokenizer_name": self.action_tokenizer_name,
         }
@@ -277,13 +282,21 @@ class Pi0FastProcessor(ProcessorMixin, BaseProcessor):
             mode=self.normalization_mode,
         )
 
-        return self.compose_transforms(
-            [
-                image_transform,
-                select_pad_transform,
-                normalize_transform,
-            ]
-        )
+        transforms_list = [
+            image_transform,
+            select_pad_transform,
+            normalize_transform,
+        ]
+
+        # Add default prompt transform if configured
+        if self.default_prompts is not None:
+            default_prompt_transform = self.create_default_prompt_transform(
+                default_prompts=self.default_prompts,
+                prompt_key=self.key_mapping.get("prompt", "prompt"),
+            )
+            transforms_list.append(default_prompt_transform)
+
+        return self.compose_transforms(transforms_list)
 
     def build_output_transforms(self) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
         """Build the output transform pipeline (unnorm → restore delta → remove padding)."""

@@ -2,17 +2,17 @@
 # Split a LeRobot dataset into multiple datasets by episode id boundaries.
 #
 # Usage:
-#   bash scripts/tools/split_lerobot_dataset.sh -i <dir> -o <dir> -s <ids> [--root_dir DIR] [--repo_id ID] [--chunk_size N] [--max_workers N] [--output_name_prefix NAME]
+#   bash scripts/tools/split_lerobot_dataset.sh -i <dir> -o <dir> -s <ids> [-r DIR] [-R ID] [-C N] [-w N] [-P NAME]
 #
 # Options:
 #   -i, --input_dir          Input dataset directory (required)
 #   -o, --output_root_dir    Output root directory (required)
 #   -s, --split_episode_ids  Comma-separated split points (required)
-#       --root_dir           Prefix for relative paths
-#       --repo_id            Append repo_id to input_dir and pass through
-#       --chunk_size         Chunk size (optional)
-#       --max_workers        Max workers (default: 16)
-#       --output_name_prefix Output name prefix (optional)
+#   -r, --root_dir           Prefix for relative paths
+#   -R, --repo_id            Append repo_id to input_dir and pass through
+#   -C, --chunk_size         Chunk size (optional)
+#   -w, --max_workers        Max workers (default: 16)
+#   -P, --output_name_prefix Output name prefix (optional)
 #
 # Example:
 #   bash scripts/tools/split_lerobot_dataset.sh -i Fold_clothes_Right -o Fold_clothes_Right_splits -s 300,600,900 --root_dir /data/lerobot --repo_id lerobot_so3_data_30hz
@@ -33,11 +33,11 @@ while [[ $# -gt 0 ]]; do
     -i|--input_dir)          INPUT_DIR="$2"; shift 2 ;;
     -o|--output_root_dir)    OUTPUT_ROOT_DIR="$2"; shift 2 ;;
     -s|--split_episode_ids)  SPLIT_EPISODE_IDS="$2"; shift 2 ;;
-    --root_dir)              ROOT_DIR="$2"; shift 2 ;;
-    --repo_id)               REPO_ID="$2"; shift 2 ;;
-    --chunk_size)            CHUNK_SIZE="$2"; shift 2 ;;
-    --max_workers)           MAX_WORKERS="$2"; shift 2 ;;
-    --output_name_prefix)    OUTPUT_NAME_PREFIX="$2"; shift 2 ;;
+    -r|--root_dir)           ROOT_DIR="$2"; shift 2 ;;
+    -R|--repo_id)            REPO_ID="$2"; shift 2 ;;
+    -C|--chunk_size)         CHUNK_SIZE="$2"; shift 2 ;;
+    -w|--max_workers)        MAX_WORKERS="$2"; shift 2 ;;
+    -P|--output_name_prefix) OUTPUT_NAME_PREFIX="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done

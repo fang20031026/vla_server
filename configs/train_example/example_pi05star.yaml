@@ -95,6 +95,9 @@ processor_kwargs:
   advantage_threshold_ratio:
     astribot: 60  # top 40% of action samples are positive advantage
   advantage_dropout: 0.3  # dropout for advantage weighted regression
+  # Default prompts per dataset (null: use original prompts from dataset)
+  default_prompts:
+    astribot: "Arrange the garment and fold it."  # example default prompt
   max_token_length: 200 # max length of the prompt tokens
 
 ### Dataset Arguments:

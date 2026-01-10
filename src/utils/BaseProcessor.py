@@ -696,6 +696,31 @@ class BaseProcessor:
         return composed_transform
 
     @staticmethod
+    def create_default_prompt_transform(
+        default_prompts: Dict[str, str],
+        prompt_key: str = "prompt",
+    ) -> Callable:
+        """
+        Create a transform that replaces sample prompts with default prompts based on dataset_name.
+
+        Args:
+            default_prompts: Dict mapping dataset_name to default prompt string
+                             e.g., {"dataset_a": "pick up the object", "dataset_b": "move to target"}
+            prompt_key: Key name for prompt in the sample dict (default: "prompt")
+
+        Returns:
+            A transform function that replaces prompts with defaults based on dataset_name.
+            If dataset_name is not found in default_prompts, the original prompt is preserved.
+        """
+        def default_prompt_transform(sample: Dict[str, Any]) -> Dict[str, Any]:
+            dataset_name = sample.get("dataset_name")
+            if dataset_name is not None and dataset_name in default_prompts:
+                sample[prompt_key] = default_prompts[dataset_name]
+            return sample
+
+        return default_prompt_transform
+
+    @staticmethod
     def create_image_transform(
         images_mapping: Dict[str, str],
         image_resolution: Dict[str, Tuple[int, int]],

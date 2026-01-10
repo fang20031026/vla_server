@@ -3,15 +3,17 @@
 # Processes each repo_id separately for better performance.
 #
 # Usage:
-#   bash scripts/tools/write_action_token_to_lerobot.sh [-c <config_path>] [-o <output_key>] [-t <tokenizer_name_or_path>]
+#   bash scripts/tools/write_action_token_to_lerobot.sh [-c <path>] [-o <key>] [-t <path>] [-b N] [-w N]
 #
-# Defaults:
-#   config_path: configs/train_example/example_pi05.yaml
-#   tokenizer_name_or_path: physical-intelligence/fast
+# Options:
+#   -c, --config_path            Config file path
+#   -o, --output_key             Output key (default: action_token)
+#   -t, --tokenizer_name_or_path Tokenizer path (default: physical-intelligence/fast)
+#   -b, --batch_size             Batch size (default: 512)
+#   -w, --num_workers            Num workers (default: 8)
 #
-# Examples:
-#   bash scripts/tools/write_action_token_to_lerobot.sh
-#   bash scripts/tools/write_action_token_to_lerobot.sh -c configs/train_ksy/pi05_fold_clothes_right_cfg.yaml
+# Example:
+#   bash scripts/tools/write_action_token_to_lerobot.sh -c configs/train_example/example_pi05.yaml
 
 set -euo pipefail
 export TOKENIZERS_PARALLELISM=false

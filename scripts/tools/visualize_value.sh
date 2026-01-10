@@ -2,14 +2,22 @@
 # Visualize per-frame values on trajectories.
 #
 # Usage:
-#   bash scripts/tools/visualize_value.sh -c <path> [-o DIR] [-n N] [-f FPS] [--checkpoint_dir DIR] [-e IDS]
+#   bash scripts/tools/visualize_value.sh -c <path> [-o DIR] [-n N] [-f FPS] [-d DIR] [-e IDS]
 #
-# Examples:
-#   # 1) 直接读取数据集中的 value_key（默认 value）
-#   bash scripts/tools/visualize_value.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml
+# Options:
+#   -c, --config           Config file path (required)
+#   -o, --output_dir       Output directory (optional)
+#   -n, --num_trajectories Number of trajectories (default: 2)
+#   -f, --fps              FPS (default: 30)
+#   -e, --episode_indices  Comma-separated episode indices
+#   -k, --value_key        Value key (default: value)
+#   -K, --head_camera_key  Head camera key
+#   -d, --checkpoint_dir   Checkpoint directory
+#   -a, --attn_implementation Attention implementation
+#   -E, --use_expectation  Use expectation
 #
-#   # 2) 加载模型预测（传 checkpoint_dir 即可）
-#   bash scripts/tools/visualize_value.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml --checkpoint_dir /path/to/ckpt -o ./value_pred_videos
+# Example:
+#   bash scripts/tools/visualize_value.sh -c configs/train_example/example_pi0.yaml
 
 set -euo pipefail
 
@@ -35,11 +43,11 @@ while [[ $# -gt 0 ]]; do
     -n|--num_trajectories) NUM_TRAJECTORIES="$2"; shift 2 ;;
     -f|--fps)              FPS="$2"; shift 2 ;;
     -e|--episode_indices)  EPISODE_INDICES="$2"; shift 2 ;;
-    --value_key)           VALUE_KEY="$2"; shift 2 ;;
-    --head_camera_key)     HEAD_CAMERA_KEY="$2"; shift 2 ;;
-    --checkpoint_dir)      CHECKPOINT_DIR="$2"; shift 2 ;;
-    --attn_implementation) ATTN_IMPLEMENTATION="$2"; shift 2 ;;
-    --use_expectation)     USE_EXPECTATION="$2"; shift 2 ;;
+    -k|--value_key)        VALUE_KEY="$2"; shift 2 ;;
+    -K|--head_camera_key)  HEAD_CAMERA_KEY="$2"; shift 2 ;;
+    -d|--checkpoint_dir)   CHECKPOINT_DIR="$2"; shift 2 ;;
+    -a|--attn_implementation) ATTN_IMPLEMENTATION="$2"; shift 2 ;;
+    -E|--use_expectation)  USE_EXPECTATION="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done

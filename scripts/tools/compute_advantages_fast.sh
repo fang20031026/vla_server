@@ -10,9 +10,8 @@
 #   -k, --value_key   Value key (default: value)
 #   -o, --output_dir  Output directory
 #
-# Examples:
-#   bash scripts/tools/compute_advantages_fast.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml
-#   bash scripts/tools/compute_advantages_fast.sh -c configs/train_ksy/pi05_fold_clothes_300.yaml -n 16
+# Example:
+#   bash scripts/tools/compute_advantages_fast.sh -c configs/train_example/example_pi0.yaml
 
 set -euo pipefail
 

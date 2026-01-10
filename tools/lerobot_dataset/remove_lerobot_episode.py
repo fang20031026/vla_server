@@ -1,31 +1,56 @@
 #!/usr/bin/env python3
 """
-Script to remove any episode from a LeRobot dataset and renumber subsequent episodes.
-CORRECT VERSION: Rename from front to back to avoid overwriting.
+Script to remove episodes from a LeRobot dataset and renumber subsequent episodes.
+Supports removing multiple episodes at once.
 
 This script supports multiple video directories (videos, videos_224_224, etc.) and will
 automatically detect and process all of them.
 
 Usage:
-    python remove_episode.py <dataset_path> <episode_id>
+    python remove_lerobot_episode.py <dataset_path> -e <episodes>
+
+Options:
+    -e, --episodes  Episodes to remove (e.g., 1,5,10 or 1-10 or 1,5,10-20)
 
 Example:
-    python remove_episode.py /path/to/dataset 85
+    python remove_lerobot_episode.py /path/to/dataset -e 85
 
 The script will:
 1. Detect all video directories (videos, videos_224_224, etc.)
-2. Remove the specified episode's data and video files from all directories
+2. Remove the specified episodes' data and video files from all directories
 3. Renumber subsequent episodes in data and all video directories
 4. Fix episode_index inside parquet files to match new filenames
 5. Update metadata (episodes.jsonl and info.json)
 """
-import os
-import sys
+import argparse
 import json
+import os
 import shutil
 from pathlib import Path
-import pyarrow.parquet as pq
+
 import pyarrow as pa
+import pyarrow.parquet as pq
+
+
+def parse_episode_ids(episode_str):
+    """Parse episode string like '1,5,10-20' into sorted list (descending).
+
+    Args:
+        episode_str: String like '1,5,10' or '1-10' or '1,5,10-20'
+
+    Returns:
+        List of episode ids sorted in descending order (for safe deletion)
+    """
+    episodes = set()
+    for part in episode_str.split(','):
+        part = part.strip()
+        if '-' in part:
+            start, end = part.split('-')
+            episodes.update(range(int(start), int(end) + 1))
+        else:
+            episodes.add(int(part))
+    return sorted(episodes, reverse=True)
+
 
 def get_episode_chunk(episode_index, chunk_size=1000):
     """Calculate which chunk an episode belongs to."""
@@ -272,27 +297,28 @@ def update_info_json(meta_dir, new_total_episodes, removed_episode_length, num_v
 
 def main():
     # Parse command line arguments
-    if len(sys.argv) != 3:
-        print("Usage: python remove_episode.py <dataset_path> <episode_id>")
-        print("\nExample:")
-        print("  python remove_episode.py /path/to/dataset 85")
-        print("\nDataset path should point to the directory containing 'data', 'videos', and 'meta' subdirectories.")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description='Remove episodes from a LeRobot dataset and renumber subsequent episodes.'
+    )
+    parser.add_argument('dataset_path', type=str, help='Path to dataset directory')
+    parser.add_argument('-e', '--episodes', required=True,
+                        help='Episodes to remove (e.g., 1,5,10 or 1-10 or 1,5,10-20)')
+    args = parser.parse_args()
 
-    dataset_root = Path(sys.argv[1])
-    episode_to_remove = int(sys.argv[2])
+    dataset_root = Path(args.dataset_path)
+    episodes_to_remove = parse_episode_ids(args.episodes)
 
     # Validate dataset path
     if not dataset_root.exists():
         print(f"Error: Dataset path does not exist: {dataset_root}")
-        sys.exit(1)
+        return 1
 
     data_dir = dataset_root / "data"
     meta_dir = dataset_root / "meta"
 
     if not data_dir.exists() or not meta_dir.exists():
         print(f"Error: Invalid dataset structure. Expected 'data' and 'meta' subdirectories in {dataset_root}")
-        sys.exit(1)
+        return 1
 
     # Detect all video directories (videos, videos_224_224, etc.)
     video_dirs = get_all_video_directories(dataset_root)
@@ -305,66 +331,114 @@ def main():
             print(f"  - {vdir.name}")
 
     print(f"\nDataset root: {dataset_root}")
-    print(f"Episode to remove: {episode_to_remove}\n")
+    print(f"Episodes to remove: {sorted(episodes_to_remove)} (will process in descending order)\n")
 
-    # Step 1: Get episode length and total episodes before removal
-    episodes_file = meta_dir / "episodes.jsonl"
-    episode_length = 0
-    episode_found = False
-
-    with open(episodes_file, 'r') as f:
-        for line in f:
-            episode = json.loads(line.strip())
-            if episode['episode_index'] == episode_to_remove:
-                episode_length = episode['length']
-                episode_found = True
-                break
-
-    if not episode_found:
-        print(f"Error: Episode {episode_to_remove} not found in episodes.jsonl")
-        sys.exit(1)
-
-    print(f"Episode {episode_to_remove} has {episode_length} frames\n")
-
+    # Load metadata
     info_file = meta_dir / "info.json"
     with open(info_file, 'r') as f:
         info = json.load(f)
 
     total_episodes = info['total_episodes']
-    print(f"Total episodes in dataset: {total_episodes}\n")
+    print(f"Total episodes in dataset: {total_episodes}")
 
-    # Validate episode_to_remove is within range
-    if episode_to_remove < 0 or episode_to_remove >= total_episodes:
-        print(f"Error: Episode {episode_to_remove} is out of range [0, {total_episodes-1}]")
-        sys.exit(1)
+    # Validate all episodes are within range
+    for ep in episodes_to_remove:
+        if ep < 0 or ep >= total_episodes:
+            print(f"Error: Episode {ep} is out of range [0, {total_episodes-1}]")
+            return 1
 
-    # Step 2: Count videos that will be removed
-    videos_to_remove = get_video_paths(video_dirs, episode_to_remove)
-    num_videos_removed = len(videos_to_remove)
-    print(f"Will remove {num_videos_removed} video files from {len(video_dirs)} video director{'y' if len(video_dirs) == 1 else 'ies'}")
+    # Load episode info from episodes.jsonl
+    episodes_file = meta_dir / "episodes.jsonl"
+    episode_info = {}
+    with open(episodes_file, 'r') as f:
+        for line in f:
+            episode = json.loads(line.strip())
+            episode_info[episode['episode_index']] = episode
 
-    # Step 3: Remove episode files
-    remove_episode_files(data_dir, video_dirs, episode_to_remove)
+    # Calculate total frames and videos to be removed
+    total_frames_removed = 0
+    total_videos_removed = 0
 
-    # Step 4: Renumber episodes FROM FRONT TO BACK
-    # This is the KEY FIX: rename from front to back to avoid overwriting
-    print(f"\nRenumbering episodes FROM FRONT TO BACK...")
+    for ep in episodes_to_remove:
+        if ep not in episode_info:
+            print(f"Error: Episode {ep} not found in episodes.jsonl")
+            return 1
+        total_frames_removed += episode_info[ep]['length']
+        total_videos_removed += len(get_video_paths(video_dirs, ep))
 
-    for old_index in range(episode_to_remove + 1, total_episodes):
-        new_index = old_index - 1
-        print(f"  Renaming episode {old_index} -> {new_index}")
-        rename_episode_files(data_dir, video_dirs, old_index, new_index)
+    print(f"\nWill remove {len(episodes_to_remove)} episode(s):")
+    print(f"  - Total frames: {total_frames_removed}")
+    print(f"  - Total video files: {total_videos_removed}\n")
 
-    # Step 5: Update metadata
-    _, new_total = update_episodes_jsonl(meta_dir, episode_to_remove)
-    update_info_json(meta_dir, new_total, episode_length, num_videos_removed)
+    # Process episodes from highest to lowest index
+    # This ensures that renumbering doesn't affect other episodes to be deleted
+    current_total = total_episodes
 
-    print("\n✓ Episode removal and renumbering complete!")
-    print(f"\nFinal verification:")
-    print(f"  - Episodes 0-{episode_to_remove-1}: unchanged")
-    print(f"  - Episode {episode_to_remove}: deleted")
-    print(f"  - Episodes {episode_to_remove+1}-{total_episodes-1}: renumbered to {episode_to_remove}-{total_episodes-2}")
-    print(f"  - Parquet files: episode_index field updated to match new filenames")
+    for i, episode_to_remove in enumerate(episodes_to_remove):
+        print(f"\n{'='*50}")
+        print(f"Processing episode {episode_to_remove} ({i+1}/{len(episodes_to_remove)})")
+        print(f"{'='*50}")
+
+        # Step 1: Remove episode files
+        remove_episode_files(data_dir, video_dirs, episode_to_remove)
+
+        # Step 2: Renumber episodes from front to back
+        print(f"\nRenumbering episodes {episode_to_remove + 1} to {current_total - 1}...")
+        for old_index in range(episode_to_remove + 1, current_total):
+            new_index = old_index - 1
+            print(f"  Renaming episode {old_index} -> {new_index}")
+            rename_episode_files(data_dir, video_dirs, old_index, new_index)
+
+        current_total -= 1
+
+    # Step 3: Update metadata (once at the end)
+    print(f"\n{'='*50}")
+    print("Updating metadata...")
+    print(f"{'='*50}")
+
+    # Update episodes.jsonl - remove all deleted episodes and renumber
+    new_episodes = []
+    removed_set = set(episodes_to_remove)
+    offset = 0
+
+    # Read all episodes and sort by original index
+    all_episodes = sorted(episode_info.values(), key=lambda x: x['episode_index'])
+
+    for episode in all_episodes:
+        orig_idx = episode['episode_index']
+        if orig_idx in removed_set:
+            offset += 1
+            continue
+        episode['episode_index'] = orig_idx - offset
+        new_episodes.append(episode)
+
+    # Write updated episodes.jsonl
+    with open(episodes_file, 'w') as f:
+        for episode in new_episodes:
+            f.write(json.dumps(episode) + '\n')
+
+    print(f"  Updated episodes.jsonl: {len(all_episodes)} -> {len(new_episodes)} episodes")
+
+    # Update info.json
+    info['total_episodes'] = len(new_episodes)
+    info['total_frames'] = info['total_frames'] - total_frames_removed
+    info['total_videos'] = info['total_videos'] - total_videos_removed
+    info['splits']['train'] = f"0:{len(new_episodes)}"
+
+    with open(info_file, 'w') as f:
+        json.dump(info, f, indent=4)
+
+    print(f"  Updated info.json:")
+    print(f"    - total_episodes: {total_episodes} -> {info['total_episodes']}")
+    print(f"    - total_frames: {total_episodes} -> {info['total_frames']}")
+    print(f"    - total_videos: {total_episodes} -> {info['total_videos']}")
+
+    print(f"\n✓ Successfully removed {len(episodes_to_remove)} episode(s)!")
+    print(f"  - Removed episodes: {sorted(episodes_to_remove)}")
+    print(f"  - New total episodes: {len(new_episodes)}")
+
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    exit(main())
