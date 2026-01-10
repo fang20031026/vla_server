@@ -1,4 +1,0 @@
-INFO    2026-01-09 10:33:23 root: Logs will be saved to examples/checkpoints/pi0fast/example_pi0fast/training.log
-INFO    2026-01-09 10:33:23 __main__: exp_name: example_pi0fast
-INFO    2026-01-09 10:33:23 __main__: output_dir: examples/checkpoints/pi0fast/example_pi0fast
-INFO    2026-01-09 10:33:23 transformers.training_args: PyTorch: setting up devices
