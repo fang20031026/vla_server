@@ -295,18 +295,18 @@ def split_lerobot_dataset(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="按 episode_index 拆分 LeRobot 数据集（拆分点作为下一个输出数据集的第一个 episode）")
-    parser.add_argument("--input-dir", type=str, required=True, help="输入数据集目录（包含 meta/data/videos 的 repo_id 目录）")
-    parser.add_argument("--output-root-dir", type=str, required=True, help="输出根目录（会在其下创建多个数据集目录）")
-    parser.add_argument("--split-episode-ids", type=int, nargs="+", required=True, help="拆分点 episode_index 列表，例如: 100 200")
-    parser.add_argument("--chunk-size", type=int, default=None, help="输出 chunks_size（默认复用输入 info.json 的 chunks_size）")
-    parser.add_argument("--max-workers", type=int, default=16, help="并发线程数（parquet 读写+视频拷贝）")
-    parser.add_argument("--output-name-prefix", type=str, default=None, help="输出数据集目录名前缀（默认使用 input-dir 的目录名）")
-    parser.add_argument("--repo-id", type=str, default=None, help="在输出目录下创建 repo_id 子文件夹（如 lerobot_so3_data_30hz）")
+    parser.add_argument("--input_dir", type=str, required=True, help="输入数据集目录（包含 meta/data/videos 的 repo_id 目录）")
+    parser.add_argument("--output_dir", type=str, required=True, help="输出根目录（会在其下创建多个数据集目录）")
+    parser.add_argument("--split_episode_ids", type=int, nargs="+", required=True, help="拆分点 episode_index 列表，例如: 100 200")
+    parser.add_argument("--chunk_size", type=int, default=None, help="输出 chunks_size（默认复用输入 info.json 的 chunks_size）")
+    parser.add_argument("--max_workers", type=int, default=16, help="并发线程数（parquet 读写+视频拷贝）")
+    parser.add_argument("--output_name_prefix", type=str, default=None, help="输出数据集目录名前缀（默认使用 input_dir 的目录名）")
+    parser.add_argument("--repo_id", type=str, default=None, help="在输出目录下创建 repo_id 子文件夹（如 lerobot_so3_data_30hz）")
     args = parser.parse_args()
 
     split_lerobot_dataset(
         input_dir=Path(args.input_dir),
-        output_root_dir=Path(args.output_root_dir),
+        output_root_dir=Path(args.output_dir),
         split_episode_ids=list(args.split_episode_ids),
         chunk_size=args.chunk_size,
         max_workers=int(args.max_workers),

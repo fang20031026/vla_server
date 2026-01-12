@@ -11,8 +11,8 @@ for data augmentation. It performs:
 
 Usage:
     python tools/lerobot_dataset/mirror_augmented_dataset.py \
-        --input-dir /path/to/dataset \
-        --output-dir /path/to/output (optional, defaults to input_dir_flip)
+        --input_dir /path/to/dataset \
+        --output_dir /path/to/output (optional, defaults to input_dir_flip)
 """
 
 import argparse
@@ -298,19 +298,19 @@ def parse_args():
         description="Generate mirrored version of LeRobot dataset for data augmentation"
     )
     parser.add_argument(
-        "--input-dir", type=Path, required=True,
+        "--input_dir", type=Path, required=True,
         help="Input dataset directory (parent of repo_id folder)"
     )
     parser.add_argument(
-        "--output-dir", type=Path, default=None,
+        "--output_dir", type=Path, default=None,
         help="Output directory (defaults to input_dir_flip)"
     )
     parser.add_argument(
-        "--repo-id", type=str, default="lerobot_so3_data_30hz",
+        "--repo_id", type=str, default="lerobot_so3_data_30hz",
         help="LeRobot dataset repo_id (subdirectory name)"
     )
     parser.add_argument(
-        "--max-workers", type=int, default=4,
+        "--max_workers", type=int, default=4,
         help="Number of parallel workers for video processing"
     )
     return parser.parse_args()

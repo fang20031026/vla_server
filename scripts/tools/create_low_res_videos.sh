@@ -17,6 +17,7 @@
 set -euo pipefail
 
 export CUDA_VISIBLE_DEVICES=0
+apt install -y ffmpeg
 
 # Defaults
 CONFIG_PATH=""

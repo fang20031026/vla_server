@@ -10,8 +10,8 @@ This script merges:
 
 Usage:
     python tools/merge_lerobot_datasets.py \\
-        --dataset-dirs /path/to/ds1,/path/to/ds2 \\
-        --output-dir /path/to/output
+        --input_dirs /path/to/ds1,/path/to/ds2 \\
+        --output_dir /path/to/output
 """
 
 import argparse
@@ -286,12 +286,12 @@ def fix_lerobot_index(dataset_dir: str | Path) -> None:
 if __name__ == "__main__":
     setup_logging(level="info")
     parser = argparse.ArgumentParser(description="Merge multiple LeRobot datasets into one.")
-    parser.add_argument("--dataset-dirs", type=str, required=True, help="Comma-separated dataset directories.")
-    parser.add_argument("--output-dir", type=str, required=True, help="Output directory for the merged dataset.")
-    parser.add_argument("--chunk-size", type=int, default=1000, help="Episodes per chunk directory.")
-    parser.add_argument("--max-workers", type=int, default=20, help="Thread workers for copying episodes/videos.")
+    parser.add_argument("--input_dirs", type=str, required=True, help="Comma-separated dataset directories.")
+    parser.add_argument("--output_dir", type=str, required=True, help="Output directory for the merged dataset.")
+    parser.add_argument("--chunk_size", type=int, default=1000, help="Episodes per chunk directory.")
+    parser.add_argument("--max_workers", type=int, default=20, help="Thread workers for copying episodes/videos.")
     args = parser.parse_args()
-    dirs = [d.strip() for d in args.dataset_dirs.split(",") if d.strip()]
+    dirs = [d.strip() for d in args.input_dirs.split(",") if d.strip()]
     merge_lerobot_datasets(
         dataset_dirs=dirs,
         output_dir=args.output_dir,

@@ -5,8 +5,8 @@
 #   bash scripts/tools/convert_hdf5_to_lerobot.sh -r <dir> -O <dir> -d <spec> [--mode fast|standard] [--fps N] [--robot_type STR] [--nproc N] [--nthreads N] [--num_workers N] [--replace_state_with_action] [-p|--parallel N]
 #
 # Options:
-#   -r, --raw_root                Raw root directory (required)
-#   -O, --output_root             Output root directory (required)
+#   -r, --raw_dir                 Raw root directory (required)
+#   -O, --output_dir              Output root directory (required)
 #   -d, --dataset                 Dataset spec, can be repeated (see format below)
 #   -m, --mode                    fast|standard (default: fast)
 #   -f, --fps                     FPS (default: 30)
@@ -27,8 +27,8 @@ set -euo pipefail
 
 export HDF5_USE_FILE_LOCKING=FALSE
 
-RAW_ROOT="/media/xavierzeng/TSD302/data"
-OUTPUT_ROOT="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
+RAW_DIR="/media/xavierzeng/TSD302/data"
+OUTPUT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
 MODE="standard"
 FPS=30
 ROBOT_TYPE="S1-stationary"
@@ -46,8 +46,8 @@ PARALLEL=2
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    -r|--raw_root)               RAW_ROOT="$2"; shift 2 ;;
-    -O|--output_root)            OUTPUT_ROOT="$2"; shift 2 ;;
+    -r|--raw_dir)                RAW_DIR="$2"; shift 2 ;;
+    -O|--output_dir)             OUTPUT_DIR="$2"; shift 2 ;;
     -d|--dataset)                DATASETS+=("$2"); shift 2 ;;
     -m|--mode)                   MODE="$2"; shift 2 ;;
     -f|--fps)                    FPS="$2"; shift 2 ;;
@@ -61,9 +61,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -z "$RAW_ROOT" ]] && { echo "Error: --raw_root is required" >&2; exit 1; }
-[[ -z "$OUTPUT_ROOT" ]] && { echo "Error: --output_root is required" >&2; exit 1; }
-[[ -d "$RAW_ROOT" ]] || { echo "Raw root not found: $RAW_ROOT" >&2; exit 1; }
+[[ -z "$RAW_DIR" ]] && { echo "Error: --raw_dir is required" >&2; exit 1; }
+[[ -z "$OUTPUT_DIR" ]] && { echo "Error: --output_dir is required" >&2; exit 1; }
+[[ -d "$RAW_DIR" ]] || { echo "Raw dir not found: $RAW_DIR" >&2; exit 1; }
 
 [[ ${#DATASETS[@]} -gt 0 ]] || { echo "Error: provide --dataset" >&2; exit 1; }
 
@@ -85,7 +85,7 @@ fi
 
 [[ -f "$CONVERTER_SCRIPT" ]] || { echo "Converter script not found: $CONVERTER_SCRIPT" >&2; exit 1; }
 
-mkdir -p "$OUTPUT_ROOT"
+mkdir -p "$OUTPUT_DIR"
 
 # Function to run a single dataset conversion
 run_dataset_conversion() {
@@ -98,7 +98,7 @@ run_dataset_conversion() {
     coarse_prompt="${rest#*:}"
   fi
 
-  local raw_path="${RAW_ROOT%/}/$subdir"
+  local raw_path="${RAW_DIR%/}/$subdir"
   [[ -d "$raw_path/hdf5" ]] || { echo "HDF5 dir not found: $raw_path/hdf5" >&2; return 1; }
   if [[ -z "$coarse_prompt" && ! -d "$raw_path/Labels" ]]; then
     echo "Labels dir not found (and no coarse_prompt): $raw_path/Labels" >&2
@@ -106,30 +106,30 @@ run_dataset_conversion() {
   fi
 
   local CMD=(python "$CONVERTER_SCRIPT"
-    --raw-path "$raw_path"
-    --output-path "$OUTPUT_ROOT"
-    --dataset-name "$repo_id"
+    --raw_dir "$raw_path"
+    --output_dir "$OUTPUT_DIR"
+    --dataset_name "$repo_id"
     --fps "$FPS"
-    --robot-type "$ROBOT_TYPE"
+    --robot_type "$ROBOT_TYPE"
     --nproc "$NPROC"
     --nthreads "$NTHREADS"
   )
   if [[ -n "$NUM_WORKERS" ]]; then
-    CMD+=(--num-workers "$NUM_WORKERS")
+    CMD+=(--num_workers "$NUM_WORKERS")
   fi
   if [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]]; then
-    CMD+=(--replace-state-with-action)
+    CMD+=(--replace_state_with_action)
   fi
   if [[ -n "$coarse_prompt" ]]; then
-    CMD+=(--coarse-prompt "$coarse_prompt")
+    CMD+=(--coarse_prompt "$coarse_prompt")
   fi
 
   echo "=========================================="
   echo "Convert HDF5 -> LeRobot"
   echo "=========================================="
   echo "mode:         $MODE"
-  echo "raw_path:     $raw_path"
-  echo "output_root:  $OUTPUT_ROOT"
+  echo "raw_dir:      $raw_path"
+  echo "output_dir:   $OUTPUT_DIR"
   echo "dataset_name: $repo_id"
   echo "fps:          $FPS"
   echo "robot_type:   $ROBOT_TYPE"

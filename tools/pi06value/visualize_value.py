@@ -16,6 +16,9 @@ import dataclasses
 import json
 import logging
 import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -224,15 +227,18 @@ def load_original_images(
 
 
 def create_video_with_values(images: List[np.ndarray], values: List[float], output_path: Path, *, fps: int = 10) -> None:
-    """把 value 曲线叠加到视频上。"""
+    """把 value 曲线叠加到视频上，输出 H.264 编码的 mp4。"""
 
     if not images:
         logging.warning("No images to create video")
         return
 
     h, w, _ = images[0].shape
+
+    # 先用 mp4v 写入临时文件，再用 FFmpeg 转码为 H.264
+    temp_path = output_path.with_suffix(".tmp.mp4")
     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    out = cv2.VideoWriter(str(output_path), fourcc, fps, (w, h))
+    out = cv2.VideoWriter(str(temp_path), fourcc, fps, (w, h))
 
     min_val = float(min(values))
     max_val = float(max(values))
@@ -396,7 +402,23 @@ def create_video_with_values(images: List[np.ndarray], values: List[float], outp
         out.write(frame)
 
     out.release()
-    logging.info(f"Saved video to {output_path}")
+
+    # 使用 FFmpeg 转码为 H.264
+    ffmpeg_cmd = [
+        "ffmpeg", "-y", "-i", str(temp_path),
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+        "-pix_fmt", "yuv420p",
+        str(output_path),
+    ]
+    try:
+        subprocess.run(ffmpeg_cmd, check=True, capture_output=True)
+        temp_path.unlink()
+        logging.info(f"Saved video to {output_path}")
+    except subprocess.CalledProcessError as e:
+        logging.error(f"FFmpeg failed: {e.stderr.decode()}")
+        # 转码失败时保留临时文件作为输出
+        shutil.move(str(temp_path), str(output_path))
+        logging.warning(f"Fallback to mp4v codec: {output_path}")
 
 
 def _load_value_model_and_processor(args: Args) -> Tuple[Any, Any]:
@@ -578,7 +600,7 @@ def main(args: Args) -> None:
                     camera_keys_filter=processor.key_mapping["images"].values(),
                 )
 
-            repo_folder_name = repo_id.split("/")[0] if repo_id else repo_id.replace("/", "_")
+            repo_folder_name = repo_id.split("/")[-2] if repo_id else repo_id.replace("/", "_")
             for split_name, episodes in (("train", train_episodes), ("eval", eval_episodes)):
                 if not episodes:
                     continue

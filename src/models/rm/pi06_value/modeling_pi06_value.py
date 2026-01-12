@@ -62,7 +62,8 @@ class Pi06ValueModel(PreTrainedModel):
             persistent=False,
         )
         self.value_head = nn.Linear(self.hidden_size, self.num_value_bins, bias=False)
-
+        # self.value_head = nn.Linear(self.hidden_size, self.num_value_bins)
+        
         self.loss_fct = nn.CrossEntropyLoss()
 
         self.gradient_checkpointing = False

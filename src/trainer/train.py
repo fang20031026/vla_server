@@ -204,19 +204,19 @@ def _build_processor(model_args: ModelArguments, model: PreTrainedModel, *, is_m
     if is_main:
         module_logger.info("Creating processor from %s", processor_name_or_path)
 
-    try:
-        return AutoProcessor.from_pretrained(
-            processor_name_or_path,
-            **model_args.processor_kwargs,
-        )
-    except (OSError, ValueError) as e:
-        if is_main:
-            module_logger.warning(
-                "AutoProcessor.from_pretrained failed for %s (%s); falling back to built-in processor",
-                processor_name_or_path,
-                e,
-            )
-        return create_processor(model.config.model_type, **model_args.processor_kwargs)
+    # try:
+    #     return AutoProcessor.from_pretrained(
+    #         processor_name_or_path,
+    #         **model_args.processor_kwargs,
+    #     )
+    # except (OSError, ValueError) as e:
+    #     if is_main:
+    #         module_logger.warning(
+    #             "AutoProcessor.from_pretrained failed for %s (%s); falling back to built-in processor",
+    #             processor_name_or_path,
+    #             e,
+    #         )
+    return create_processor(model.config.model_type, **model_args.processor_kwargs)
 
 
 def _extract_camera_keys_filter(processor: Any, *, is_main: bool) -> list[str] | None:

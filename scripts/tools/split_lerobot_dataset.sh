@@ -6,7 +6,7 @@
 #
 # Options:
 #   -i, --input_dir          Input dataset directory (required)
-#   -o, --output_root_dir    Output root directory (required)
+#   -o, --output_dir         Output root directory (required)
 #   -s, --split_episode_ids  Comma-separated split points (required)
 #   -r, --root_dir           Prefix for relative paths
 #   -R, --repo_id            Append repo_id to input_dir and pass through
@@ -20,7 +20,7 @@
 set -euo pipefail
 
 INPUT_DIR=""
-OUTPUT_ROOT_DIR=""
+OUTPUT_DIR=""
 SPLIT_EPISODE_IDS=""
 ROOT_DIR=""
 REPO_ID=""
@@ -31,7 +31,7 @@ OUTPUT_NAME_PREFIX=""
 while [[ $# -gt 0 ]]; do
   case $1 in
     -i|--input_dir)          INPUT_DIR="$2"; shift 2 ;;
-    -o|--output_root_dir)    OUTPUT_ROOT_DIR="$2"; shift 2 ;;
+    -o|--output_dir)         OUTPUT_DIR="$2"; shift 2 ;;
     -s|--split_episode_ids)  SPLIT_EPISODE_IDS="$2"; shift 2 ;;
     -r|--root_dir)           ROOT_DIR="$2"; shift 2 ;;
     -R|--repo_id)            REPO_ID="$2"; shift 2 ;;
@@ -43,7 +43,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 [[ -z "$INPUT_DIR" ]] && { echo "Error: --input_dir is required" >&2; exit 1; }
-[[ -z "$OUTPUT_ROOT_DIR" ]] && { echo "Error: --output_root_dir is required" >&2; exit 1; }
+[[ -z "$OUTPUT_DIR" ]] && { echo "Error: --output_dir is required" >&2; exit 1; }
 [[ -z "$SPLIT_EPISODE_IDS" ]] && { echo "Error: --split_episode_ids is required" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -57,7 +57,7 @@ SPLIT_SCRIPT="tools/lerobot_dataset/split_lerobot_dataset.py"
 [[ -f "$SPLIT_SCRIPT" ]] || { echo "Split script not found: $SPLIT_SCRIPT" >&2; exit 1; }
 
 IN_PATH="$INPUT_DIR"
-OUT_ROOT="$OUTPUT_ROOT_DIR"
+OUT_ROOT="$OUTPUT_DIR"
 
 if [[ -n "$ROOT_DIR" && "$IN_PATH" != /* ]]; then
   IN_PATH="${ROOT_DIR%/}/$IN_PATH"
@@ -76,26 +76,26 @@ IFS=',' read -r -a IDS <<< "$SPLIT_EPISODE_IDS"
 [[ ${#IDS[@]} -gt 0 ]] || { echo "Error: empty --split_episode_ids" >&2; exit 1; }
 
 SPLIT_ARGS=(
-  --input-dir "$IN_PATH"
-  --output-root-dir "$OUT_ROOT"
-  --split-episode-ids "${IDS[@]}"
-  --max-workers "$MAX_WORKERS"
+  --input_dir "$IN_PATH"
+  --output_dir "$OUT_ROOT"
+  --split_episode_ids "${IDS[@]}"
+  --max_workers "$MAX_WORKERS"
 )
 if [[ -n "$CHUNK_SIZE" ]]; then
-  SPLIT_ARGS+=(--chunk-size "$CHUNK_SIZE")
+  SPLIT_ARGS+=(--chunk_size "$CHUNK_SIZE")
 fi
 if [[ -n "$OUTPUT_NAME_PREFIX" ]]; then
-  SPLIT_ARGS+=(--output-name-prefix "$OUTPUT_NAME_PREFIX")
+  SPLIT_ARGS+=(--output_name_prefix "$OUTPUT_NAME_PREFIX")
 fi
 if [[ -n "$REPO_ID" ]]; then
-  SPLIT_ARGS+=(--repo-id "$REPO_ID")
+  SPLIT_ARGS+=(--repo_id "$REPO_ID")
 fi
 
 echo "=========================================="
 echo "Split LeRobot Dataset"
 echo "=========================================="
 echo "input_dir:        $IN_PATH"
-echo "output_root_dir:  $OUT_ROOT"
+echo "output_dir:       $OUT_ROOT"
 echo "split_episode_ids:${SPLIT_EPISODE_IDS}"
 echo "max_workers:      $MAX_WORKERS"
 if [[ -n "$CHUNK_SIZE" ]]; then

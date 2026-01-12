@@ -2,42 +2,48 @@
 # Merge multiple LeRobot datasets into one.
 #
 # Usage:
-#   bash scripts/tools/merge_lerobot_datasets.sh -i <dir1,dir2,...> -o <dir> [-r DIR] [-R ID] [-C N] [-w N]
+#   bash scripts/tools/merge_lerobot_datasets.sh [-o <dir>] [-r DIR] [-R ID] [-C N] [-w N] [-d SPEC]
 #
 # Options:
-#   -i, --input_dirs  Comma-separated dataset directories (required)
 #   -o, --output_dir  Output directory (required)
 #   -r, --root_dir    Prefix for relative paths
 #   -R, --repo_id     Append repo_id to input/output dirs
 #   -C, --chunk_size  Chunk size (default: 1000)
 #   -w, --max_workers Max workers (default: 20)
+#   -d, --dataset     Add a dataset path (can be repeated)
 #
 # Example:
-#   bash scripts/tools/merge_lerobot_datasets.sh -i "A,B,C" -o Merged --root_dir /data/lerobot --repo_id lerobot_so3_data_30hz
+#   Edit DATASETS array below, then run:
+#   bash scripts/tools/merge_lerobot_datasets.sh -o Merged --root_dir /data/lerobot --repo_id lerobot_so3_data_30hz
 
 set -euo pipefail
 
-INPUT_DIRS=""
-OUTPUT_DIR=""
 ROOT_DIR=""
 REPO_ID=""
+OUTPUT_DIR=""
 CHUNK_SIZE=1000
 MAX_WORKERS=20
+DATASETS=(
+# Add dataset paths here, one per line:
+# "dataset_dir_1"
+# "dataset_dir_2"
+# "dataset_dir_3"
+)
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    -i|--input_dirs)  INPUT_DIRS="$2"; shift 2 ;;
     -o|--output_dir)  OUTPUT_DIR="$2"; shift 2 ;;
     -r|--root_dir)    ROOT_DIR="$2"; shift 2 ;;
     -R|--repo_id)     REPO_ID="$2"; shift 2 ;;
     -C|--chunk_size)  CHUNK_SIZE="$2"; shift 2 ;;
     -w|--max_workers) MAX_WORKERS="$2"; shift 2 ;;
+    -d|--dataset)     DATASETS+=("$2"); shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
-[[ -z "$INPUT_DIRS" ]] && { echo "Error: --input_dirs is required" >&2; exit 1; }
 [[ -z "$OUTPUT_DIR" ]] && { echo "Error: --output_dir is required" >&2; exit 1; }
+[[ ${#DATASETS[@]} -gt 0 ]] || { echo "Error: no datasets specified. Add to DATASETS array or use -d option" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -49,10 +55,8 @@ conda_activate_env
 MERGE_SCRIPT="tools/lerobot_dataset/merge_lerobot_datasets.py"
 [[ -f "$MERGE_SCRIPT" ]] || { echo "Merge script not found: $MERGE_SCRIPT" >&2; exit 1; }
 
-IFS=',' read -r -a INPUT_DIR_LIST <<< "$INPUT_DIRS"
-
 RESOLVED_INPUTS=()
-for d in "${INPUT_DIR_LIST[@]}"; do
+for d in "${DATASETS[@]}"; do
   [[ -z "$d" ]] && continue
   if [[ -n "$ROOT_DIR" && "$d" != /* ]]; then
     d="${ROOT_DIR%/}/$d"
@@ -64,7 +68,7 @@ for d in "${INPUT_DIR_LIST[@]}"; do
   RESOLVED_INPUTS+=("$d")
 done
 
-[[ ${#RESOLVED_INPUTS[@]} -gt 0 ]] || { echo "Error: empty --input_dirs" >&2; exit 1; }
+[[ ${#RESOLVED_INPUTS[@]} -gt 0 ]] || { echo "Error: empty DATASETS" >&2; exit 1; }
 
 OUT="$OUTPUT_DIR"
 if [[ -n "$ROOT_DIR" && "$OUT" != /* ]]; then
@@ -80,7 +84,7 @@ INPUT_DIRS_JOINED="${INPUT_DIRS_JOINED%,}"
 echo "=========================================="
 echo "Merge LeRobot Datasets"
 echo "=========================================="
-echo "dataset_dirs:    $INPUT_DIRS_JOINED"
+echo "input_dirs:      $INPUT_DIRS_JOINED"
 echo "output_dir:      $OUT"
 echo "chunk_size:      $CHUNK_SIZE"
 echo "max_workers:     $MAX_WORKERS"
@@ -88,8 +92,7 @@ echo "=========================================="
 echo ""
 
 exec python "$MERGE_SCRIPT" \
-  --dataset-dirs "$INPUT_DIRS_JOINED" \
-  --output-dir "$OUT" \
-  --chunk-size "$CHUNK_SIZE" \
-  --max-workers "$MAX_WORKERS"
-
+  --input_dirs "$INPUT_DIRS_JOINED" \
+  --output_dir "$OUT" \
+  --chunk_size "$CHUNK_SIZE" \
+  --max_workers "$MAX_WORKERS"
