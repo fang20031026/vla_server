@@ -550,17 +550,19 @@ class GemmaModel(GemmaPreTrainedModel):
         hidden_states = hidden_states * normalizer
 
         for decoder_layer in self.layers[: self.config.num_hidden_layers]:
-            hidden_states = decoder_layer(
+            layer_outputs = decoder_layer(
                 hidden_states,
                 attention_mask=causal_mask,
                 position_ids=position_ids,
-                past_key_values=past_key_values,
+                past_key_value=past_key_values,
                 use_cache=use_cache,
                 cache_position=cache_position,
                 position_embeddings=position_embeddings,
                 **kwargs,
             )
-        hidden_states = self.norm(hidden_states)
+            hidden_states = layer_outputs[0] if isinstance(layer_outputs, tuple) else layer_outputs
+        normed_states = self.norm(hidden_states)
+        hidden_states = normed_states[0] if isinstance(normed_states, tuple) else normed_states
         return BaseModelOutputWithPast(
             last_hidden_state=hidden_states,
             past_key_values=past_key_values if use_cache else None,
