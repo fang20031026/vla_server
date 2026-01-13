@@ -76,7 +76,6 @@ class PaliGemmaWithExpertModel(nn.Module):
             use_adarms=use_adarms[1],
             adarms_cond_dim=action_expert_config.width if use_adarms[1] else None,
         )
-        action_expert_config_hf.tie_word_embeddings = False
 
         self.paligemma = PaliGemmaForConditionalGeneration(config=vlm_config_hf)
         self.gemma_expert = GemmaForCausalLM(config=action_expert_config_hf)
