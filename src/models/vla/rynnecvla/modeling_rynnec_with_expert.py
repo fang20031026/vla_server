@@ -82,6 +82,7 @@ class RynnecFlowMatching(nn.Module):
         )
 
         self.rynnec = Qwen2ForCausalLM(config=config.rynnec_config)
+        self.config.rynnec_expert_config.tie_word_embeddings = False
         self.rynnec_expert = Qwen2FlexForCausalLM(config=config.rynnec_expert_config)
         # Remove unused embed_tokens
         self.rynnec_expert.model.embed_tokens = None
@@ -627,4 +628,3 @@ class RynnecWithExpertModel(PreTrainedModel):
 
         img_masks = batch["image_masks"]
         return input_ids, lang_masks, image_inputs, img_masks, image_tok_pos
-

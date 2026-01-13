@@ -17,6 +17,8 @@ from typing import Any, Callable
 import numpy as np
 from torch.utils.data import ConcatDataset, Dataset
 
+from src.datasets.delta_timestamps_transforms import get_delta_timestamps_trans
+
 
 module_logger = logging.getLogger(__name__)
 
@@ -43,10 +45,13 @@ class DataConfig:
     dataset_root: str = dataclasses.field(default_factory=str)
     # If true, disable remote syncing and only use local files
     local_files_only: bool = True
-    # Delta_timestamps configuration, Supports two formats: 
+    # Delta_timestamps configuration, Supports two formats:
     # 1. Dict {"stride": s, "length": n}: e.g., {"stride": 2, "length": 10} -> [0, 2, 4, ..., 18]
     # 2. List [i1, i2, ...]: e.g., [0, 1, 3, 7, 15, 31] -> directly use these indices
     delta_timestamps: dict[str, dict | list] = dataclasses.field(default_factory=dict)
+    # Map from delta_timestamps key to transform function name
+    # e.g., {"actions": "random_perturbation", "state": "identity"}
+    delta_timestamps_trans: dict[str, str] = dataclasses.field(default_factory=dict)
     # Optional skip frames to reduce redundancy
     skip_frames: int = dataclasses.field(default=0)
     # Whether to use coarse task representation
@@ -192,6 +197,14 @@ class VlaDataset(Dataset):
                 else:
                     raise ValueError(f"Unsupported delta_timestamps format for key '{key}': {type(config)}. Expected dict or list.")
 
+            # Build delta_timestamps_trans from config
+            delta_timestamps_trans = None
+            if data_config.delta_timestamps_trans:
+                delta_timestamps_trans = {
+                    key: get_delta_timestamps_trans(func_name)
+                    for key, func_name in data_config.delta_timestamps_trans.items()
+                }
+
             module_logger.info(
                 "Creating MultiLeRobotDataset for %s with %s sub-datasets...",
                 data_config.dataset_name,
@@ -200,6 +213,7 @@ class VlaDataset(Dataset):
             dataset = lerobot_dataset.MultiLeRobotDataset(
                 repo_id_list,
                 delta_timestamps=delta_timestamps,
+                delta_timestamps_trans=delta_timestamps_trans,
                 local_files_only=data_config.local_files_only,
                 root=data_config.dataset_root,
                 episodes=train_episodes_dict,
@@ -222,6 +236,7 @@ class VlaDataset(Dataset):
                 eval_dataset = lerobot_dataset.MultiLeRobotDataset(
                     eval_repo_id_list,
                     delta_timestamps=delta_timestamps,
+                    delta_timestamps_trans=delta_timestamps_trans,
                     local_files_only=data_config.local_files_only,
                     root=data_config.dataset_root,
                     episodes=eval_episodes_dict,

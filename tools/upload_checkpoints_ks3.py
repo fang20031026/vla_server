@@ -25,7 +25,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--ks3util",
-        default="/kpfs-regular/xavier/code/checkpoints/ks3util",
+        default="/kpfs-regular/xavier/ks3util",
         help="Absolute path to ks3util binary",
     )
     parser.add_argument(

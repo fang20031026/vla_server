@@ -348,6 +348,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         episodes: list[int] | None = None,
         image_transforms: Callable | None = None,
         delta_timestamps: dict[list[float]] | None = None,
+        delta_timestamps_trans: dict[str, Callable[[list[float]], list[float]]] | None = None,
         tolerance_s: float = 1e-4,
         download_videos: bool = True,
         local_files_only: bool = False,
@@ -459,6 +460,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         self.root = Path(root) if root else LEROBOT_HOME / repo_id
         self.image_transforms = image_transforms
         self.delta_timestamps = delta_timestamps
+        self.delta_timestamps_trans = delta_timestamps_trans
         self.episodes = episodes
         self.tolerance_s = tolerance_s
         self.video_backend = video_backend if video_backend else "pyav"
@@ -615,34 +617,34 @@ class LeRobotDataset(torch.utils.data.Dataset):
         else:
             return get_hf_features_from_features(self.features)
 
-    def _get_query_indices_coarse(self, idx: int, ep_idx: int) -> tuple[dict[str, list[int | bool]]]:
+    def _get_query_indices_coarse(self, idx: int, ep_idx: int, delta_indices: dict[str, list[int]]) -> tuple[dict[str, list[int | bool]]]:
         ep_start = self.episode_data_index["from"][ep_idx]
         ep_end = self.episode_data_index["to"][ep_idx]
         query_indices = {
             key: [max(ep_start.item(), min(ep_end.item() - 1, idx + delta)) for delta in delta_idx]
-            for key, delta_idx in self.delta_indices.items()
+            for key, delta_idx in delta_indices.items()
         }
         padding = {  # Pad values outside of current episode range
             f"{key}_is_pad": torch.BoolTensor(
                 [(idx + delta < ep_start.item()) | (idx + delta >= ep_end.item()) for delta in delta_idx]
             )
-            for key, delta_idx in self.delta_indices.items()
+            for key, delta_idx in delta_indices.items()
         }
         return query_indices, padding
 
-    def _get_query_indices_fine(self, idx: int, ep_idx: int, sub_task_index: torch.Tensor, frame_index: torch.Tensor) -> tuple[dict[str, list[int | bool]]]:
+    def _get_query_indices_fine(self, idx: int, ep_idx: int, sub_task_index: torch.Tensor, frame_index: torch.Tensor, delta_indices: dict[str, list[int]]) -> tuple[dict[str, list[int | bool]]]:
         ep_start = self.episode_data_index["from"][ep_idx]
         sub_task_start = ep_start + frame_index - sub_task_index[0]
         sub_task_end = ep_start + frame_index + sub_task_index[1]
         query_indices = {
             key: [max(sub_task_start.item(), min(sub_task_end.item(), idx + delta)) for delta in delta_idx]
-            for key, delta_idx in self.delta_indices.items()
+            for key, delta_idx in delta_indices.items()
         }
         padding = {  # Pad values outside of current episode range
             f"{key}_is_pad": torch.BoolTensor(
                 [(idx + delta < sub_task_start.item()) | (idx + delta > sub_task_end.item()) for delta in delta_idx]
             )
-            for key, delta_idx in self.delta_indices.items()
+            for key, delta_idx in delta_indices.items()
         }
         return query_indices, padding
 
@@ -699,19 +701,30 @@ class LeRobotDataset(torch.utils.data.Dataset):
         selected_ep_idx = self.episodes.index(ep_idx) if self.episodes is not None else ep_idx
 
         query_indices = None
-        if self.delta_indices is not None:
+        if self.delta_timestamps is not None:
+            # Compute delta_indices dynamically or use precomputed value
+            if self.delta_timestamps_trans is not None:
+                # Apply transform function for each key
+                current_delta_timestamps = {
+                    key: self.delta_timestamps_trans[key](ts) if key in self.delta_timestamps_trans else ts
+                    for key, ts in self.delta_timestamps.items()
+                }
+                delta_indices = get_delta_indices(current_delta_timestamps, self.fps)
+            else:
+                delta_indices = self.delta_indices  # use precomputed value
+
             if self.use_coarse_task:
                 item["task_index"] = item["task_index"][0]
                 item["episode_length"] = torch.tensor(self.meta.episodes[ep_idx]["length"])
                 item["reward"] = item["frame_index"] - item["episode_length"] + 1
-                query_indices, padding = self._get_query_indices_coarse(idx, selected_ep_idx)
+                query_indices, padding = self._get_query_indices_coarse(idx, selected_ep_idx, delta_indices)
             else:
                 item["task_index"] = item["task_index"][1]
                 sub_task_index = item["sub_task_index"]
                 frame_index = item["frame_index"]
                 item["episode_length"] = sub_task_index[0] + sub_task_index[1] + 1
                 item["reward"] = -sub_task_index[1]
-                query_indices, padding = self._get_query_indices_fine(idx, selected_ep_idx, sub_task_index, frame_index)
+                query_indices, padding = self._get_query_indices_fine(idx, selected_ep_idx, sub_task_index, frame_index, delta_indices)
             query_result = self._query_hf_dataset(query_indices)
             item = {**item, **padding}
             for key, val in query_result.items():
@@ -1248,6 +1261,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         episodes: dict | None = None,
         image_transforms: Callable | None = None,
         delta_timestamps: dict[list[float]] | None = None,
+        delta_timestamps_trans: dict[str, Callable[[list[float]], list[float]]] | None = None,
         tolerances_s: dict | None = None,
         download_videos: bool = True,
         local_files_only: bool = False,
@@ -1270,6 +1284,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
                 episodes=episodes[repo_id] if episodes else None,
                 image_transforms=image_transforms,
                 delta_timestamps=delta_timestamps,
+                delta_timestamps_trans=delta_timestamps_trans,
                 tolerance_s=self.tolerances_s[repo_id],
                 download_videos=download_videos,
                 local_files_only=local_files_only,

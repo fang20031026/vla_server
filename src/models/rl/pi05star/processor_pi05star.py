@@ -77,7 +77,7 @@ class Pi05StarProcessor(ProcessorMixin, BaseProcessor):
         self.advantage_threshold_ratio = advantage_threshold_ratio
         self.advantage_dropout = advantage_dropout
         self.advantage_threshold = self._load_advantage_threshold(
-            advantage_use=True,  # Always enabled
+            advantage_use=True if phase == "train" else False,  # Always enabled
             normalization_base_path=self.normalization_base_path,
             advantage_threshold_ratio=self.advantage_threshold_ratio,
         )
