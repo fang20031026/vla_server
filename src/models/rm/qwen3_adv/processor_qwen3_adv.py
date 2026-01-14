@@ -238,15 +238,15 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
 
         if self.state_use:
             state_key = self.key_mapping["state"]
-            # Select and pad state fields (for state pairs)
-            select_pad_transform = self.create_select_pad_pair_transform(
+            # Select and pad state fields - handles (2, D) automatically
+            select_pad_transform = self.create_select_pad_transform(
                 field_keys=[state_key],
                 action_valid_dim=self.action_valid_dim,
                 action_max_dim=self.action_max_dim,
             )
 
-            # Apply action-mode transform for state pairs
-            action_mode_transform = self.create_action_pair_transform(
+            # Apply action-mode transform - handles (2, D) automatically
+            action_mode_transform = self.create_action_transform(
                 mode="apply",
                 state_key=state_key,
                 actions_key=None,
@@ -257,8 +257,8 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
                 action_valid_dim=self.action_valid_dim,
             )
 
-            # Normalization for state pairs
-            normalize_transform = self.create_normalize_pair_transform(
+            # Normalization - handles (2, D) via broadcasting
+            normalize_transform = self.create_normalize_transform(
                 field_mapping={"state": state_key},
                 normalization_stats=self.normalization_stats,
                 normalization_stats_share=self.normalization_stats_share,
@@ -297,13 +297,15 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
 
         if self.state_use:
             state_key = self.key_mapping["state"]
-            select_pad_transform = self.create_select_pad_pair_transform(
+            # Select and pad state fields - handles (2, D) automatically
+            select_pad_transform = self.create_select_pad_transform(
                 field_keys=[state_key],
                 action_valid_dim=self.action_valid_dim,
                 action_max_dim=self.action_max_dim,
             )
 
-            action_mode_transform = self.create_action_pair_transform(
+            # Apply action-mode transform - handles (2, D) automatically
+            action_mode_transform = self.create_action_transform(
                 mode="apply",
                 state_key=state_key,
                 actions_key=None,
@@ -314,7 +316,8 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
                 action_valid_dim=self.action_valid_dim,
             )
 
-            normalize_transform = self.create_normalize_pair_transform(
+            # Normalization - handles (2, D) via broadcasting
+            normalize_transform = self.create_normalize_transform(
                 field_mapping={"state": state_key},
                 normalization_stats=self.normalization_stats,
                 normalization_stats_share=self.normalization_stats_share,
@@ -339,119 +342,36 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
 
         return self.compose_transforms(transforms)
 
-    # ---------- State pair transform methods ----------
-    def create_select_pad_pair_transform(
+    # ---------- Value computation ----------
+    def _compute_normalized_value(
         self,
-        field_keys: List[str],
-        action_valid_dim: Dict[str, Tuple[int, int]],
-        action_max_dim: int,
-    ) -> Callable:
-        """Create transform for state pairs."""
-        single_transform = self.create_select_pad_transform(
-            field_keys=field_keys,
-            action_valid_dim=action_valid_dim,
-            action_max_dim=action_max_dim,
-        )
+        rewards: np.ndarray,
+        is_episode_successes: np.ndarray,
+        max_episode_lengths: np.ndarray,
+    ) -> np.ndarray:
+        """Compute normalized value from rewards and episode success flags.
 
-        def select_pad_pair_transform(instance: Dict) -> Dict:
-            for key in field_keys:
-                if key not in instance:
-                    continue
-                # instance[key] has shape (2, D)
-                state_pair = instance[key]
-                state1 = state_pair[0]  # (D,)
-                state2 = state_pair[1]  # (D,)
+        Args:
+            rewards: Reward values, shape (B,) or (B, 2)
+            is_episode_successes: Episode success flags, shape (B,) or (B, 2)
+            max_episode_lengths: Maximum episode lengths, shape (B,)
 
-                # Process each state
-                temp1 = {key: state1}
-                temp2 = {key: state2}
-                temp1 = single_transform(temp1)
-                temp2 = single_transform(temp2)
+        Returns:
+            Normalized values with same shape as rewards
+        """
+        # Expand dimensions for broadcasting when rewards has 2 dims
+        if rewards.ndim == 2:
+            max_episode_lengths = max_episode_lengths[:, np.newaxis]  # (B, 1)
+            if is_episode_successes.ndim == 1:
+                is_episode_successes = is_episode_successes[:, np.newaxis]  # (B, 1)
 
-                # Store as separate keys
-                instance[f"{key}_state1"] = temp1[key]
-                instance[f"{key}_state2"] = temp2[key]
-                del instance[key]
-
-            return instance
-
-        return select_pad_pair_transform
-
-    def create_action_pair_transform(
-        self,
-        mode: str,
-        state_key: str,
-        actions_key: Optional[str],
-        action_mode: str,
-        action_delta_mask: Optional[Tuple[int, ...]],
-        state_axis: str,
-        action_axis: str,
-        action_valid_dim: Dict[str, Tuple[int, int]],
-    ) -> Callable:
-        """Create action transform for state pairs."""
-        single_transform = self.create_action_transform(
-            mode=mode,
-            state_key=state_key,
-            actions_key=actions_key,
-            action_mode=action_mode,
-            action_delta_mask=action_delta_mask,
-            state_axis=state_axis,
-            action_axis=action_axis,
-            action_valid_dim=action_valid_dim,
-        )
-
-        def action_pair_transform(instance: Dict) -> Dict:
-            # Process state1
-            state1_key = f"{state_key}_state1"
-            if state1_key in instance:
-                temp1 = {state_key: instance[state1_key]}
-                temp1 = single_transform(temp1)
-                instance[state1_key] = temp1[state_key]
-
-            # Process state2
-            state2_key = f"{state_key}_state2"
-            if state2_key in instance:
-                temp2 = {state_key: instance[state2_key]}
-                temp2 = single_transform(temp2)
-                instance[state2_key] = temp2[state_key]
-
-            return instance
-
-        return action_pair_transform
-
-    def create_normalize_pair_transform(
-        self,
-        field_mapping: Dict[str, str],
-        normalization_stats: Dict,
-        normalization_stats_share: bool,
-        mode: str,
-    ) -> Callable:
-        """Create normalization transform for state pairs."""
-        single_transform = self.create_normalize_transform(
-            field_mapping=field_mapping,
-            normalization_stats=normalization_stats,
-            normalization_stats_share=normalization_stats_share,
-            mode=mode,
-        )
-
-        def normalize_pair_transform(instance: Dict) -> Dict:
-            for _, key in field_mapping.items():
-                state1_key = f"{key}_state1"
-                state2_key = f"{key}_state2"
-
-                if state1_key in instance:
-                    temp1 = {key: instance[state1_key], "dataset_name": instance.get("dataset_name")}
-                    temp1 = single_transform(temp1)
-                    instance[state1_key] = temp1[key]
-
-                if state2_key in instance:
-                    temp2 = {key: instance[state2_key], "dataset_name": instance.get("dataset_name")}
-                    temp2 = single_transform(temp2)
-                    instance[state2_key] = temp2[key]
-
-            return instance
-
-        return normalize_pair_transform
+        # Add episode end reward
+        values = rewards + (is_episode_successes - 1) * max_episode_lengths
+        # Normalize values using max_episode_length
+        normalized_values = values / max_episode_lengths
+        # Clip to valid range [-1, 0]
+        normalized_values = np.clip(normalized_values, -1.0, 0.0)
+        return normalized_values
 
     # ---------- Batch packing ----------
     def __call__(self, instances: Sequence[Dict]) -> BatchFeature:
@@ -468,11 +388,17 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
         # Each sample has: [state1_cam1, state1_cam2, ..., state2_cam1, state2_cam2, ...]
         # Image pairs after transform have shape (2, C, H, W)
         images_nested = []
+        import ipdb; ipdb.set_trace()
         for instance in instances:
             sample_images = []
             # Add all state1 images (first frame of each pair)
             for key in self.image_input_keys:
                 image_pair = instance[key]  # (2, C, H, W)
+                if image_pair.ndim != 4 or image_pair.shape[0] != 2:
+                    raise ValueError(
+                        f"Expected image pair with shape (2, C, H, W) for key '{key}', "
+                        f"but got shape {image_pair.shape}."
+                    )
                 sample_images.append(image_pair[0])  # state1 image
             # Add all state2 images (second frame of each pair)
             for key in self.image_input_keys:
@@ -488,11 +414,10 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
         cleaned_text = [instance[prompt_key].strip().replace("_", " ").replace("\n", " ") for instance in instances]
 
         if self.state_use:
-            state1_key = f"{state_key}_state1"
-            state2_key = f"{state_key}_state2"
-
-            state1_batch = torch.stack([instance[state1_key] for instance in instances], dim=0)
-            state2_batch = torch.stack([instance[state2_key] for instance in instances], dim=0)
+            # State after transform has shape (2, D)
+            state_batch = torch.stack([instance[state_key] for instance in instances], dim=0)  # (B, 2, D)
+            state1_batch = state_batch[:, 0, :]  # (B, D)
+            state2_batch = state_batch[:, 1, :]  # (B, D)
 
             # Discretize states into bins
             discretized_states1 = np.digitize(state1_batch.numpy(), bins=_STATE_DIGITIZE_BINS) - 1
@@ -521,16 +446,25 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
 
         # In eval phase, we don't need ground truth advantage
         if self.phase == "train":
-            # Get values for both states and compute advantage
-            values1 = np.stack(
-                [instance["value1"].numpy() for instance in instances], axis=0
-            )
-            values2 = np.stack(
-                [instance["value2"].numpy() for instance in instances], axis=0
-            )
+            # Get reward and is_episode_success pairs from dataset
+            rewards = np.stack(
+                [instance["reward"].numpy() for instance in instances], axis=0
+            )  # (B, 2)
+            is_episode_successes = np.stack(
+                [instance["is_episode_success"].numpy() for instance in instances], axis=0
+            )  # (B,)
+            max_episode_lengths = np.array(
+                [self._episode_length_max_cache[instance["dataset_name"]] for instance in instances],
+                dtype=np.float32,
+            )  # (B,)
+
+            # Compute normalized values
+            normalized_values = self._compute_normalized_value(
+                rewards, is_episode_successes, max_episode_lengths
+            )  # (B, 2)
 
             # Compute advantage = value2 - value1
-            advantages = values2 - values1
+            advantages = normalized_values[:, 1] - normalized_values[:, 0]  # (B,)
 
             # Store as labels (float tensor for regression)
             processed["labels"] = torch.tensor(advantages, dtype=torch.float32)

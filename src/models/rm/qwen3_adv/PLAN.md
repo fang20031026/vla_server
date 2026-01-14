@@ -133,3 +133,37 @@ _MODEL_IMPORTS = {
 1. `build_input_transforms` - 改用 `create_image_transform`
 2. `build_eval_transforms` - 改用 `create_image_transform`
 3. `__call__` - 修正图片访问逻辑
+
+### 进一步简化：删除所有 *_pair_transform 方法 (2024-01)
+
+**问题**：BaseProcessor 中的以下方法都支持多帧/多维输入：
+- `create_select_pad_transform`：使用 `(*data.shape[:-1], action_max_dim)` 支持 `(2, D)` → `(2, action_max_dim)`
+- `_normalize`：使用广播机制，支持 `(2, D)` 输入
+- `create_action_transform`：内部调用 `StateActionTransform`，支持多维输入
+
+因此 `create_select_pad_pair_transform`、`create_action_pair_transform`、`create_normalize_pair_transform` 都是冗余的。
+
+**解决方案**：
+- 删除所有 `*_pair_transform` 方法
+- `build_input_transforms` 和 `build_eval_transforms` 直接使用基类方法
+- `__call__` 中 state 访问改为：`state_batch[:, 0, :]` 和 `state_batch[:, 1, :]`
+
+**最终代码结构**：
+- transform pipeline 直接使用 BaseProcessor 的方法，无需任何自定义 pair transform
+- `__call__` 中手动拆分图片对和 state 对
+
+### Value 计算逻辑修复 (2024-01)
+
+**问题**：数据集中没有直接记录 `value1` 和 `value2` 字段，当前代码错误地访问了不存在的字段。
+
+**解决方案**：
+- 添加 `_compute_normalized_value` 方法，从 qwen3_value 抽象 value 计算逻辑
+- 修改 `__call__` 从 `(2,)` shape 的 reward/is_episode_success 计算 value 差值
+- 修复缩进错误
+
+**计算公式**：
+```python
+values = rewards + (is_episode_successes - 1) * max_episode_lengths
+normalized_values = values / max_episode_lengths
+advantages = normalized_values[:, 1] - normalized_values[:, 0]
+```

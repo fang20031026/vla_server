@@ -425,13 +425,16 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         ):
             action_tokens = [inst[action_token_key] for inst in instances]
 
-            # Concatenate: prompt + action_tokens + EOS
+            # Concatenate: prompt + action_tokens + EOS, with total length limit
             input_ids_list = [
-                torch.cat([
-                    input_ids_list[i],
-                    action_tokens[i],
-                    torch.tensor([self.tokenizer.eos_token_id], dtype=torch.long),
-                ], dim=0)
+                torch.cat(
+                    [
+                        input_ids_list[i],
+                        action_tokens[i][: max(0, self.max_token_length - prompt_lengths[i] - 1)],  # -1 for EOS
+                        torch.tensor([self.tokenizer.eos_token_id], dtype=torch.long),
+                    ],
+                    dim=0,
+                )
                 for i in range(len(instances))
             ]
 

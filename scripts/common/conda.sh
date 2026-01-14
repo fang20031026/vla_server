@@ -7,7 +7,7 @@
 
 # BEGIN AUTO-UPDATED DEFAULTS
 CONDA_BASE_DEFAULT="/kpfs-regular/xavier/miniconda3"
-CONDA_ENV_DEFAULT="robot_learning_dev"
+CONDA_ENV_DEFAULT="robot_learning"
 # END AUTO-UPDATED DEFAULTS
 
 conda_activate_env() {
