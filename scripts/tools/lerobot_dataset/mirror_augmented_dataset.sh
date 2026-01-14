@@ -21,11 +21,11 @@ set -euo pipefail
 
 DATASETS=(
 # Add dataset paths here, one per line:
-"Fold_clothes_infer_iter_1"
+"Fold_clothes_shake"
 # "dataset_dir_2"
 )
 OUTPUT_DIR=""
-BASE_PATH="/kpfs-regular/xavier/data/Fold_clothes/Fold_clothes_Right"
+BASE_PATH="/kpfs-regular/xavier/data/Fold_clothes"
 REPO_ID="lerobot_so3_data_30hz"
 MAX_WORKERS=4
 PARALLEL=1
@@ -51,7 +51,7 @@ if [[ -n "$OUTPUT_DIR" && ${#DATASETS[@]} -gt 1 ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
 
 source "$REPO_ROOT/scripts/common/conda.sh"

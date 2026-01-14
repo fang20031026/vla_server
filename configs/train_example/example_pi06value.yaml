@@ -97,17 +97,18 @@ processor_kwargs:
 video_resolution: [224, 224]  # video resolution for dataset [height, width]
 robot_datasets:
   - dataset_name: "astribot"  # name of the robot dataset
-    lerobot_version: "v16"  # v16 or v20
+    lerobot_version: "v20"  # v16 or v20
     repo_id_list:  # list of [repo_id, train/eval ratio(eg. train 0.9/eval 0.1)] pairs
-      - ["pi0_shovel_popcorn/11192250_001/lerobot_so3_data_30hz", 0.9]
-    dataset_root: "/kpfs-regular/autodeploy_dataset/popcorn"  # root directory for dataset
+      - ["lerobot_so3_data_30hz", 0.9]
+    dataset_root: "examples/data"  # root directory for dataset
     # Action sequence timestamp configuration
     delta_timestamps:
       cartesian_so3_dict.cartesian_pose_command:
         stride: 1  # stride between action steps
-        length: 32  # number of action steps
+        length: 32  # number of action steps (should match chunk_size)
     local_files_only: true  # whether to use only local files
     skip_frames: 0  # number of frames to skip at the beginning
+    use_coarse_task: true  # whether to use coarse-grained task descriptions
 
 ### Training Arguments:
 # deepspeed: "configs/deepspeed/zero1.json"  # only used in multi-gpu training

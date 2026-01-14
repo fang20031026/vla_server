@@ -29,7 +29,7 @@ done
 [[ -z "$EPISODES" ]] && { echo "Error: --episodes is required" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
 
 source "$REPO_ROOT/scripts/common/conda.sh"

@@ -24,6 +24,8 @@ _MODEL_IMPORTS = {
 
     # RM (Reward Model) models
     "pi06value": "src.models.rm.pi06_value",
+    "qwen3value": "src.models.rm.qwen3_value",
+    "qwen3adv": "src.models.rm.qwen3_adv",
 
     # RL models
     "pi05star": "src.models.rl.pi05star",

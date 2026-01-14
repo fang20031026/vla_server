@@ -1,18 +1,17 @@
 #!/bin/bash
-# Compute N-step advantages by running a value model over the dataset.
+# Compute per-frame value predictions and write them back to the dataset (key: value).
 #
 # Usage:
-#   bash scripts/tools/compute_advantages.sh -c <path> -d <dir> [-n N] [-b N] [-w N]
+#   bash scripts/tools/compute_values.sh -c <path> -d <dir> [-b N] [-w N]
 #
 # Options:
 #   -c, --config          Config file path (required)
 #   -d, --checkpoint_dir  Checkpoint directory path (required)
-#   -n, --n_step          N-step (default: 32)
 #   -b, --batch_size      Batch size (default: 64)
 #   -w, --num_workers     DataLoader workers (default: 32)
 #
 # Example:
-#   bash scripts/tools/compute_advantages.sh -c configs/train_example/example_pi0.yaml -d /path/to/checkpoint
+#   bash scripts/tools/compute_values.sh -c configs/train_example/example_pi0.yaml -d /path/to/checkpoint
 
 set -euo pipefail
 
@@ -21,7 +20,6 @@ export CUDA_VISIBLE_DEVICES=0
 # Defaults
 CONFIG_PATH=""
 CHECKPOINT_DIR=""
-N_STEP=32
 BATCH_SIZE=64
 NUM_WORKERS=32
 
@@ -30,7 +28,6 @@ while [[ $# -gt 0 ]]; do
   case $1 in
     -c|--config)         CONFIG_PATH="$2"; shift 2 ;;
     -d|--checkpoint_dir) CHECKPOINT_DIR="$2"; shift 2 ;;
-    -n|--n_step)         N_STEP="$2"; shift 2 ;;
     -b|--batch_size)     BATCH_SIZE="$2"; shift 2 ;;
     -w|--num_workers)    NUM_WORKERS="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
@@ -41,7 +38,7 @@ done
 [[ -z "$CHECKPOINT_DIR" ]] && { echo "Error: --checkpoint_dir is required" >&2; exit 1; }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
 
 source "$REPO_ROOT/scripts/common/conda.sh"
@@ -57,23 +54,21 @@ if [ ! -d "$CHECKPOINT_DIR" ]; then
   exit 1
 fi
 
-CMD=(python tools/pi06value/compute_advantages.py
-  --checkpoint_dir "$CHECKPOINT_DIR"
-  --config_path "$CONFIG_PATH"
-  --n_step "$N_STEP"
-  --batch_size "$BATCH_SIZE"
-  --num_workers "$NUM_WORKERS"
-)
-
 echo "=========================================="
-echo "Compute Advantages"
+echo "Compute Values"
 echo "=========================================="
 echo "Config:          $CONFIG_PATH"
 echo "checkpoint_dir:  $CHECKPOINT_DIR"
-echo "n_step:          $N_STEP"
 echo "batch_size:      $BATCH_SIZE"
 echo "num_workers:     $NUM_WORKERS"
 echo "=========================================="
 echo ""
+
+CMD=(python tools/pi06value/compute_values.py
+  --checkpoint_dir "$CHECKPOINT_DIR"
+  --config_path "$CONFIG_PATH"
+  --batch_size "$BATCH_SIZE"
+  --num_workers "$NUM_WORKERS"
+)
 
 "${CMD[@]}"
