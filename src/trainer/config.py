@@ -106,12 +106,8 @@ class ModelArguments:
             Dictionary of configuration parameters for model initialization.
             Excludes meta parameters (model_name_or_path, processor settings, LoRA configs).
         """
-        d = asdict(self)
-        # Remove meta parameters from config
-        for k in list(d.keys()):
-            if k in self._META_KEYS:
-                d.pop(k)
-        d.update(**self.model_kwargs)
+        d = {k: v for k, v in asdict(self).items() if k not in self._META_KEYS}
+        d.update(self.model_kwargs)
         if drop_none:
             d = {k: v for k, v in d.items() if v is not None}
         return d

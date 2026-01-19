@@ -83,12 +83,13 @@ class GemmaRMSNorm(nn.Module):
         # adaptive RMSNorm (if cond is provided and dense layer exists)
         if cond.shape[-1] != self.cond_dim:
             raise ValueError(f"Expected cond dimension {self.cond_dim}, got {cond.shape[-1]}")
-        
-        #self.dense.to(dtype=torch.bfloat16).to(dtype=torch.float32)
+
         modulation = self.dense(cond)
-        # Reshape modulation to broadcast properly: [batch, 1, features] for [batch, seq, features]
-        if len(x.shape) == 3:  # [batch, seq, features]
-            modulation = modulation.unsqueeze(1)
+        # Support per-token conditioning for RTC (Real-Time Control):
+        # - If cond is (batch, hidden_dim), modulation is (batch, 3*hidden_dim) -> unsqueeze to broadcast
+        # - If cond is (batch, seq, hidden_dim), modulation is (batch, seq, 3*hidden_dim) -> no unsqueeze
+        if len(x.shape) == 3 and len(modulation.shape) == 2:
+            modulation = modulation.unsqueeze(1)  # (batch, 1, 3*hidden_dim)
         
         scale, shift, gate = torch.chunk(modulation, 3, dim=-1)
         

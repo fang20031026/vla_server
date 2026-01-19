@@ -31,40 +31,42 @@ _DEFAULT_KEY_MAPPING: dict[str, Any] = {
 
 
 class BasePolicy(abc.ABC):
+    """Abstract base class for policy implementations."""
+
     @abc.abstractmethod
     def infer(self, obs: dict[str, Any]) -> dict[str, Any]:
         """Infer actions from observations."""
 
     def reset(self) -> None:
         """Reset the policy to its initial state."""
-        pass
 
 
 def _env_flag(var_name: str, default: bool = False) -> bool:
-    v = os.getenv(var_name)
-    if v is None:
+    """Check environment variable as boolean flag."""
+    value = os.getenv(var_name)
+    if value is None:
         return default
-    return v not in ("0", "false", "False", "no", "No", "")
+    return value not in ("0", "false", "False", "no", "No", "")
 
 
 def set_seed(seed: int, *, force_determinism: bool | None = None) -> None:
-    """Set seed; optionally configure deterministic/cuDNN benchmarking via env FORCE_DETERMINISM."""
+    """Set random seed for reproducibility."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+
     if force_determinism is None:
         force_determinism = _env_flag("FORCE_DETERMINISM", False)
-    if force_determinism:
-        torch.backends.cudnn.deterministic = True
-        torch.backends.cudnn.benchmark = False
-    else:
-        torch.backends.cudnn.deterministic = False
-        torch.backends.cudnn.benchmark = True
+
+    torch.backends.cudnn.deterministic = force_determinism
+    torch.backends.cudnn.benchmark = not force_determinism
 
 
 class Policy(BasePolicy):
+    """Main policy wrapper for model inference."""
+
     def __init__(
         self,
         model: AutoModel,
@@ -74,20 +76,36 @@ class Policy(BasePolicy):
         seed: int = 0,
         cfg_beta: float = 1.0,
         denoise_num_steps: int = 10,
+        rtc_delay: int = 0,
+        control_freq: float = 30.0,
         metadata: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         self._model = model
         self._processor = processor
         self._cfg_beta = cfg_beta
         self._denoise_num_steps = denoise_num_steps
+        self._rtc_delay = rtc_delay
+        self._control_freq = control_freq
+        self._control_period = 1.0 / control_freq
         self._metadata = metadata or {}
         self._device = next(model.parameters()).device
+        self._last_absolute_actions: np.ndarray | None = None
+        self._last_obs_timestamp: float | None = None
+        self._is_first_rtc_inference: bool = True
+
         model.eval()
         set_seed(seed)
+
         if warm_up_model:
             self._warm_up_model()
 
-    def move_to_device(self, value):
+    @property
+    def metadata(self) -> dict[str, Any]:
+        """Return policy metadata."""
+        return self._metadata
+
+    def move_to_device(self, value: Any) -> Any:
+        """Recursively move tensors to the model's device."""
         if isinstance(value, torch.Tensor):
             return value.to(self._device, non_blocking=True)
         if isinstance(value, dict):
@@ -97,34 +115,129 @@ class Policy(BasePolicy):
         return value
 
     def infer(self, obs: dict) -> dict:
+        """Infer actions from observations. Uses RTC when rtc_delay > 0."""
+        if self._rtc_delay > 0:
+            return self._infer_with_rtc(obs)
+        return self._infer_standard(obs)
+
+    def infer_batch(self, obs: Any, raw_state: list, dataset_name: list[str]) -> dict:
+        """Batch inference for multiple observations."""
+        batched_inputs = self.move_to_device(obs.data)
+        batched_inputs["denoise_num_steps"] = self._denoise_num_steps
+
+        with torch.inference_mode():
+            with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
+                actions = self._model.predict_actions(**batched_inputs)
+
+        pred_actions = [
+            self._processor.post_process(action, state, ds_name)
+            for action, state, ds_name in zip(actions, raw_state, dataset_name)
+        ]
+
+        return {"state": raw_state, "actions": pred_actions}
+
+    def reset(self) -> None:
+        """Reset the policy to its initial state, clearing RTC history."""
+        self._last_absolute_actions = None
+        self._last_obs_timestamp = None
+        self._is_first_rtc_inference = True
+
+    def _infer_standard(self, obs: dict) -> dict:
+        """Standard inference without RTC."""
         state = obs["state"].copy()
-        dataset_name = self._metadata.get("dataset_name", "astribot") 
+        dataset_name = self._metadata.get("dataset_name", "astribot")
         obs["dataset_name"] = dataset_name
+
         obs = (self._processor.input_transforms(obs),)
         batched_inputs = self._processor(obs).data
         batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
         batched_inputs["denoise_num_steps"] = self._denoise_num_steps
         batched_inputs = self.move_to_device(batched_inputs)
+
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)[0]
             actions = self._processor.post_process(actions, state, dataset_name)
-        outputs = {"state": state, "actions": actions}
-        return outputs
 
-    def infer_batch(self, obs, raw_state, dataset_name: str):
-        batched_inputs = self.move_to_device(obs.data)
+        return {"state": state, "actions": actions}
+
+    def _infer_with_rtc(self, obs: dict) -> dict:
+        """Inference with RTC (Real-Time Chunking) support."""
+        state = obs["state"].copy()
+        dataset_name = self._metadata.get("dataset_name", "astribot")
+        obs["dataset_name"] = dataset_name
+
+        # Calculate dynamic execute_steps based on timestamp difference
+        current_obs_timestamp = obs.get("obs_timestamp")
+        execute_steps = self._calculate_execute_steps(current_obs_timestamp)
+
+        action_prefix = self._prepare_action_prefix(state, self._rtc_delay, execute_steps)
+
+        obs = (self._processor.input_transforms(obs),)
+        batched_inputs = self._processor(obs).data
+        batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
         batched_inputs["denoise_num_steps"] = self._denoise_num_steps
+
+        if action_prefix is not None:
+            batched_inputs["action_prefix"] = action_prefix
+            batched_inputs["rtc_delay"] = self._rtc_delay
+
+        batched_inputs = self.move_to_device(batched_inputs)
+
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                actions = self._model.predict_actions(**batched_inputs)
-        pred_actions = []
-        for action, state, dataset_name in zip(actions, raw_state, dataset_name):
-            pred_actions.append(self._processor.post_process(action, state, dataset_name))
-        outputs = {"state": raw_state, "actions": pred_actions}
-        return outputs
+                actions = self._model.predict_actions(**batched_inputs)[0]
 
-    def _warm_up_model(self):
+            self._last_absolute_actions = self._processor.post_process(
+                actions.clone(), state, dataset_name
+            )
+            actions = self._processor.post_process(actions, state, dataset_name)
+
+        # Save current timestamp for next inference
+        self._last_obs_timestamp = current_obs_timestamp
+
+        return {"state": state, "actions": actions}
+
+    def _calculate_execute_steps(self, current_obs_timestamp: float | None) -> int:
+        """Calculate execute steps based on timestamp difference."""
+        if self._last_obs_timestamp is None or current_obs_timestamp is None:
+            return 1
+
+        # Second inference (first time using action_prefix), conservative estimate
+        if self._is_first_rtc_inference:
+            self._is_first_rtc_inference = False
+            return 1
+
+        time_diff = current_obs_timestamp - self._last_obs_timestamp
+        execute_steps = max(1, int(round(time_diff / self._control_period)))
+
+        # Limit to valid range
+        chunk_size = self._model.config.chunk_size
+        max_steps = chunk_size - self._rtc_delay
+        return min(execute_steps, max(1, max_steps))
+
+    def _prepare_action_prefix(
+        self, state: np.ndarray, rtc_delay: int, execute_steps: int
+    ) -> torch.Tensor | None:
+        """Prepare action prefix for RTC inference."""
+        if self._last_absolute_actions is None or rtc_delay <= 0:
+            return None
+
+        shifted_actions = np.zeros_like(self._last_absolute_actions)
+        shifted_actions[:rtc_delay] = self._last_absolute_actions[execute_steps:]
+
+        sample = {"state": state.copy(), "actions": shifted_actions}
+        action_prefix_transform = self._processor.build_action_prefix_transforms()
+        action_prefix_transform(sample)
+
+        delta_actions = sample["actions"]
+        if not isinstance(delta_actions, torch.Tensor):
+            delta_actions = torch.from_numpy(delta_actions).float()
+
+        return delta_actions.unsqueeze(0)
+
+    def _warm_up_model(self) -> None:
+        """Warm up model with mock observations."""
         module_logger.info("Beginning model warm-up...")
         with torch.no_grad():
             for _ in range(3):
@@ -132,82 +245,87 @@ class Policy(BasePolicy):
                 _ = self.infer(obs)
         module_logger.info("Finished model warm-up")
 
-    @property
-    def metadata(self) -> dict[str, Any]:
-        return self._metadata
+
+def _load_lora_model(
+    checkpoint_path: Path,
+    attn_implementation: str,
+    torch_dtype: str,
+) -> AutoModel:
+    """Load a LoRA checkpoint and merge weights into base model."""
+    base_model_path = checkpoint_path.parent / "base_model"
+    if not base_model_path.exists():
+        raise FileNotFoundError(
+            f"Base model not found at: {base_model_path}\n"
+            f"When using LoRA checkpoints, base model should be saved at output_dir/base_model"
+        )
+
+    ensure_model_registered(base_model_path)
+    module_logger.info("Loading base model from: %s", base_model_path)
+
+    base_model = AutoModel.from_pretrained(
+        str(base_model_path),
+        trust_remote_code=True,
+        attn_implementation=attn_implementation,
+        torch_dtype=torch_dtype,
+        local_files_only=True,
+        device_map="auto",
+    )
+
+    module_logger.info("Loading LoRA adapter from: %s", checkpoint_path)
+    model = PeftModel.from_pretrained(base_model, checkpoint_path, is_trainable=False)
+
+    module_logger.info("Merging LoRA weights into base model...")
+    return model.merge_and_unload()
+
+
+def _load_full_model(
+    checkpoint_dir: str | Path,
+    attn_implementation: str,
+    torch_dtype: str,
+) -> AutoModel:
+    """Load a regular full model checkpoint."""
+    return AutoModel.from_pretrained(
+        checkpoint_dir,
+        trust_remote_code=True,
+        attn_implementation=attn_implementation,
+        torch_dtype=torch_dtype,
+        local_files_only=True,
+        device_map="auto",
+    )
 
 
 def create_trained_policy(
     checkpoint_dir: Path | str,
     *,
     attn_implementation: str = "eager",
-    torch_dtype: str = "bfloat16",  # "bfloat16" or "float32"
+    torch_dtype: str = "bfloat16",
     key_mapping: dict[str, Any] | None = None,
     warm_up_model: bool = False,
     cfg_beta: float = 1.0,
     denoise_num_steps: int = 10,
+    rtc_delay: int = 0,
+    control_freq: float = 30.0,
     metadata: dict[str, Any] | None = None,
-):
+) -> Policy:
+    """Factory function to create policy from checkpoint."""
     module_logger.info("Loading model...")
     ensure_model_registered(checkpoint_dir)
 
-    # Check if this is a LoRA checkpoint
     checkpoint_path = Path(checkpoint_dir)
-    adapter_config_path = checkpoint_path / "adapter_config.json"
+    is_lora = (checkpoint_path / "adapter_config.json").exists()
 
-    if adapter_config_path.exists():
-        # This is a LoRA checkpoint - load with PEFT
+    if is_lora:
         module_logger.info("Detected LoRA checkpoint, loading with PEFT...")
-
-        # Load base model from ../base_model (relative to checkpoint)
-        base_model_path = checkpoint_path.parent / "base_model"
-        if not base_model_path.exists():
-            raise FileNotFoundError(
-                f"Base model not found at: {base_model_path}\n"
-                f"When using LoRA checkpoints, base model should be saved at output_dir/base_model"
-            )
-        ensure_model_registered(base_model_path)
-        module_logger.info("Loading base model from: %s", base_model_path)
-        base_model = AutoModel.from_pretrained(
-            str(base_model_path),
-            trust_remote_code=True,
-            attn_implementation=attn_implementation,
-            torch_dtype=torch_dtype,
-            local_files_only=True,
-            device_map="auto",
-        )
-
-        # Load LoRA adapter
-        module_logger.info("Loading LoRA adapter from: %s", checkpoint_dir)
-        model = PeftModel.from_pretrained(
-            base_model,
-            checkpoint_dir,
-            is_trainable=False  # Inference mode
-        )
-
-        # Merge LoRA weights into base model for faster inference
-        module_logger.info("Merging LoRA weights into base model...")
-        model = model.merge_and_unload()
+        model = _load_lora_model(checkpoint_path, attn_implementation, torch_dtype)
         module_logger.info("LoRA checkpoint loaded and merged successfully")
     else:
-        # Regular full model checkpoint
-        model = AutoModel.from_pretrained(
-            checkpoint_dir,
-            trust_remote_code=True,
-            attn_implementation=attn_implementation,
-            torch_dtype=torch_dtype,
-            local_files_only=True, # only load the model from the local files
-            device_map="auto",
-        )
+        model = _load_full_model(checkpoint_dir, attn_implementation, torch_dtype)
 
     module_logger.info("Loading processor...")
-    processor_args: dict[str, Any] = {}
-    processor_args["phase"] = "eval"
-    # Override key_mapping if provided as parameter
-    if key_mapping is not None:
-        processor_args["key_mapping"] = key_mapping
-    else:
-        processor_args["key_mapping"] = _DEFAULT_KEY_MAPPING
+    processor_args = {
+        "phase": "eval",
+        "key_mapping": key_mapping or _DEFAULT_KEY_MAPPING,
+    }
     module_logger.info("Using key_mapping: %s", processor_args["key_mapping"])
     processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
 
@@ -217,5 +335,7 @@ def create_trained_policy(
         warm_up_model=warm_up_model,
         cfg_beta=cfg_beta,
         denoise_num_steps=denoise_num_steps,
+        rtc_delay=rtc_delay,
+        control_freq=control_freq,
         metadata=metadata,
     )

@@ -94,12 +94,13 @@ class Qwen3AdvModel(PreTrainedModel):
             use_cache=False,
             output_hidden_states=True,
         )
-
+        # import ipdb;ipdb.set_trace()
         # Extract hidden states at last position: (batch, hidden_size)
         hidden_states = outputs.last_hidden_state[:, -1, :]
 
         # Apply regression head: (batch, 1) -> (batch,)
         advantage = self.adv_head(hidden_states).squeeze(-1)
+        print(advantage)
 
         loss = None
         extra_metrics = {}

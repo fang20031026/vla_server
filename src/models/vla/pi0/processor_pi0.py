@@ -1,27 +1,12 @@
-import os
-import json
 import copy
+import json
 import logging
-from typing import (
-    Any,
-    Callable,
-    ClassVar,
-    Dict,
-    List,
-    Literal,
-    Optional,
-    Sequence,
-    Tuple,
-)
-
-import torch
-import numpy as np
 from pathlib import Path
-from transformers import (
-    BatchFeature,
-    GemmaTokenizer,
-    ProcessorMixin
-)
+from typing import Any, Callable, ClassVar, Literal, Sequence
+
+import numpy as np
+import torch
+from transformers import BatchFeature, GemmaTokenizer, ProcessorMixin
 
 from src.trainer.trainer import register_processor
 from src.utils.BaseProcessor import BaseProcessor
@@ -30,69 +15,57 @@ from src.utils.normalize import save
 @register_processor("pi0")
 class Pi0Processor(ProcessorMixin, BaseProcessor):
     """Processor for Pi0 VLA policies."""
-    attributes: ClassVar[List[str]] = ["tokenizer"]
+
+    attributes: ClassVar[list[str]] = ["tokenizer"]
     tokenizer_class: str = "GemmaTokenizer"
 
     def __init__(
         self,
-        key_mapping: Dict[str, Any],
-        image_resolution: Dict[str, Tuple[int, int]],
-        image_augmentation: Dict[str, Dict[str, Any]],
-        action_valid_dim: Dict[str, Tuple[int, int]],
+        key_mapping: dict[str, Any],
+        image_resolution: dict[str, tuple[int, int]],
+        image_augmentation: dict[str, dict[str, Any]],
+        action_valid_dim: dict[str, tuple[int, int]],
         action_max_dim: int = 32,
         action_mode: Literal["delta_so3", "delta_joints", "absolute"] = "delta_so3",
-        action_delta_mask: Optional[Sequence[int]] = None,
+        action_delta_mask: Sequence[int] | None = None,
         action_axis: Literal["self", "base", "torso"] = "self",
         state_axis: Literal["base", "torso", "abstorso"] = "base",
         normalization_mode: Literal["mean_std", "quantile", "none"] = "none",
         normalization_per_timestep: bool = False,
-        normalization_base_path: Optional[str] = None,
+        normalization_base_path: str | None = None,
         normalization_stats_share: bool = True,
-        default_prompts: Optional[Dict[str, str]] = None,
+        default_prompts: dict[str, str] | None = None,
         max_token_length: int = 48,
-        tokenizer: Optional[GemmaTokenizer] = None,
+        tokenizer: GemmaTokenizer | None = None,
         phase: Literal["train", "eval"] = "train",
         **kwargs: Any,
     ) -> None:
-        # Phase flag
         self.phase = phase
-        self.key_mapping: Dict[str, Any] = copy.deepcopy(key_mapping)
-
-        # Image configuration
-        self.image_resolution: Dict[str, Tuple[int, int]] = copy.deepcopy(image_resolution)
-        self.image_augmentation: Dict[str, Dict[str, Any]] = copy.deepcopy(image_augmentation)
-
-        # Action configuration
-        self.action_valid_dim: Dict[str, Tuple[int, int]] = copy.deepcopy(action_valid_dim)
+        self.key_mapping = copy.deepcopy(key_mapping)
+        self.image_resolution = copy.deepcopy(image_resolution)
+        self.image_augmentation = copy.deepcopy(image_augmentation)
+        self.action_valid_dim = copy.deepcopy(action_valid_dim)
         self.action_max_dim = action_max_dim
         self.action_mode = action_mode
-        self.action_delta_mask = tuple(action_delta_mask) if action_delta_mask is not None else None
+        self.action_delta_mask = tuple(action_delta_mask) if action_delta_mask else None
         self.state_axis = state_axis
         self.action_axis = action_axis
-
-        # Normalization configuration
         self.normalization_mode = normalization_mode
         self.normalization_per_timestep = normalization_per_timestep
         self.normalization_base_path = normalization_base_path
         self.normalization_stats_share = normalization_stats_share
         self.normalization_stats = self._load_normalization_stats(
-            self.normalization_mode,
-            self.normalization_base_path,
+            normalization_mode, normalization_base_path
         )
-
-        # Default prompts configuration
         self.default_prompts = default_prompts
-
-        # Text tokenization
         self.max_token_length = max_token_length
+
         if tokenizer is None:
             tokenizer = GemmaTokenizer.from_pretrained("google/paligemma-3b-pt-224")
 
-        # Build transform pipelines
         self.input_transforms = self.build_input_transforms()
         self.output_transforms = self.build_output_transforms()
 
-        # Initialize ProcessorMixin / BaseProcessor
         super().__init__(tokenizer)
 
     # ---------- Convenience properties ----------
@@ -102,7 +75,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         return self.phase == "train"
 
     @property
-    def init_config(self) -> Dict[str, Any]:
+    def init_config(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of the processor initialization config."""
         return {
             "key_mapping": self.key_mapping,
@@ -111,7 +84,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             "action_valid_dim": self.action_valid_dim,
             "action_max_dim": self.action_max_dim,
             "action_mode": self.action_mode,
-            "action_delta_mask": list(self.action_delta_mask) if self.action_delta_mask is not None else None,
+            "action_delta_mask": list(self.action_delta_mask) if self.action_delta_mask else None,
             "state_axis": self.state_axis,
             "action_axis": self.action_axis,
             "normalization_mode": self.normalization_mode,
@@ -129,35 +102,28 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
 
     # ---------- Saving / loading ----------
     def save_pretrained(self, save_directory: str, **kwargs: Any) -> None:
-        """Save processor, tokenizer, and normalization assets.
+        """Save processor, tokenizer, and normalization assets."""
+        processor_dir = Path(save_directory) / "processor"
+        processor_dir.mkdir(parents=True, exist_ok=True)
 
-        This will create:
-            - processor/processor_config.json
-            - processor/normalization_stats.json (if available)
-            - tokenizer files under processor/
-        """
-        save_directory = os.path.join(save_directory, "processor")
-        os.makedirs(save_directory, exist_ok=True)
-
-        # Save tokenizer (GemmaTokenizer)
         if getattr(self, "tokenizer", None) is not None:
-            self.tokenizer.save_pretrained(save_directory)
+            self.tokenizer.save_pretrained(str(processor_dir))
 
-        # Prepare processor config
-        config: Dict[str, Any] = copy.deepcopy(self.init_config)
+        config = copy.deepcopy(self.init_config)
         config["processor_class"] = self.__class__.__name__
-        config["tokenizer_class"] = self.tokenizer.__class__.__name__ if getattr(self, "tokenizer", None) is not None else None
-        # Optional: store internal norm path hint for easier loading
-        config["normalization_base_path"] = str(Path(save_directory) / "norm_stats")
+        config["tokenizer_class"] = (
+            self.tokenizer.__class__.__name__
+            if getattr(self, "tokenizer", None) is not None
+            else None
+        )
+        config["normalization_base_path"] = str(processor_dir / "norm_stats")
 
-        config_path = os.path.join(save_directory, "processor_config.json")
-        with open(config_path, "w", encoding="utf-8") as f:
-            json.dump(config, f, ensure_ascii=False, indent=2)
-        logging.info(f"processor config file saved in {save_directory}/processor_config.json")
+        config_path = processor_dir / "processor_config.json"
+        config_path.write_text(json.dumps(config, ensure_ascii=False, indent=2))
+        logging.info(f"processor config file saved in {processor_dir}/processor_config.json")
 
-        # Save normalization stats (nested dict)
         if getattr(self, "normalization_stats", None):
-            norms_root = Path(save_directory) / "norm_stats"
+            norms_root = processor_dir / "norm_stats"
             norms_root.mkdir(parents=True, exist_ok=True)
             for group_name, stats_dict in self.normalization_stats.items():
                 if not stats_dict:
@@ -165,80 +131,52 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
                 group_dir = norms_root / group_name
                 group_dir.mkdir(parents=True, exist_ok=True)
                 save(group_dir, stats_dict, norm_name="norm_stats.json")
-            logging.info(f"normalization stats saved in {save_directory}/norm_stats/")
+            logging.info(f"normalization stats saved in {processor_dir}/norm_stats/")
 
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path: str, **kwargs: Any) -> "Pi0Processor":
-        """Load processor and tokenizer from a directory.
+        """Load processor and tokenizer from a directory."""
+        processor_dir = Path(pretrained_model_name_or_path) / "processor"
+        config_path = processor_dir / "processor_config.json"
 
-        Args:
-            pretrained_model_name_or_path: Path or repository id.
-            kwargs: Any initialization overrides, e.g. `phase="eval"`,
-                `normalization_base_path="..."`, etc.
-
-        Returns:
-            A Pi0Processor instance initialized from saved config.
-        """
-        # Load processor config
-        processor_directory = os.path.join(pretrained_model_name_or_path, "processor")
-        config_path = os.path.join(processor_directory, "processor_config.json")
-        if not os.path.isfile(config_path):
+        if not config_path.is_file():
             raise FileNotFoundError(
                 f"Pi0Processor config file not found at {config_path}. "
                 "Make sure `save_pretrained` was called for this processor."
             )
 
-        with open(config_path, "r", encoding="utf-8") as f:
-            init_config: Dict[str, Any] = json.load(f)
-
-        # Remove meta fields
+        init_config: dict[str, Any] = json.loads(config_path.read_text())
         init_config.pop("processor_class", None)
         init_config.pop("tokenizer_class", None)
 
-        # Type restoration for tuples and sequences
-        if "image_resolution" in init_config and isinstance(init_config["image_resolution"], dict):
-            init_config["image_resolution"] = {
-                k: tuple(v) for k, v in init_config["image_resolution"].items()
-            }
+        # Restore tuple types from JSON lists
+        for key in ("image_resolution", "action_valid_dim"):
+            if key in init_config and isinstance(init_config[key], dict):
+                init_config[key] = {k: tuple(v) for k, v in init_config[key].items()}
 
-        if "action_valid_dim" in init_config and isinstance(init_config["action_valid_dim"], dict):
-            init_config["action_valid_dim"] = {
-                k: tuple(v) for k, v in init_config["action_valid_dim"].items()
-            }
-
-        if "action_delta_mask" in init_config and init_config["action_delta_mask"] is not None:
+        if init_config.get("action_delta_mask") is not None:
             init_config["action_delta_mask"] = tuple(init_config["action_delta_mask"])
 
-        # Load tokenizer unless explicitly provided
         tokenizer = kwargs.pop("tokenizer", None)
         if tokenizer is None:
-            tokenizer = GemmaTokenizer.from_pretrained(processor_directory)
+            tokenizer = GemmaTokenizer.from_pretrained(str(processor_dir))
 
-        # Force normalization_base_path to the internal saved location
-        norms_root = Path(processor_directory) / "norm_stats"
+        norms_root = processor_dir / "norm_stats"
         if norms_root.exists():
             init_config["normalization_base_path"] = str(norms_root)
 
-        # Allow caller to override any init_config field via kwargs
-        allowed_override_keys = {
-            "phase",
-            "key_mapping",
-            "normalization_base_path",
-            "max_token_length",
-        }
+        allowed_override_keys = {"phase", "key_mapping", "normalization_base_path", "max_token_length"}
         user_overrides = {k: v for k, v in kwargs.items() if k in allowed_override_keys}
         init_config.update(user_overrides)
 
         return cls(tokenizer=tokenizer, **init_config)
 
     # ---------- Transform pipelines ----------
-    def build_input_transforms(self) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
+    def build_input_transforms(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
         """Build the per-sample input transform pipeline."""
-
         state_key = self.key_mapping["state"]
         actions_key = self.key_mapping.get("actions")
 
-        # Image transform (resize, augmentation, normalization)
         image_transform = self.create_image_transform(
             images_mapping=self.key_mapping["images"],
             image_resolution=self.image_resolution,
@@ -247,9 +185,8 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             phase=self.phase,
         )
 
-        # Select and pad state / actions fields
         input_field_keys = [state_key]
-        if self.is_train and actions_key is not None:
+        if self.is_train and actions_key:
             input_field_keys.append(actions_key)
 
         select_pad_transform = self.create_select_pad_transform(
@@ -258,7 +195,6 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             action_max_dim=self.action_max_dim,
         )
 
-        # Apply action-mode transform (delta / absolute / frame conversion)
         action_mode_transform = self.create_action_transform(
             mode="apply",
             state_key=state_key,
@@ -270,9 +206,8 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             action_valid_dim=self.action_valid_dim,
         )
 
-        # Normalization
-        norm_field_mapping: Dict[str, str] = {"state": state_key}
-        if self.is_train and actions_key is not None:
+        norm_field_mapping: dict[str, str] = {"state": state_key}
+        if self.is_train and actions_key:
             norm_field_mapping["actions"] = actions_key
 
         normalize_transform = self.create_normalize_transform(
@@ -289,7 +224,6 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             normalize_transform,
         ]
 
-        # Add default prompt transform if configured
         if self.default_prompts is not None:
             default_prompt_transform = self.create_default_prompt_transform(
                 default_prompts=self.default_prompts,
@@ -299,10 +233,8 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
 
         return self.compose_transforms(transforms_list)
 
-    def build_output_transforms(self) -> Callable[[Dict[str, Any]], Dict[str, Any]]:
-        """Build the output transform pipeline (unnorm → restore delta → remove padding)."""
-
-        # 1) Unnormalize actions
+    def build_output_transforms(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Build the output transform pipeline (unnorm -> restore delta -> remove padding)."""
         unnormalize_transform = self.create_unnormalize_transform(
             field_mapping={"actions": "actions"},
             normalization_stats=self.normalization_stats,
@@ -310,7 +242,6 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             mode=self.normalization_mode,
         )
 
-        # 2) Restore delta actions to absolute space and reference frame
         restore_transform = self.create_action_transform(
             mode="restore",
             state_key="state",
@@ -322,38 +253,35 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
             action_valid_dim=self.action_valid_dim,
         )
 
-        # 3) Remove padded dimensions from actions
         remove_padding_transform = self.create_remove_padding_transform(
             field_keys=["actions"],
             action_valid_dim=self.action_valid_dim,
         )
 
-        return self.compose_transforms(
-            [
-                unnormalize_transform,
-                restore_transform,
-                remove_padding_transform,
-            ]
-        )
+        return self.compose_transforms([
+            unnormalize_transform,
+            restore_transform,
+            remove_padding_transform,
+        ])
 
     # ---------- Batch packing ----------
-    def generate_mock_observation(self) -> Dict[str, Any]:
-          """Generate mock observation that matches the pi0 model's input format"""
-          obs = {}
-          image_keys = self.key_mapping.get('images', [])
-          for img_key in image_keys:
-              if img_key in self.image_resolution:
-                  H, W = self.image_resolution[img_key]
-                  obs[img_key] = np.zeros((3, H, W), dtype=np.float32)
+    def generate_mock_observation(self) -> dict[str, Any]:
+        """Generate mock observation that matches the pi0 model's input format."""
+        obs = {}
+        for img_key in self.key_mapping.get("images", []):
+            if img_key in self.image_resolution:
+                H, W = self.image_resolution[img_key]
+                obs[img_key] = np.zeros((3, H, W), dtype=np.float32)
 
-          state_dim = self.action_max_dim
-          if self.action_valid_dim:
-              state_dim = max(end for _, end in self.action_valid_dim.values())
-          obs['state'] = np.zeros(state_dim, dtype=np.float32)
-          obs['prompt'] = "This is a fake prompt"
-          return obs
+        state_dim = self.action_max_dim
+        if self.action_valid_dim:
+            state_dim = max(end for _, end in self.action_valid_dim.values())
 
-    def __call__(self, instances: Sequence[Dict[str, Any]]) -> BatchFeature:
+        obs["state"] = np.zeros(state_dim, dtype=np.float32)
+        obs["prompt"] = "This is a fake prompt"
+        return obs
+
+    def __call__(self, instances: Sequence[dict[str, Any]]) -> BatchFeature:
         """Pack a list of raw instances into a BatchFeature for the model."""
         if not instances:
             raise ValueError("Pi0Processor.__call__ received an empty instances list.")
@@ -361,35 +289,30 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         state_key = self.key_mapping["state"]
         actions_key = self.key_mapping.get("actions")
         prompt_key = self.key_mapping["prompt"]
-        # Build reversible mapping for image keys
         images_mapping = dict(self.key_mapping["images"])
         reverse_images_mapping = {v: k for k, v in images_mapping.items()}
 
-        processed: Dict[str, Any] = {}
-        # State tensor
-        processed["state"] = torch.stack([inst[state_key] for inst in instances], dim=0)
-        # Actions tensor only in training phase
-        if self.is_train and actions_key is not None:
+        processed: dict[str, Any] = {
+            "state": torch.stack([inst[state_key] for inst in instances], dim=0),
+        }
+
+        if self.is_train and actions_key:
             processed["actions"] = torch.stack([inst[actions_key] for inst in instances], dim=0)
 
-        # Images and image masks
+        available_image_keys = [key for key in reverse_images_mapping if key in instances[0]]
         processed["images"] = [
-            torch.stack([instance[key] for instance in instances], dim=0)
-            for key in reverse_images_mapping
-            if key in instances[0]
+            torch.stack([inst[key] for inst in instances], dim=0)
+            for key in available_image_keys
         ]
         processed["image_masks"] = [
-            torch.stack([instance[f"{key}_mask"] for instance in instances], dim=0)
-            for key in reverse_images_mapping
-            if key in instances[0]
+            torch.stack([inst[f"{key}_mask"] for inst in instances], dim=0)
+            for key in available_image_keys
         ]
 
-        # Tokenized prompts
         cleaned_texts = [
             "Task: " + inst[prompt_key].strip().replace("_", " ").replace("\n", " ")
             for inst in instances
         ]
-
         inputs = self.tokenizer(
             cleaned_texts,
             add_special_tokens=True,
@@ -400,6 +323,7 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         )
         processed["input_ids"] = inputs["input_ids"]
         processed["attention_mask"] = inputs["attention_mask"].bool()
+
         return BatchFeature(data=processed)
 
     # ---------- Post-processing ----------
@@ -410,17 +334,13 @@ class Pi0Processor(ProcessorMixin, BaseProcessor):
         dataset_name: str,
     ) -> np.ndarray:
         """Restore model outputs to absolute action space and return numpy array."""
-
         if isinstance(state, np.ndarray):
             state = torch.from_numpy(state)
 
-        output = {
+        output = self.output_transforms({
             "actions": actions.cpu(),
             "state": state.float().cpu(),
             "dataset_name": dataset_name,
-        }
-
-        # Apply: unnormalize → restore delta → remove padding
-        output = self.output_transforms(output)
+        })
 
         return output["actions"].cpu().numpy()

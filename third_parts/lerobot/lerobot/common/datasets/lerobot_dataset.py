@@ -348,7 +348,7 @@ class LeRobotDataset(torch.utils.data.Dataset):
         episodes: list[int] | None = None,
         image_transforms: Callable | None = None,
         delta_timestamps: dict[list[float]] | None = None,
-        delta_timestamps_trans: dict[str, Callable[[list[float]], list[float]]] | None = None,
+        delta_timestamps_trans: list[tuple[Callable[[list[float]], list[float]], list[str]]] | None = None,
         tolerance_s: float = 1e-4,
         download_videos: bool = True,
         local_files_only: bool = False,
@@ -704,11 +704,20 @@ class LeRobotDataset(torch.utils.data.Dataset):
         if self.delta_timestamps is not None:
             # Compute delta_indices dynamically or use precomputed value
             if self.delta_timestamps_trans is not None:
-                # Apply transform function for each key
-                current_delta_timestamps = {
-                    key: self.delta_timestamps_trans[key](ts) if key in self.delta_timestamps_trans else ts
-                    for key, ts in self.delta_timestamps.items()
-                }
+                # Apply grouped transforms - keys in same group share the same function call result
+                current_delta_timestamps = dict(self.delta_timestamps)
+                for transform_func, keys in self.delta_timestamps_trans:
+                    # Call function once for the first matching key
+                    transformed = None
+                    for key in keys:
+                        if key in current_delta_timestamps:
+                            transformed = transform_func(current_delta_timestamps[key])
+                            break
+                    # Share the result with all keys in the group
+                    if transformed is not None:
+                        for key in keys:
+                            if key in current_delta_timestamps:
+                                current_delta_timestamps[key] = transformed
                 delta_indices = get_delta_indices(current_delta_timestamps, self.fps)
             else:
                 delta_indices = self.delta_indices  # use precomputed value
@@ -1261,7 +1270,7 @@ class MultiLeRobotDataset(torch.utils.data.Dataset):
         episodes: dict | None = None,
         image_transforms: Callable | None = None,
         delta_timestamps: dict[list[float]] | None = None,
-        delta_timestamps_trans: dict[str, Callable[[list[float]], list[float]]] | None = None,
+        delta_timestamps_trans: list[tuple[Callable[[list[float]], list[float]], list[str]]] | None = None,
         tolerances_s: dict | None = None,
         download_videos: bool = True,
         local_files_only: bool = False,

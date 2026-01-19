@@ -6,9 +6,13 @@ model_kwargs:
   max_action_dim: 32  # maximum action dimension
   chunk_size: 32  # number of action steps to predict (action horizon)
   remove_image_padding: [48, 208]  # Remove image padding (black borders) from vision embeddings, null to disable
+  ar_loss_weight: 1.0  # weight for auto-regressive loss
+  fm_loss_weight: 1.0  # weight for future modeling loss
   knowledge_insulating: false  # enable knowledge insulating attention
   freeze_vision_encoder: false  # Freeze vision encoder weights
   train_expert_only: false  # Only train expert, freeze paligemma
+  training_time_rtc: true  # whether to use real-time chunking during training
+  rtc_max_delay: 10
 
 ### LoRA Configuration:
 use_lora: false # set to true to enable LoRA

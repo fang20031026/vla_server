@@ -26,6 +26,25 @@ from transformers.trainer_utils import PREFIX_CHECKPOINT_DIR
 
 module_logger = logging.getLogger(__name__)
 
+
+def _checkpoint_sort_key(path: Path) -> tuple[int, str]:
+    """Sort key for checkpoint directories by step number."""
+    try:
+        return (int(path.name.split("-", maxsplit=1)[1]), path.name)
+    except Exception:
+        return (10**18, path.name)
+
+
+def _find_checkpoint_dirs(output_dir: Path) -> list[Path]:
+    """Find all checkpoint directories under output_dir, sorted by step number."""
+    if not output_dir.exists() or not output_dir.is_dir():
+        return []
+    return sorted(
+        (p for p in output_dir.iterdir() if p.is_dir() and p.name.startswith(f"{PREFIX_CHECKPOINT_DIR}-")),
+        key=_checkpoint_sort_key,
+    )
+
+
 DEFAULT_CHECKPOINT_CLEANUP_KEEP_PATTERNS: Tuple[str, ...] = (
     # Core HF model artifacts
     "config.json",
@@ -67,9 +86,7 @@ def cleanup_checkpoint_contents(
     deleted = 0
     kept = 0
 
-    if not checkpoint_dir.exists():
-        return deleted, kept
-    if not checkpoint_dir.is_dir():
+    if not checkpoint_dir.exists() or not checkpoint_dir.is_dir():
         return deleted, kept
 
     for child in sorted(checkpoint_dir.iterdir(), key=lambda p: p.name):
@@ -104,37 +121,20 @@ class CheckpointCleanupCallback(TrainerCallback):
             return
 
         output_dir = Path(args.output_dir)
-        if not output_dir.exists():
-            module_logger.warning("[checkpoint_cleanup] output_dir not found: %s", output_dir)
+        checkpoint_dirs = _find_checkpoint_dirs(output_dir)
+        if not checkpoint_dirs:
+            module_logger.info("[checkpoint_cleanup] No checkpoint dirs found under %s", output_dir)
             return
 
         keep_patterns = getattr(args, "checkpoint_cleanup_keep_patterns", None)
         if keep_patterns is None:
             keep_patterns = list(DEFAULT_CHECKPOINT_CLEANUP_KEEP_PATTERNS)
 
-        checkpoint_dirs: list[Path] = [
-            p
-            for p in output_dir.iterdir()
-            if p.is_dir() and p.name.startswith(f"{PREFIX_CHECKPOINT_DIR}-")
-        ]
-        if not checkpoint_dirs:
-            module_logger.info("[checkpoint_cleanup] No checkpoint dirs found under %s", output_dir)
-            return
-
         deleted_total = 0
         kept_total = 0
 
-        def _sort_key(path: Path) -> tuple[int, str]:
-            try:
-                return (int(path.name.split("-", maxsplit=1)[1]), path.name)
-            except Exception:
-                return (10**18, path.name)
-
-        for checkpoint_dir in sorted(checkpoint_dirs, key=_sort_key):
-            deleted, kept = cleanup_checkpoint_contents(
-                checkpoint_dir,
-                keep_patterns=keep_patterns,
-            )
+        for checkpoint_dir in checkpoint_dirs:
+            deleted, kept = cleanup_checkpoint_contents(checkpoint_dir, keep_patterns=keep_patterns)
             deleted_total += deleted
             kept_total += kept
 
@@ -228,24 +228,8 @@ class ExtraInfoSaveCallback(TrainerCallback):
 
     @staticmethod
     def _find_latest_checkpoint_dir(output_dir: Path) -> Optional[Path]:
-        if not output_dir.exists():
-            return None
-
-        checkpoint_dirs: list[Path] = [
-            p
-            for p in output_dir.iterdir()
-            if p.is_dir() and p.name.startswith(f"{PREFIX_CHECKPOINT_DIR}-")
-        ]
-        if not checkpoint_dirs:
-            return None
-
-        def _sort_key(path: Path) -> tuple[int, str]:
-            try:
-                return (int(path.name.split("-", maxsplit=1)[1]), path.name)
-            except Exception:
-                return (10**18, path.name)
-
-        return sorted(checkpoint_dirs, key=_sort_key)[-1]
+        checkpoint_dirs = _find_checkpoint_dirs(output_dir)
+        return checkpoint_dirs[-1] if checkpoint_dirs else None
 
     def _save_extra_data(self, checkpoint_dir: Path) -> None:
         """Write `extra_args/config.json` inside an existing checkpoint directory."""

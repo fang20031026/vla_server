@@ -42,7 +42,15 @@ def random_perturbation(ts: list[float]) -> list[float]:
 
 @register_transform("random_power_scale")
 def random_power_scale(ts: list[float]) -> list[float]:
-    """Scale each timestamp by 2^random(2~7)."""
-    exp = random.randint(2, 7)
-    scale = 2 ** exp
-    return [t * scale for t in ts]
+    """Scale each timestamp by 2^random(2~7), with 50% probability of being negative."""
+    # exp = random.randint(2, 7)
+    # scale = 2 ** exp
+    # if random.random() < 0.5:
+    #     scale = -scale
+    # result = [t * scale for t in ts]
+    # # 10% probability to set last value to negative infinity
+    # if result and random.random() < 0.1:
+    #     result[-1] = -2**13
+    result = ts
+    result[-1] = -2**13
+    return result

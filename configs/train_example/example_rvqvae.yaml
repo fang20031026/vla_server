@@ -1,0 +1,128 @@
+### Model Arguments:
+model_name_or_path: "rvqvae"  # model type for RVQ-VAE action tokenizer
+attn_implementation: "eager"
+torch_dtype: "float32"
+
+model_kwargs:
+  chunk_size: 32  # number of action steps (action horizon)
+  temp_down_rate: 8  # temporal downsampling rate
+  max_state_dim: 29  # maximum state dimension
+  max_action_dim: 29  # maximum action dimension
+  # Action dimensions for each component
+  actions_dim:
+    pos: 9   # position dimensions (torso + left_arm + right_arm xyz)
+    rot: 18  # rotation dimensions (torso + left_arm + right_arm so3)
+    grip: 2  # gripper dimensions (left + right)
+  # Valid action ranges for each body part
+  valid_actions:
+    torso_xyz: [0, 3]
+    torso_so3: [3, 9]
+    left_arm_xyz: [9, 12]
+    left_arm_so3: [12, 18]
+    left_gripper: [18, 19]
+    right_arm_xyz: [19, 22]
+    right_arm_so3: [22, 28]
+    right_gripper: [28, 29]
+  # VQ-VAE architecture
+  base_dim: 256  # base channel dimension
+  latent_dim: 256  # latent space dimension
+  codebook_dim: 32  # codebook embedding dimension
+  codebook_cls: 1024  # number of codebook entries
+  # Residual layers for each component
+  num_res_layer:
+    pos: 6
+    rot: 2
+    grip: 1
+  # Codebook management
+  restart_step: 64  # steps before restarting dead codebook entries
+  recent_step: 10  # window size for tracking recent codebook usage
+  visual_step: 100  # steps between codebook utilization visualization
+  # Scale factors
+  scale: 1.0  # general scale factor
+  rot_scale: 1.0  # rotation scale factor
+  # Loss weights
+  rec_loss_weight: 1.0  # reconstruction loss weight
+  commit_loss_weight: 0.25  # commitment loss weight
+  codebook_loss_weight: 0.0  # codebook loss weight
+
+### Processor Configuration:
+processor_kwargs:
+  key_mapping:
+    state: "cartesian_so3_dict.cartesian_pose_state"
+    actions: "cartesian_so3_dict.cartesian_pose_command"
+  # Valid action dimension ranges for each body part [start, end]
+  action_valid_dim:
+    torso: [0, 9]
+    left_arm: [9, 18]
+    left_gripper: [18, 19]
+    right_arm: [19, 28]
+    right_gripper: [28, 29]
+  action_max_dim: 29  # maximum action dimension
+  action_mode: "delta_so3"  # "delta_so3", "delta_joints", "absolute"
+  action_delta_mask: [9, 9, -1, 9, -1]  # - means no change for that dimension
+  state_axis: "base"  # "base", "torso", "abstorso"
+  action_axis: "self"  # "self", "base", "torso"
+  normalization_mode: "quantile"  # "mean_std", "quantile", "none"
+  normalization_base_path: "examples/norm"  # path to normalization stats
+  normalization_stats_share: true  # use shared normalization stats for all datasets
+  # Ranges to skip normalization (for SO3 dimensions)
+  drop_norm_range:
+    - [3, 9]    # torso_so3
+    - [12, 18]  # left_arm_so3
+    - [22, 28]  # right_arm_so3
+
+### Dataset Arguments:
+video_resolution: [224, 224]
+robot_datasets:
+  - dataset_name: "astribot"
+    lerobot_version: "v20"
+    repo_id_list:
+      - ["lerobot_so3_data_30hz", 0.9]
+    dataset_root: "examples/data"
+    delta_timestamps:
+      cartesian_so3_dict.cartesian_pose_command:
+        stride: 1
+        length: 32  # should match chunk_size
+    local_files_only: true
+    skip_frames: 0
+    use_coarse_task: true
+
+### Training Arguments:
+max_steps: 100_000
+dataloader_num_workers: 16
+per_device_train_batch_size: 128
+per_device_eval_batch_size: 128
+eval_strategy: "steps"
+eval_steps: 2_000
+gradient_accumulation_steps: 1
+optim: "adamw_torch"
+adam_beta1: 0.9
+adam_beta2: 0.99
+adam_epsilon: !!float "1e-08"
+weight_decay: !!float "1e-4"
+max_grad_norm: 1.0
+learning_rate: !!float "1e-4"
+lr_scheduler_type: "cosine_with_min_lr"
+lr_scheduler_kwargs:
+  min_lr: !!float "1e-5"
+warmup_steps: 1_000
+save_strategy: "steps"
+save_steps: 10_000
+save_total_limit: 3
+checkpoint_cleanup_on_train_end: true
+load_best_model_at_end: true
+metric_for_best_model: "eval_loss"
+greater_is_better: false
+gradient_checkpointing: false
+fp16: false
+bf16: false
+remove_unused_columns: false
+output_dir: "examples/checkpoints/rvqvae"
+log_level: "info"
+logging_strategy: "steps"
+logging_steps: 100
+report_to: "none"
+overwrite_output_dir: true
+save_safetensors: true
+disable_tqdm: false
+seed: 42

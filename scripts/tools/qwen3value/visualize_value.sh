@@ -59,7 +59,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$REPO_ROOT"
 
 source "$REPO_ROOT/scripts/common/conda.sh"
-conda_activate_env
+conda_activate_env "robot_learning_dev"
 
 if [ ! -f "$CONFIG_PATH" ]; then
   echo "Config file not found: $CONFIG_PATH" >&2

@@ -388,7 +388,7 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
         # Each sample has: [state1_cam1, state1_cam2, ..., state2_cam1, state2_cam2, ...]
         # Image pairs after transform have shape (2, C, H, W)
         images_nested = []
-        import ipdb; ipdb.set_trace()
+
         for instance in instances:
             sample_images = []
             # Add all state1 images (first frame of each pair)
@@ -462,7 +462,7 @@ class Qwen3AdvProcessor(ProcessorMixin, BaseProcessor):
             normalized_values = self._compute_normalized_value(
                 rewards, is_episode_successes, max_episode_lengths
             )  # (B, 2)
-
+            # import ipdb; ipdb.set_trace()
             # Compute advantage = value2 - value1
             advantages = normalized_values[:, 1] - normalized_values[:, 0]  # (B,)
 

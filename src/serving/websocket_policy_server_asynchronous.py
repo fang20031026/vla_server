@@ -14,43 +14,55 @@ import asyncio
 import logging
 import multiprocessing as mp
 import time
+from dataclasses import dataclass
 from multiprocessing.shared_memory import SharedMemory
 from typing import Any
 
 import numpy as np
 import websockets
 
-from . import msgpack_numpy
-from .policy import BasePolicy
+from src.serving import msgpack_numpy
+from src.serving.policy import BasePolicy
 from src.utils.logging import setup_logging
 
 module_logger = logging.getLogger(__name__)
 
-mp_lock = mp.Lock()
+# Global lock for shared memory synchronization.
+_mp_lock = mp.Lock()
 
-# Assumed observation shapes (channel-first).
+# Default buffer configuration.
 HEAD_IMG_SIZE = (3, 224, 224)
 LEFT_IMG_SIZE = (3, 224, 224)
 RIGHT_IMG_SIZE = (3, 224, 224)
 STATE_SIZE = (31,)
 ACTION_SIZE = (32, 31)
-
+PROMPT_SIZE = 128
 USE_PROMPT = True
-PROMPT_SIZE = 128  # Prompt length in bytes.
+
+
+@dataclass
+class BufferConfig:
+    """Configuration for shared memory buffers."""
+
+    head_img_size: tuple[int, ...] = HEAD_IMG_SIZE
+    left_img_size: tuple[int, ...] = LEFT_IMG_SIZE
+    right_img_size: tuple[int, ...] = RIGHT_IMG_SIZE
+    state_size: tuple[int, ...] = STATE_SIZE
+    action_size: tuple[int, ...] = ACTION_SIZE
+    prompt_size: int = PROMPT_SIZE
+    use_prompt: bool = USE_PROMPT
 
 
 class SharedDataBuffer:
     """Shared-memory buffer used to exchange numpy arrays between processes."""
 
-    def __init__(self, data_shape: tuple[int, ...], dtype: np.dtype):
+    def __init__(self, data_shape: tuple[int, ...], dtype: np.dtype) -> None:
         self.data_shape = data_shape
         self.dtype = dtype
         self.size = int(np.prod(data_shape)) * np.dtype(dtype).itemsize
-        
-        # Allocate a shared memory block.
         self.shm = SharedMemory(create=True, size=self.size)
         self.buffer = np.ndarray(data_shape, dtype=dtype, buffer=self.shm.buf)
-    
+
     def write(self, data: np.ndarray | float | int) -> None:
         """Write data into the shared buffer."""
         np.copyto(self.buffer, data)
@@ -65,213 +77,302 @@ class SharedDataBuffer:
         self.shm.unlink()
 
 
+@dataclass
+class SharedBuffers:
+    """Container for all shared memory buffers."""
+
+    head: SharedDataBuffer
+    left: SharedDataBuffer
+    right: SharedDataBuffer
+    state: SharedDataBuffer
+    prompt: SharedDataBuffer
+    input_timestamp: SharedDataBuffer
+    output_timestamp: SharedDataBuffer
+    output_action: SharedDataBuffer
+    reset_flag: SharedDataBuffer
+
+    @classmethod
+    def create(cls, config: BufferConfig) -> SharedBuffers:
+        """Create all shared buffers from configuration."""
+        return cls(
+            head=SharedDataBuffer(config.head_img_size, np.float32),
+            left=SharedDataBuffer(config.left_img_size, np.float32),
+            right=SharedDataBuffer(config.right_img_size, np.float32),
+            state=SharedDataBuffer(config.state_size, np.float64),
+            prompt=SharedDataBuffer((config.prompt_size,), np.uint8),
+            input_timestamp=SharedDataBuffer((1,), np.float64),
+            output_timestamp=SharedDataBuffer((1,), np.float64),
+            output_action=SharedDataBuffer(config.action_size, np.float64),
+            reset_flag=SharedDataBuffer((1,), np.uint8),
+        )
+
+    def close(self) -> None:
+        """Close all shared buffers."""
+        for buffer in [
+            self.head,
+            self.left,
+            self.right,
+            self.state,
+            self.prompt,
+            self.input_timestamp,
+            self.output_timestamp,
+            self.output_action,
+            self.reset_flag,
+        ]:
+            buffer.close()
+
+
 class SubAndPubWorker(mp.Process):
-    def __init__(self, host: str, port: int,
-                 input_buffer_head: SharedDataBuffer, input_buffer_left: SharedDataBuffer,
-                 input_buffer_right: SharedDataBuffer, input_buffer_state: SharedDataBuffer,
-                 input_buffer_prompt: SharedDataBuffer, input_buffer_timestamp: SharedDataBuffer,
-                 output_buffer_timestamp: SharedDataBuffer, output_buffer_action: SharedDataBuffer):
-        """Initialize the background process handling WebSocket I/O."""
+    """Background process handling WebSocket I/O."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        buffers: SharedBuffers,
+        use_prompt: bool = True,
+        prompt_size: int = PROMPT_SIZE,
+    ) -> None:
         super().__init__()
-        self.clients = set()
-        self.sender_clients = set()
-        self.receiver_clients = set()
         self._host = host
         self._port = port
-        self.input_buffer_head = input_buffer_head
-        self.input_buffer_left = input_buffer_left
-        self.input_buffer_right = input_buffer_right
-        self.input_buffer_state = input_buffer_state
-        self.input_buffer_prompt = input_buffer_prompt
-        self.input_buffer_timestamp = input_buffer_timestamp
-        self.output_buffer_timestamp = output_buffer_timestamp
-        self.output_buffer_action = output_buffer_action
-    
-    def run(self):
-        asyncio.run(self.run_self())
-    
-    async def run_self(self):
-        await self.start_self()
-        await asyncio.Future()  # run forever
-    
-    async def start_self(self):
-        asyncio.create_task(self._process_messages())
+        self._buffers = buffers
+        self._use_prompt = use_prompt
+        self._prompt_size = prompt_size
+
+        self._clients: set = set()
+        self._sender_clients: set = set()
+        self._receiver_clients: set = set()
+
+    def run(self) -> None:
+        """Entry point for the subprocess."""
+        asyncio.run(self._run_forever())
+
+    async def _run_forever(self) -> None:
+        """Start server and run indefinitely."""
+        asyncio.create_task(self._broadcast_actions())
         server = await websockets.serve(
-            self._handler,
+            self._handle_connection,
             self._host,
             self._port,
             compression=None,
-            max_size=100 * 1024 * 1024,  # 100MB
+            max_size=100 * 1024 * 1024,
             max_queue=10,
         )
-        module_logger.info("WebSocket I/O worker started on %s:%s", self._host, self._port)
-        return server
+        module_logger.info(
+            "WebSocket I/O worker started on %s:%s", self._host, self._port
+        )
+        await server.wait_closed()
 
-    async def _process_messages(self):
+    async def _broadcast_actions(self) -> None:
         """Read inference results from shared memory and broadcast to receivers."""
         last_timestamp = 0.0
         while True:
-            timestamp = self.output_buffer_timestamp.read()
-            action = self.output_buffer_action.read()
+            timestamp = self._buffers.output_timestamp.read()
+            action = self._buffers.output_action.read()
 
-            if timestamp is not None and action is not None:
-                if timestamp[0] != last_timestamp:
-                    response = {
-                        "obs_timestamp": float(timestamp[0]),
-                        "actions": action,
-                    }
-                    packed_response = msgpack_numpy.packb(response)
+            if timestamp[0] != last_timestamp:
+                response = {
+                    "obs_timestamp": float(timestamp[0]),
+                    "actions": action,
+                }
+                packed_response = msgpack_numpy.packb(response)
 
-                    for receiver in self.receiver_clients:
-                        try:
-                            await receiver.send(packed_response)
-                        except Exception:
-                            continue
-                    last_timestamp = timestamp[0]
-            
+                for receiver in list(self._receiver_clients):
+                    try:
+                        await receiver.send(packed_response)
+                    except Exception:
+                        continue
+                last_timestamp = timestamp[0]
+
             await asyncio.sleep(0.001)
 
-    async def _handler(self, websocket):
-        # Assign a unique id for each connection.
+    async def _handle_connection(self, websocket: Any) -> None:
+        """Handle a single websocket connection."""
         client_id = id(websocket)
-        self.clients.add(websocket)
+        self._clients.add(websocket)
         module_logger.info("New client connected: %s", client_id)
 
         try:
-            # Determine connection role: sender or receiver.
             initial_msg = await websocket.recv()
             role_msg = msgpack_numpy.unpackb(initial_msg)
+            role = role_msg.get("role")
 
-            if role_msg.get("role") == "sender":
-                self.sender_clients.add(websocket)
-                module_logger.info("Client %s registered as sender", client_id)
-                
-                while True:
-                    try:
-                        obs_recv = await websocket.recv()
-                        obs = msgpack_numpy.unpackb(obs_recv)
-
-                        # Write observation to shared memory under lock.
-                        with mp_lock:
-                            self.input_buffer_state.write(np.array(obs["state"], dtype=np.float64))
-                            self.input_buffer_head.write(np.array(obs["images"]["cam_high"], dtype=np.float32))
-                            self.input_buffer_left.write(np.array(obs["images"]["cam_left_wrist"], dtype=np.float32))
-                            self.input_buffer_right.write(np.array(obs["images"]["cam_right_wrist"], dtype=np.float32))
-                            self.input_buffer_timestamp.write(obs["obs_timestamp"])
-                            if USE_PROMPT:
-                                prompt_str = obs["prompt"]
-                                prompt_bytes = prompt_str.encode("utf-8")[: PROMPT_SIZE - 1]
-                                prompt_arr = np.zeros(PROMPT_SIZE, dtype=np.uint8)
-                                prompt_arr[: len(prompt_bytes)] = np.frombuffer(prompt_bytes, dtype=np.uint8)
-                                prompt_arr[len(prompt_bytes)] = 0
-                                self.input_buffer_prompt.write(prompt_arr)
-
-                    except websockets.ConnectionClosed:
-                        module_logger.info("Sender %s disconnected", client_id)
-                        break
-                    except Exception as e:
-                        module_logger.warning("Error with sender %s: %s", client_id, e)
-                        await asyncio.sleep(0.005)
-            
-            elif role_msg.get("role") == "receiver":
-                self.receiver_clients.add(websocket)
-                module_logger.info("Client %s registered as receiver", client_id)
-                
-                while True:
-                    await asyncio.sleep(0.1)
+            if role == "sender":
+                await self._handle_sender(websocket, client_id)
+            elif role == "receiver":
+                await self._handle_receiver(websocket, client_id)
+            else:
+                module_logger.warning("Unknown role from client %s: %s", client_id, role)
 
         except Exception as e:
             module_logger.warning("Error with client %s: %s", client_id, e)
-        
+
         finally:
-            self.clients.discard(websocket)
-            self.sender_clients.discard(websocket)
-            self.receiver_clients.discard(websocket)
+            self._clients.discard(websocket)
+            self._sender_clients.discard(websocket)
+            self._receiver_clients.discard(websocket)
+
+    async def _handle_sender(self, websocket: Any, client_id: int) -> None:
+        """Handle sender client that pushes observations."""
+        self._sender_clients.add(websocket)
+        module_logger.info("Client %s registered as sender", client_id)
+
+        # New sender connection indicates new trajectory, set reset flag
+        with _mp_lock:
+            self._buffers.reset_flag.write(np.array([1], dtype=np.uint8))
+        module_logger.info("Reset flag set for new trajectory")
+
+        while True:
+            try:
+                obs_recv = await websocket.recv()
+                obs = msgpack_numpy.unpackb(obs_recv)
+                self._write_observation_to_buffers(obs)
+            except websockets.ConnectionClosed:
+                module_logger.info("Sender %s disconnected", client_id)
+                break
+            except Exception as e:
+                module_logger.warning("Error with sender %s: %s", client_id, e)
+                await asyncio.sleep(0.005)
+
+    async def _handle_receiver(self, websocket: Any, client_id: int) -> None:
+        """Handle receiver client that receives actions."""
+        self._receiver_clients.add(websocket)
+        module_logger.info("Client %s registered as receiver", client_id)
+
+        while True:
+            try:
+                await asyncio.sleep(0.1)
+            except websockets.ConnectionClosed:
+                module_logger.info("Receiver %s disconnected", client_id)
+                break
+
+    def _write_observation_to_buffers(self, obs: dict[str, Any]) -> None:
+        """Write observation data to shared memory buffers."""
+        with _mp_lock:
+            self._buffers.state.write(np.array(obs["state"], dtype=np.float64))
+            self._buffers.head.write(
+                np.array(obs["images"]["cam_high"], dtype=np.float32)
+            )
+            self._buffers.left.write(
+                np.array(obs["images"]["cam_left_wrist"], dtype=np.float32)
+            )
+            self._buffers.right.write(
+                np.array(obs["images"]["cam_right_wrist"], dtype=np.float32)
+            )
+            self._buffers.input_timestamp.write(obs["obs_timestamp"])
+
+            if self._use_prompt:
+                prompt_str = obs["prompt"]
+                prompt_bytes = prompt_str.encode("utf-8")[: self._prompt_size - 1]
+                prompt_arr = np.zeros(self._prompt_size, dtype=np.uint8)
+                prompt_arr[: len(prompt_bytes)] = np.frombuffer(
+                    prompt_bytes, dtype=np.uint8
+                )
+                prompt_arr[len(prompt_bytes)] = 0
+                self._buffers.prompt.write(prompt_arr)
 
 
 class WebsocketPolicyServerAsynchronous:
     """Run inference in the main process and communicate via shared memory."""
 
-    def __init__(self, policy: BasePolicy, host: str = "0.0.0.0", port: int = 8000) -> None:
+    def __init__(
+        self,
+        policy: BasePolicy,
+        host: str = "0.0.0.0",
+        port: int = 8000,
+        buffer_config: BufferConfig | None = None,
+    ) -> None:
         self._policy = policy
-        
-        # Shared-memory buffers (shapes are channel-first).
-        self.input_buffer_head = SharedDataBuffer(HEAD_IMG_SIZE, np.float32)
-        self.input_buffer_left = SharedDataBuffer(LEFT_IMG_SIZE, np.float32)
-        self.input_buffer_right = SharedDataBuffer(RIGHT_IMG_SIZE, np.float32)
-        self.input_buffer_state = SharedDataBuffer(STATE_SIZE, np.float64)
-        self.input_buffer_prompt = SharedDataBuffer((PROMPT_SIZE,), np.uint8)
-        self.input_buffer_timestamp = SharedDataBuffer((1, ), np.float64)
-        self.output_buffer_timestamp = SharedDataBuffer((1, ), np.float64)
-        self.output_buffer_action = SharedDataBuffer(ACTION_SIZE, np.float64)
+        self._config = buffer_config or BufferConfig()
+        self._buffers = SharedBuffers.create(self._config)
 
-        self.worker = SubAndPubWorker(
+        self._worker = SubAndPubWorker(
             host=host,
             port=port,
-            input_buffer_head=self.input_buffer_head,
-            input_buffer_left=self.input_buffer_left,
-            input_buffer_right=self.input_buffer_right,
-            input_buffer_state=self.input_buffer_state,
-            input_buffer_prompt=self.input_buffer_prompt,
-            input_buffer_timestamp=self.input_buffer_timestamp,
-            output_buffer_timestamp=self.output_buffer_timestamp,
-            output_buffer_action=self.output_buffer_action
+            buffers=self._buffers,
+            use_prompt=self._config.use_prompt,
+            prompt_size=self._config.prompt_size,
         )
-        self.worker.start()
+        self._worker.start()
         module_logger.info("Inference loop started in main process")
-        self.run_infer()
-    
-    def run_infer(self):
-        last_obs_timestamp = None
-        obs_dict = {
-            "cam_high": None,
-            "cam_left_wrist": None,
-            "cam_right_wrist": None,
-            "obs_timestamp": None
-        }
-        while True:
-            t0 = time.perf_counter()
-            with mp_lock:
-                obs_head, obs_left, obs_right, obs_state, obs_timestamp =\
-                    self.input_buffer_head.read(), self.input_buffer_left.read(),\
-                    self.input_buffer_right.read(), self.input_buffer_state.read(),\
-                    self.input_buffer_timestamp.read()
-                if USE_PROMPT:
-                    obs_prompt = self.input_buffer_prompt.read()
 
-            if any(x is None for x in [obs_head, obs_left, obs_right, obs_timestamp]):
+    def serve_forever(self) -> None:
+        """Run inference loop indefinitely."""
+        self._run_inference_loop()
+
+    def _run_inference_loop(self) -> None:
+        """Main inference loop reading from shared memory."""
+        last_obs_timestamp: float | None = None
+
+        while True:
+            obs_timestamp = self._read_input_buffers()
+            if obs_timestamp is None:
                 time.sleep(0.001)
                 continue
 
             if last_obs_timestamp is None:
-                last_obs_timestamp = obs_timestamp[0]
+                last_obs_timestamp = obs_timestamp
 
-            if obs_timestamp[0] != last_obs_timestamp:
-                last_obs_timestamp = obs_timestamp[0]
-                # obs_dict["obs_timestamp"] = obs_timestamp[0]
-                obs_dict["state"] = obs_state.reshape(-1)
-                obs_dict["cam_high"] = obs_head.reshape(HEAD_IMG_SIZE)
-                obs_dict["cam_left_wrist"] = obs_left.reshape(LEFT_IMG_SIZE)
-                obs_dict["cam_right_wrist"] = obs_right.reshape(RIGHT_IMG_SIZE)
-
-                if USE_PROMPT:
-                    prompt_str = bytes(obs_prompt).decode("utf-8", errors="ignore").split("\0")[0]
-                    obs_dict["prompt"] = prompt_str
-
-                action = self._policy.infer(obs_dict)
-                t1 = time.perf_counter()
-                infer_ms = (t1 - t0) * 1000.0
-                module_logger.debug("Inference time: %.2f ms", infer_ms)
-
-                self.output_buffer_timestamp.write(obs_timestamp[0])
-                self.output_buffer_action.write(action["actions"])
+            if obs_timestamp != last_obs_timestamp:
+                last_obs_timestamp = obs_timestamp
+                self._process_inference(obs_timestamp)
             else:
                 time.sleep(0.001)
+
+    def _read_input_buffers(self) -> float | None:
+        """Read observation data from shared memory buffers."""
+        with _mp_lock:
+            timestamp = self._buffers.input_timestamp.read()
+        return timestamp[0] if timestamp is not None else None
+
+    def _process_inference(self, obs_timestamp: float) -> None:
+        """Process a single inference step."""
+        t0 = time.perf_counter()
+
+        with _mp_lock:
+            # Check and clear reset flag for new trajectory
+            reset_flag = self._buffers.reset_flag.read()[0]
+            if reset_flag:
+                self._buffers.reset_flag.write(np.array([0], dtype=np.uint8))
+                self._policy.reset()
+                module_logger.info("Policy reset for new trajectory")
+
+            obs_head = self._buffers.head.read()
+            obs_left = self._buffers.left.read()
+            obs_right = self._buffers.right.read()
+            obs_state = self._buffers.state.read()
+            obs_prompt = (
+                self._buffers.prompt.read() if self._config.use_prompt else None
+            )
+
+        obs_dict = {
+            "state": obs_state.reshape(-1),
+            "cam_high": obs_head.reshape(self._config.head_img_size),
+            "cam_left_wrist": obs_left.reshape(self._config.left_img_size),
+            "cam_right_wrist": obs_right.reshape(self._config.right_img_size),
+            "obs_timestamp": obs_timestamp,
+        }
+
+        if self._config.use_prompt and obs_prompt is not None:
+            prompt_str = (
+                bytes(obs_prompt).decode("utf-8", errors="ignore").split("\0")[0]
+            )
+            obs_dict["prompt"] = prompt_str
+
+        action = self._policy.infer(obs_dict)
+        infer_ms = (time.perf_counter() - t0) * 1000.0
+        module_logger.debug("Inference time: %.2f ms", infer_ms)
+
+        self._buffers.output_timestamp.write(obs_timestamp)
+        self._buffers.output_action.write(action["actions"])
+
 
 class DummyPolicy(BasePolicy):
     """Simple policy used for local debugging."""
 
     def infer(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Return random actions after a simulated delay."""
         time.sleep(0.042)
         action = np.random.rand(50, 31).astype(np.float64)
         return {"actions": action}
@@ -280,4 +381,7 @@ class DummyPolicy(BasePolicy):
 if __name__ == "__main__":
     setup_logging(level="info")
     module_logger.info("Starting server...")
-    server = WebsocketPolicyServerAsynchronous(policy=DummyPolicy(), host="0.0.0.0", port=8000)
+    server = WebsocketPolicyServerAsynchronous(
+        policy=DummyPolicy(), host="0.0.0.0", port=8000
+    )
+    server.serve_forever()

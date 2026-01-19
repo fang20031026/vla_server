@@ -19,7 +19,7 @@ _MODEL_IMPORTS = {
     "rdt2vq": "src.models.vla.rdt2vq",
     "rdt2fm": "src.models.vla.rdt2fm",
     "wall_x": "src.models.vla.wall_x",
-    "vla_adapter": "src.models.vla.vla_adapter",
+    "adapter": "src.models.vla.adapter",
     "rynnecvla": "src.models.vla.rynnecvla",
 
     # RM (Reward Model) models
@@ -29,6 +29,9 @@ _MODEL_IMPORTS = {
 
     # RL models
     "pi05star": "src.models.rl.pi05star",
+
+    # AT (Action Tokenizer) models
+    "rvqvae": "src.models.at.rvqvae",
     # ...
 }
 

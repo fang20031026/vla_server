@@ -6,12 +6,13 @@ creates a matching evaluation dataset with optional per-sample transforms.
 
 from __future__ import annotations
 
-from bisect import bisect_right
 import dataclasses
 import importlib
 import logging
 import math
 import os
+from bisect import bisect_right
+from types import ModuleType
 from typing import Any, Callable
 
 import numpy as np
@@ -28,11 +29,79 @@ LEROBOT_DATASET_MODULES = {
 }
 
 
-def _resolve_lerobot_dataset(version: str):
+def _resolve_lerobot_dataset(version: str) -> ModuleType:
+    """Resolve and import the LeRobot dataset module for a given version."""
     module = LEROBOT_DATASET_MODULES.get(version)
     if module is None:
         raise ValueError(f"Invalid dataset version: {version}")
     return importlib.import_module(module)
+
+
+def _parse_repo_id_list(repo_id_list: list) -> tuple[list[str], list[float]]:
+    """
+    Parse repo_id_list to extract repo IDs and train ratios.
+
+    Supports two formats:
+    - Simple string: "repo_id" -> train_ratio defaults to 1.0
+    - Nested list: ["repo_id", 0.9] -> train_ratio is 0.9
+    """
+    repo_ids = []
+    train_ratios = []
+    for item in repo_id_list:
+        if isinstance(item, list):
+            repo_ids.append(item[0])
+            train_ratios.append(item[1])
+        else:
+            repo_ids.append(item)
+            train_ratios.append(1.0)
+    return repo_ids, train_ratios
+
+
+def _build_delta_timestamps(
+    delta_timestamps_config: dict[str, dict | list],
+    fps: float,
+) -> dict[str, list[float]]:
+    """
+    Convert delta_timestamps config to actual timestamp lists.
+
+    Supports two formats:
+    - Dict format: {"stride": s, "length": n} -> [0, s/fps, 2*s/fps, ..., (n-1)*s/fps]
+    - List format: [i1, i2, ...] -> [i1/fps, i2/fps, ...]
+    """
+    delta_timestamps = {}
+    for key, config in delta_timestamps_config.items():
+        if isinstance(config, dict):
+            stride = config.get("stride")
+            length = config.get("length")
+            if stride is None or length is None:
+                raise ValueError(
+                    f"Dict format for delta_timestamps key '{key}' must contain 'stride' and 'length' keys"
+                )
+            delta_timestamps[key] = [t * stride / fps for t in range(length)]
+        elif isinstance(config, list):
+            delta_timestamps[key] = [idx / fps for idx in config]
+        else:
+            raise ValueError(
+                f"Unsupported delta_timestamps format for key '{key}': {type(config)}. Expected dict or list."
+            )
+    return delta_timestamps
+
+
+def _build_delta_timestamps_trans(
+    config: dict[str, list[str]],
+) -> list[tuple[Callable, list[str]]] | None:
+    """
+    Build delta_timestamps_trans from config.
+
+    Returns a list of (transform_func, keys) tuples where each tuple maps
+    a transform function to the keys that share the same transform.
+    """
+    if not config:
+        return None
+    return [
+        (get_delta_timestamps_trans(func_name), keys)
+        for func_name, keys in config.items()
+    ]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -49,9 +118,10 @@ class DataConfig:
     # 1. Dict {"stride": s, "length": n}: e.g., {"stride": 2, "length": 10} -> [0, 2, 4, ..., 18]
     # 2. List [i1, i2, ...]: e.g., [0, 1, 3, 7, 15, 31] -> directly use these indices
     delta_timestamps: dict[str, dict | list] = dataclasses.field(default_factory=dict)
-    # Map from delta_timestamps key to transform function name
-    # e.g., {"actions": "random_perturbation", "state": "identity"}
-    delta_timestamps_trans: dict[str, str] = dataclasses.field(default_factory=dict)
+    # Map from transform function name to list of keys that share the same transform
+    # Keys in the same group share the same function call result (e.g., same random state)
+    # e.g., {"random_power_scale": ["images_dict.head.rgb", "reward"]}
+    delta_timestamps_trans: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     # Optional skip frames to reduce redundancy
     skip_frames: int = dataclasses.field(default=0)
     # Whether to use coarse task representation
@@ -66,29 +136,31 @@ class EvalDatasetWrapper(Dataset):
     Wrapper for eval dataset that applies per-sample transforms and adds dataset_name,
     similar to VlaDataset's __getitem__ for training data.
     """
-    def __init__(self, dataset, dataset_name: str, per_sample_transform: Callable | None = None):
+
+    def __init__(
+        self,
+        dataset: Dataset,
+        dataset_name: str,
+        per_sample_transform: Callable | None = None,
+    ):
         self.dataset = dataset
         self.dataset_name = dataset_name
         self.per_sample_transform = per_sample_transform
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.dataset)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> dict:
         data_dict = self.dataset[index]
         data_dict["dataset_name"] = self.dataset_name
-
-        # Apply per_sample_transform if provided
         if self.per_sample_transform is not None:
             data_dict = self.per_sample_transform(data_dict)
-
         return data_dict
 
 
 class VlaDataset(Dataset):
-    """
-    Default Dataset for cross-embodied datasets.
-    """
+    """Default Dataset for cross-embodied datasets."""
+
     def __init__(
         self,
         robot_datasets: list[dict[str, Any]] | None = None,
@@ -105,159 +177,163 @@ class VlaDataset(Dataset):
         self.per_sample_transform_eval = per_sample_transform_eval
         self.camera_keys_filter = camera_keys_filter
         self.video_resolution = video_resolution
-        if robot_datasets is not None:
-            self.data_config = [DataConfig(**robot_dataset) for robot_dataset in robot_datasets]
-            self.train_datasets, self.eval_datasets, self.dataset_names, self.dataset_skip_frames = self.load_lerobot_dataset()
-            self._build_sample_index()
-            self.num_frames = self._dataset_cumulative_lengths[-1] if self._dataset_cumulative_lengths else 0
-            self.num_episodes = self._get_num_episodes()
-        else:
+
+        if robot_datasets is None:
             self._dataset_cumulative_lengths = []
             self.num_frames = 0
             self.num_episodes = 0
+            return
 
-    def load_lerobot_dataset(self):
-        train_datasets = []
-        dataset_names = []
-        eval_datasets = []
-        dataset_skip_frames = []
+        self.data_config = [DataConfig(**robot_dataset) for robot_dataset in robot_datasets]
+        self.train_datasets, self.eval_datasets, self.dataset_names, self.dataset_skip_frames = (
+            self._load_lerobot_datasets()
+        )
+        self._build_sample_index()
+        self.num_frames = self._dataset_cumulative_lengths[-1] if self._dataset_cumulative_lengths else 0
+        self.num_episodes = sum(ds.num_episodes for ds in self.train_datasets)
 
-        # Set random seed for reproducible train/eval splits
+    def _get_rng(self) -> np.random.RandomState:
+        """Get random state for train/eval split."""
         if self.seed is not None:
-            rng = np.random.RandomState(self.seed)
             module_logger.info("Using seed %s for dataset train/eval split", self.seed)
-        else:
-            rng = np.random
-            module_logger.warning("No seed provided for dataset split - results will not be reproducible")
+            return np.random.RandomState(self.seed)
+        module_logger.warning("No seed provided for dataset split - results will not be reproducible")
+        return np.random
+
+    def _split_episodes(
+        self,
+        lerobot_dataset: ModuleType,
+        data_config: DataConfig,
+        repo_ids: list[str],
+        train_ratios: list[float],
+        rng: np.random.RandomState,
+    ) -> tuple[dict[str, list[int]], list[str], dict[str, list[int]], float]:
+        """
+        Split episodes into train and eval sets for each repo.
+
+        Returns train_episodes_dict, eval_repo_ids, eval_episodes_dict, and fps.
+        """
+        train_episodes_dict = {}
+        eval_repo_ids = []
+        eval_episodes_dict = {}
+        fps = None
+
+        for idx, folder in enumerate(repo_ids):
+            sub_dataset_root = os.path.join(data_config.dataset_root, folder)
+            module_logger.info("[dataset %s]: root path %s", idx, sub_dataset_root)
+
+            dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(
+                "lerobot_dataset",
+                root=sub_dataset_root,
+                local_files_only=data_config.local_files_only,
+            )
+            fps = dataset_meta.fps
+
+            total_episodes = dataset_meta.total_episodes
+            module_logger.info("[dataset %s]: total episode num: %s", idx, total_episodes)
+
+            # Train/eval split
+            train_count = int(total_episodes * train_ratios[idx])
+            all_episodes = np.arange(total_episodes)
+            train_episodes = np.sort(rng.choice(total_episodes, train_count, replace=False)).tolist()
+            eval_episodes = np.setdiff1d(all_episodes, train_episodes).tolist()
+
+            train_episodes_dict[folder] = train_episodes
+            if eval_episodes:
+                eval_repo_ids.append(folder)
+                eval_episodes_dict[folder] = eval_episodes
+                module_logger.info(
+                    "[dataset %s]: train episodes: %s, eval episodes: %s",
+                    idx,
+                    len(train_episodes),
+                    len(eval_episodes),
+                )
+                module_logger.info("[dataset %s]: eval episode ids: %s", idx, eval_episodes)
+
+        return train_episodes_dict, eval_repo_ids, eval_episodes_dict, fps
+
+    def _create_multi_lerobot_dataset(
+        self,
+        lerobot_dataset: ModuleType,
+        repo_ids: list[str],
+        data_config: DataConfig,
+        episodes_dict: dict[str, list[int]],
+        delta_timestamps: dict[str, list[float]],
+        delta_timestamps_trans: list[tuple[Callable, list[str]]] | None,
+    ):
+        """Create a MultiLeRobotDataset with the given configuration."""
+        return lerobot_dataset.MultiLeRobotDataset(
+            repo_ids,
+            delta_timestamps=delta_timestamps,
+            delta_timestamps_trans=delta_timestamps_trans,
+            local_files_only=data_config.local_files_only,
+            root=data_config.dataset_root,
+            episodes=episodes_dict,
+            tolerances_s={repo_id: 1000.0 for repo_id in repo_ids},
+            use_coarse_task=data_config.use_coarse_task,
+            load_images=self.load_images,
+            camera_keys_filter=self.camera_keys_filter,
+            video_resolution=self.video_resolution,
+        )
+
+    def _load_lerobot_datasets(self) -> tuple[list, Dataset | None, list[str], list[int]]:
+        """Load all LeRobot datasets from config and split into train/eval sets."""
+        train_datasets = []
+        eval_datasets = []
+        dataset_names = []
+        dataset_skip_frames = []
+        rng = self._get_rng()
 
         for data_config in self.data_config:
-            assert len(data_config.repo_id_list) > 0, "Repo ID is not set. Cannot create dataset."
-            train_episodes_dict = {}
-            eval_repo_id_list = []
-            eval_episodes_dict = {}
+            assert data_config.repo_id_list, "Repo ID is not set. Cannot create dataset."
 
             dataset_names.append(data_config.dataset_name)
-            # 0. check dataset version
             lerobot_dataset = _resolve_lerobot_dataset(data_config.lerobot_version)
+            repo_ids, train_ratios = _parse_repo_id_list(data_config.repo_id_list)
 
-            # Extract repo_id_list and train_ratios from nested format
-            repo_id_list = []
-            train_ratios = []
-            for item in data_config.repo_id_list:
-                if isinstance(item, list):
-                    repo_id_list.append(item[0])
-                    train_ratios.append(item[1])
-                else:
-                    repo_id_list.append(item)
-                    train_ratios.append(1.0)
+            # Split episodes
+            train_episodes_dict, eval_repo_ids, eval_episodes_dict, fps = self._split_episodes(
+                lerobot_dataset, data_config, repo_ids, train_ratios, rng
+            )
 
-            # 1. load dataset metadata to split train and eval episodes
-            for idx, folder in enumerate(repo_id_list):
-                sub_dataset_root = os.path.join(data_config.dataset_root, folder)
-                module_logger.info("[data set %s]: root path %s", idx, sub_dataset_root)
+            # Build timestamps config
+            delta_timestamps = _build_delta_timestamps(data_config.delta_timestamps, fps)
+            delta_timestamps_trans = _build_delta_timestamps_trans(data_config.delta_timestamps_trans)
 
-                dataset_meta = lerobot_dataset.LeRobotDatasetMetadata(
-                    "lerobot_dataset",
-                    root=sub_dataset_root,
-                    local_files_only=data_config.local_files_only
-                )
-
-                epi_num = dataset_meta.total_episodes
-                module_logger.info("[data set %s]: total episode num: %s", idx, epi_num)
-
-                # train val split
-                train_count = int(epi_num * train_ratios[idx])
-                train_choice = np.sort(rng.choice(epi_num, train_count, replace=False)).tolist()
-                eval_choice = np.setdiff1d(np.arange(epi_num), train_choice).tolist()
-                train_episodes_dict[folder] = train_choice
-                if len(eval_choice) > 0:
-                    eval_repo_id_list.append(folder)
-                    eval_episodes_dict[folder] = eval_choice
-                    module_logger.info(
-                        "[data set %s]: train episodes: %s, eval episodes: %s",
-                        idx,
-                        len(train_choice),
-                        len(eval_choice),
-                    )
-                    module_logger.info("[data set %s]: eval episode ids: %s", idx, eval_choice)
-
-            # 2. create multi lerobot dataset
-            delta_timestamps = {}
-            for key, config in data_config.delta_timestamps.items():
-                if isinstance(config, dict):
-                    # Format 1: {"stride": s, "length": n} -> [0, s, 2*s, ..., (n-1)*s]
-                    stride = config.get("stride")
-                    length = config.get("length")
-                    if stride is None or length is None:
-                        raise ValueError(f"Dict format for delta_timestamps key '{key}' must contain 'stride' and 'length' keys")
-                    delta_timestamps[key] = [t * stride / dataset_meta.fps for t in range(length)]
-                elif isinstance(config, list):
-                    # Format 2: direct list of indices [i1, i2, ...] -> use as-is scaled by fps
-                    delta_timestamps[key] = [idx / dataset_meta.fps for idx in config]
-                else:
-                    raise ValueError(f"Unsupported delta_timestamps format for key '{key}': {type(config)}. Expected dict or list.")
-
-            # Build delta_timestamps_trans from config
-            delta_timestamps_trans = None
-            if data_config.delta_timestamps_trans:
-                delta_timestamps_trans = {
-                    key: get_delta_timestamps_trans(func_name)
-                    for key, func_name in data_config.delta_timestamps_trans.items()
-                }
-
+            # Create train dataset
             module_logger.info(
                 "Creating MultiLeRobotDataset for %s with %s sub-datasets...",
                 data_config.dataset_name,
-                len(repo_id_list),
+                len(repo_ids),
             )
-            dataset = lerobot_dataset.MultiLeRobotDataset(
-                repo_id_list,
-                delta_timestamps=delta_timestamps,
-                delta_timestamps_trans=delta_timestamps_trans,
-                local_files_only=data_config.local_files_only,
-                root=data_config.dataset_root,
-                episodes=train_episodes_dict,
-                tolerances_s={repo_id: 200.0 for repo_id in repo_id_list},
-                use_coarse_task=data_config.use_coarse_task,
-                load_images=self.load_images,
-                camera_keys_filter=self.camera_keys_filter,
-                video_resolution=self.video_resolution,
+            train_dataset = self._create_multi_lerobot_dataset(
+                lerobot_dataset, repo_ids, data_config, train_episodes_dict, delta_timestamps, delta_timestamps_trans
             )
             module_logger.info("Finished creating MultiLeRobotDataset for %s", data_config.dataset_name)
-
             module_logger.info(
                 "%s lerobot dataset total frames num: %s",
                 data_config.dataset_name,
-                dataset.num_frames,
+                train_dataset.num_frames,
             )
-            train_datasets.append(dataset)
+            train_datasets.append(train_dataset)
 
-            if len(eval_repo_id_list) > 0:
-                eval_dataset = lerobot_dataset.MultiLeRobotDataset(
-                    eval_repo_id_list,
-                    delta_timestamps=delta_timestamps,
-                    delta_timestamps_trans=delta_timestamps_trans,
-                    local_files_only=data_config.local_files_only,
-                    root=data_config.dataset_root,
-                    episodes=eval_episodes_dict,
-                    tolerances_s={repo_id: 200.0 for repo_id in eval_repo_id_list},
-                    use_coarse_task=data_config.use_coarse_task,
-                    load_images=self.load_images,
-                    camera_keys_filter=self.camera_keys_filter,
-                    video_resolution=self.video_resolution,
+            # Create eval dataset if there are eval episodes
+            if eval_repo_ids:
+                eval_dataset = self._create_multi_lerobot_dataset(
+                    lerobot_dataset, eval_repo_ids, data_config, eval_episodes_dict, delta_timestamps, delta_timestamps_trans
                 )
-                # Wrap eval dataset to apply same processing as training data
                 eval_transform = self.per_sample_transform_eval or self.per_sample_transform
                 wrapped_eval = EvalDatasetWrapper(eval_dataset, data_config.dataset_name, eval_transform)
                 eval_datasets.append(wrapped_eval)
 
             dataset_skip_frames.append(data_config.skip_frames + 1)
 
-        eval_datasets = ConcatDataset(eval_datasets) if len(eval_datasets) > 0 else None
-        return train_datasets, eval_datasets, dataset_names, dataset_skip_frames
+        combined_eval = ConcatDataset(eval_datasets) if eval_datasets else None
+        return train_datasets, combined_eval, dataset_names, dataset_skip_frames
 
     def _build_sample_index(self) -> None:
-        cumulative_lengths: list[int] = []
+        """Build cumulative length index for efficient sample lookup."""
+        cumulative_lengths = []
         total_length = 0
         for idx, dataset in enumerate(self.train_datasets):
             skip = self.dataset_skip_frames[idx]
@@ -266,13 +342,10 @@ class VlaDataset(Dataset):
             cumulative_lengths.append(total_length)
         self._dataset_cumulative_lengths = cumulative_lengths
 
-    def _get_num_episodes(self):
-        return sum(dataset.num_episodes for dataset in self.train_datasets)
-
-    def __len__(self):
+    def __len__(self) -> int:
         return self.num_frames
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> dict:
         dataset_idx = bisect_right(self._dataset_cumulative_lengths, index)
         if dataset_idx >= len(self.train_datasets):
             raise IndexError("Index out of range")
@@ -281,6 +354,7 @@ class VlaDataset(Dataset):
         local_index = index - prev_cum_length
         data_dict = self.train_datasets[dataset_idx][local_index * self.dataset_skip_frames[dataset_idx]]
         data_dict["dataset_name"] = self.dataset_names[dataset_idx]
+
         if self.per_sample_transform is not None:
             data_dict = self.per_sample_transform(data_dict)
         return data_dict

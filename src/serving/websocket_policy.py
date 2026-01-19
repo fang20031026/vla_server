@@ -1,8 +1,8 @@
 """Unified WebSocket policy I/O (client + server) in a single module.
 
 Classes:
-- WebsocketPolicyServer: Async server exposing Policy over websockets
-- WebsocketClientPolicy: Sync client wrapper implementing BasePolicy
+    WebsocketPolicyServer: Async server exposing Policy over websockets.
+    WebsocketClientPolicy: Sync client wrapper implementing BasePolicy.
 """
 
 from __future__ import annotations
@@ -11,15 +11,15 @@ import asyncio
 import logging
 import time
 import traceback
-from typing import Dict, Tuple
+from typing import Any
 
 import websockets.asyncio.server
 import websockets.frames
 import websockets.sync.client
 from typing_extensions import override
 
-from src.serving.policy import BasePolicy
 from src.serving import msgpack_numpy
+from src.serving.policy import BasePolicy
 
 module_logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class WebsocketPolicyServer:
         policy: BasePolicy,
         host: str = "0.0.0.0",
         port: int = 8000,
-        metadata: dict | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         self._policy = policy
         self._host = host
@@ -41,9 +41,11 @@ class WebsocketPolicyServer:
         logging.getLogger("websockets.server").setLevel(logging.INFO)
 
     def serve_forever(self) -> None:
-        asyncio.run(self.run())
+        """Start the server and run forever."""
+        asyncio.run(self._run())
 
-    async def run(self):
+    async def _run(self) -> None:
+        """Run the websocket server."""
         async with websockets.asyncio.server.serve(
             self._handler,
             self._host,
@@ -53,7 +55,10 @@ class WebsocketPolicyServer:
         ) as server:
             await server.serve_forever()
 
-    async def _handler(self, websocket: websockets.asyncio.server.ServerConnection):
+    async def _handler(
+        self, websocket: websockets.asyncio.server.ServerConnection
+    ) -> None:
+        """Handle a single websocket connection."""
         module_logger.info("Connection from %s opened", websocket.remote_address)
         packer = msgpack_numpy.Packer()
 
@@ -64,8 +69,7 @@ class WebsocketPolicyServer:
                 t0 = time.perf_counter()
                 obs = msgpack_numpy.unpackb(await websocket.recv())
                 action = self._policy.infer(obs)
-                t1 = time.perf_counter()
-                infer_ms = (t1 - t0) * 1000.0
+                infer_ms = (time.perf_counter() - t0) * 1000.0
                 module_logger.debug("Inference time: %.2f ms", infer_ms)
                 await websocket.send(packer.pack(action))
             except websockets.ConnectionClosed:
@@ -88,31 +92,36 @@ class WebsocketClientPolicy(BasePolicy):
         self._packer = msgpack_numpy.Packer()
         self._ws, self._server_metadata = self._wait_for_server()
 
-    def get_server_metadata(self) -> Dict:
+    def get_server_metadata(self) -> dict[str, Any]:
+        """Return metadata received from the server."""
         return self._server_metadata
 
-    def _wait_for_server(self) -> Tuple[websockets.sync.client.ClientConnection, Dict]:
-        module_logger.info("Waiting for server at %s...", self._uri)
-        while True:
-            try:
-                conn = websockets.sync.client.connect(self._uri, compression=None, max_size=None)
-                metadata = msgpack_numpy.unpackb(conn.recv())
-                return conn, metadata
-            except ConnectionRefusedError:
-                module_logger.info("Still waiting for server...")
-                time.sleep(5)
-
     @override
-    def infer(self, obs: Dict) -> Dict:  # noqa: UP006
+    def infer(self, obs: dict[str, Any]) -> dict[str, Any]:
+        """Infer actions from observations via websocket."""
         data = self._packer.pack(obs)
         self._ws.send(data)
         response = self._ws.recv()
         if isinstance(response, str):
-            # we're expecting bytes; if the server sends a string, it's an error.
             raise RuntimeError(f"Error in inference server:\n{response}")
         return msgpack_numpy.unpackb(response)
 
     @override
     def reset(self) -> None:
-        pass
+        """Reset the policy state."""
 
+    def _wait_for_server(
+        self,
+    ) -> tuple[websockets.sync.client.ClientConnection, dict[str, Any]]:
+        """Wait for the server to become available and return connection + metadata."""
+        module_logger.info("Waiting for server at %s...", self._uri)
+        while True:
+            try:
+                conn = websockets.sync.client.connect(
+                    self._uri, compression=None, max_size=None
+                )
+                metadata = msgpack_numpy.unpackb(conn.recv())
+                return conn, metadata
+            except ConnectionRefusedError:
+                module_logger.info("Still waiting for server...")
+                time.sleep(5)
