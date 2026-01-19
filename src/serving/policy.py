@@ -167,9 +167,24 @@ class Policy(BasePolicy):
         dataset_name = self._metadata.get("dataset_name", "astribot")
         obs["dataset_name"] = dataset_name
 
-        # Calculate dynamic execute_steps based on timestamp difference
         current_obs_timestamp = obs.get("obs_timestamp")
-        execute_steps = self._calculate_execute_steps(current_obs_timestamp)
+
+        # Check if actual executed actions are provided
+        actual_action_executed = obs.get("actual_action_executed")
+        actual_times_executed = obs.get("actual_times_executed")
+
+        if (
+            actual_action_executed is not None
+            and actual_times_executed is not None
+            and not np.all(actual_times_executed == 0)
+        ):
+            # Use actual executed actions to update _last_absolute_actions
+            self._last_absolute_actions = actual_action_executed.copy()
+            # Calculate execute_steps: count actions with timestamp < current_obs_timestamp
+            execute_steps = int(np.sum(actual_times_executed < current_obs_timestamp))
+        else:
+            # Fallback to original logic
+            execute_steps = self._calculate_execute_steps(current_obs_timestamp)
 
         action_prefix = self._prepare_action_prefix(state, self._rtc_delay, execute_steps)
 
@@ -224,7 +239,7 @@ class Policy(BasePolicy):
             return None
 
         shifted_actions = np.zeros_like(self._last_absolute_actions)
-        shifted_actions[:rtc_delay] = self._last_absolute_actions[execute_steps:]
+        shifted_actions[:rtc_delay] = self._last_absolute_actions[execute_steps:execute_steps+rtc_delay]
 
         sample = {"state": state.copy(), "actions": shifted_actions}
         action_prefix_transform = self._processor.build_action_prefix_transforms()

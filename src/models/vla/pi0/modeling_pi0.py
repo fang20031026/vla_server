@@ -499,7 +499,13 @@ class Pi0Model(PreTrainedModel):
         return embs, pad_masks, att_masks
 
     def embed_suffix(self, state, noisy_actions, timestep):
-        """Embed state, noisy_actions, timestep to prepare for Expert Gemma processing."""
+        """Embed state, noisy_actions, timestep to prepare for Expert Gemma processing.
+
+        Args:
+            state: State tensor (batch, state_dim)
+            noisy_actions: Noisy action tensor (batch, action_horizon, action_dim)
+            timestep: Flow matching timestep, can be (batch,) or (batch, action_horizon) for RTC
+        """
         embs = []
         pad_masks = []
         att_masks = []
@@ -523,11 +529,24 @@ class Pi0Model(PreTrainedModel):
         # Set attention masks so that image and language inputs do not attend to state or actions
         att_masks += [1]
 
-        # Embed timestep using sine-cosine positional encoding with sensitivity in the range [0, 1]
-        time_emb = create_sinusoidal_pos_embedding(
-            timestep, self.action_in_proj.out_features, min_period=4e-3, max_period=4.0, device=timestep.device
-        )
-        time_emb = time_emb.type(dtype=timestep.dtype)
+        # Embed timestep using sine-cosine positional encoding
+        if timestep.ndim == 1:
+            # Standard mode: (batch,) -> (batch, hidden_dim)
+            time_emb = create_sinusoidal_pos_embedding(
+                timestep, self.action_in_proj.out_features, min_period=4e-3, max_period=4.0, device=timestep.device
+            )
+            time_emb = time_emb.type(dtype=timestep.dtype)
+            # Expand to match action dimensions: (batch, 1, hidden_dim) -> broadcast to (batch, action_horizon, hidden_dim)
+            time_emb = time_emb[:, None, :]
+        else:
+            # RTC mode: (batch, action_horizon) -> (batch, action_horizon, hidden_dim)
+            batch_size, action_horizon = timestep.shape
+            timestep_flat = timestep.reshape(-1)  # (batch * action_horizon,)
+            time_emb_flat = create_sinusoidal_pos_embedding(
+                timestep_flat, self.action_in_proj.out_features, min_period=4e-3, max_period=4.0, device=timestep.device
+            )
+            time_emb = time_emb_flat.reshape(batch_size, action_horizon, -1)  # (batch, action_horizon, hidden_dim)
+            time_emb = time_emb.type(dtype=timestep.dtype)
 
         # Fuse timestep + action information using an MLP
         noisy_actions = noisy_actions.to(dtype=self.action_in_proj.weight.dtype)
@@ -536,7 +555,9 @@ class Pi0Model(PreTrainedModel):
 
         action_emb = self._apply_checkpoint(action_proj_func, noisy_actions)
 
-        time_emb = time_emb[:, None, :].expand_as(action_emb)
+        # Expand time_emb if needed (for standard mode)
+        if time_emb.shape[1] == 1:
+            time_emb = time_emb.expand_as(action_emb)
         action_time_emb = torch.cat([action_emb, time_emb], dim=2)
 
         action_time_emb = action_time_emb.to(dtype=self.action_time_mlp_in.weight.dtype)
@@ -585,13 +606,33 @@ class Pi0Model(PreTrainedModel):
         if time is None:
             time = self.sample_time(actions.shape[0], actions.device)
 
-        time_expanded = time[:, None, None]
-        x_t = time_expanded * noise + (1 - time_expanded) * actions
+        if self.config.training_time_rtc:
+            batch_size, action_horizon, action_dim = actions.shape
+            # Sample delay for each batch (from 0 to rtc_max_delay)
+            delay = torch.randint(
+                0, self.config.rtc_max_delay + 1,
+                (batch_size,),
+                device=actions.device
+            )
+            timestep_indices = torch.arange(action_horizon, device=actions.device)
+            prefix_mask = timestep_indices[None, :] < delay[:, None]
+            time_expanded = time[:, None].expand(batch_size, action_horizon).clone()
+            time_expanded = torch.where(prefix_mask, torch.zeros_like(time_expanded), time_expanded)
+            time_for_x = time_expanded[:, :, None]  # (batch, action_horizon, 1)
+            x_t = time_for_x * noise + (1 - time_for_x) * actions
+            postfix_mask = ~prefix_mask  # (batch, action_horizon)
+        else:
+            # Standard mode: same time for all action timesteps
+            time_expanded = time[:, None, None]
+            x_t = time_expanded * noise + (1 - time_expanded) * actions
+            postfix_mask = None
+            time_expanded = time  # Keep scalar time for embed_suffix
+
         u_t = noise - actions
         u_t = u_t.to(dtype=self.action_out_proj.weight.dtype)
 
         prefix_embs, prefix_pad_masks, prefix_att_masks = self.embed_prefix(images, image_masks, input_ids, attention_mask)
-        suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time)
+        suffix_embs, suffix_pad_masks, suffix_att_masks, adarms_cond = self.embed_suffix(state, x_t, time_expanded)
         if (
             self.paligemma_with_expert.paligemma.language_model.layers[0].self_attn.q_proj.weight.dtype
             == torch.bfloat16
@@ -634,7 +675,15 @@ class Pi0Model(PreTrainedModel):
 
         v_t = self._apply_checkpoint(action_out_proj_func, suffix_out)
 
-        loss = F.mse_loss(u_t, v_t, reduction="mean")
+        # RTC: only compute loss on postfix part (non-executed actions)
+        if postfix_mask is not None:
+            # postfix_mask: (batch, action_horizon) -> (batch, action_horizon, 1)
+            postfix_mask_expanded = postfix_mask[:, :, None].float()
+            fm_loss_per_elem = (u_t - v_t) ** 2
+            # Only compute mean on postfix part
+            loss = (fm_loss_per_elem * postfix_mask_expanded).sum() / (postfix_mask_expanded.sum() * u_t.shape[-1] + 1e-8)
+        else:
+            loss = F.mse_loss(u_t, v_t, reduction="mean")
 
         return PI0_VLAOutput(
             loss=loss,
@@ -651,9 +700,23 @@ class Pi0Model(PreTrainedModel):
         attention_mask: torch.BoolTensor,
         noise: Optional[torch.Tensor] = None,
         denoise_num_steps: int = 10,
+        action_prefix: Optional[torch.Tensor] = None,
+        rtc_delay: Optional[int] = None,
         **kwargs,
         ) -> Tensor:
-        """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)"""
+        """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)
+
+        Args:
+            images: List of image tensors for each camera
+            image_masks: List of boolean masks for each image
+            state: Robot state tensor (batch, state_dim)
+            input_ids: Tokenized prompt (batch, seq_len)
+            attention_mask: Attention mask for input_ids
+            noise: Optional noise tensor for flow matching
+            denoise_num_steps: Number of denoising steps
+            action_prefix: Optional action prefix for RTC (batch, chunk_size, action_dim), normalized
+            rtc_delay: Optional int scalar, number of valid prefix actions for RTC
+        """
         device = state.device
         bsize = state.shape[0]
         if noise is None:
@@ -677,13 +740,31 @@ class Pi0Model(PreTrainedModel):
             use_cache=True,
         )
 
+        # RTC: create prefix_mask for action prefix conditioning
+        if action_prefix is not None and rtc_delay is not None:
+            action_horizon = self.config.chunk_size
+            timestep_indices = torch.arange(action_horizon, device=device)
+            rtc_prefix_mask = timestep_indices[None, :] < rtc_delay  # (1, action_horizon) broadcasts to batch
+        else:
+            rtc_prefix_mask = None
+
         dt = -1.0 / denoise_num_steps
         dt = torch.tensor(dt, dtype=torch.float32, device=device)
 
         x_t = noise
         time = torch.tensor(1.0, dtype=torch.float32, device=device)
         while time >= -dt / 2:
-            expanded_time = time.expand(bsize)
+            # RTC: replace prefix part with action_prefix
+            if rtc_prefix_mask is not None:
+                x_t = torch.where(rtc_prefix_mask[:, :, None], action_prefix, x_t)
+
+            # RTC: per-timestep time (prefix=0.0 means clean in PyTorch convention)
+            if rtc_prefix_mask is not None:
+                expanded_time = time.expand(bsize, self.config.chunk_size).clone()
+                expanded_time = torch.where(rtc_prefix_mask, torch.zeros_like(expanded_time), expanded_time)
+            else:
+                expanded_time = time.expand(bsize)
+
             v_t = self.denoise_step(
                 state,
                 prefix_pad_masks,

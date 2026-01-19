@@ -267,6 +267,50 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             remove_padding_transform,
         ])
 
+    def build_action_prefix_transforms(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Build the transform pipeline for converting absolute actions to normalized delta actions.
+
+        Used for RTC (Real-Time Chunking) to prepare action_prefix.
+        Pipeline: select_pad → action_mode (apply) → normalize
+
+        Expected sample format: {"state": np.ndarray, "actions": np.ndarray}
+
+        Returns:
+            Composed transform function that takes sample dict and modifies it in-place.
+        """
+        state_key = "state"
+        actions_key = "actions"
+
+        select_pad_transform = self.create_select_pad_transform(
+            field_keys=[state_key, actions_key],
+            action_valid_dim=self.action_valid_dim,
+            action_max_dim=self.action_max_dim,
+        )
+
+        action_mode_transform = self.create_action_transform(
+            mode="apply",
+            state_key=state_key,
+            actions_key=actions_key,
+            action_mode=self.action_mode,
+            action_delta_mask=self.action_delta_mask,
+            state_axis=self.state_axis,
+            action_axis=self.action_axis,
+            action_valid_dim=self.action_valid_dim,
+        )
+
+        normalize_transform = self.create_normalize_transform(
+            field_mapping={"actions": actions_key},
+            normalization_stats=self.normalization_stats,
+            normalization_stats_share=self.normalization_stats_share,
+            mode=self.normalization_mode,
+        )
+
+        return self.compose_transforms([
+            select_pad_transform,
+            action_mode_transform,
+            normalize_transform,
+        ])
+
     # ---------- Batch packing ----------
     def generate_mock_observation(self) -> dict[str, Any]:
         """Generate mock observation that matches the pi05 model's input format."""

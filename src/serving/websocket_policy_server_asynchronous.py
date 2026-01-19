@@ -51,6 +51,9 @@ class BufferConfig:
     action_size: tuple[int, ...] = ACTION_SIZE
     prompt_size: int = PROMPT_SIZE
     use_prompt: bool = USE_PROMPT
+    use_rtc: bool = False
+    actual_action_size: tuple[int, ...] = ACTION_SIZE
+    actual_times_size: tuple[int, ...] = (32,)
 
 
 class SharedDataBuffer:
@@ -90,11 +93,13 @@ class SharedBuffers:
     output_timestamp: SharedDataBuffer
     output_action: SharedDataBuffer
     reset_flag: SharedDataBuffer
+    actual_action_executed: SharedDataBuffer | None = None
+    actual_times_executed: SharedDataBuffer | None = None
 
     @classmethod
     def create(cls, config: BufferConfig) -> SharedBuffers:
         """Create all shared buffers from configuration."""
-        return cls(
+        buffers = cls(
             head=SharedDataBuffer(config.head_img_size, np.float32),
             left=SharedDataBuffer(config.left_img_size, np.float32),
             right=SharedDataBuffer(config.right_img_size, np.float32),
@@ -105,6 +110,10 @@ class SharedBuffers:
             output_action=SharedDataBuffer(config.action_size, np.float64),
             reset_flag=SharedDataBuffer((1,), np.uint8),
         )
+        if config.use_rtc:
+            buffers.actual_action_executed = SharedDataBuffer(config.actual_action_size, np.float64)
+            buffers.actual_times_executed = SharedDataBuffer(config.actual_times_size, np.float64)
+        return buffers
 
     def close(self) -> None:
         """Close all shared buffers."""
@@ -120,6 +129,10 @@ class SharedBuffers:
             self.reset_flag,
         ]:
             buffer.close()
+        if self.actual_action_executed is not None:
+            self.actual_action_executed.close()
+        if self.actual_times_executed is not None:
+            self.actual_times_executed.close()
 
 
 class SubAndPubWorker(mp.Process):
@@ -272,6 +285,15 @@ class SubAndPubWorker(mp.Process):
                 prompt_arr[len(prompt_bytes)] = 0
                 self._buffers.prompt.write(prompt_arr)
 
+            if self._buffers.actual_action_executed is not None and "actual_action_executed" in obs:
+                self._buffers.actual_action_executed.write(
+                    np.array(obs["actual_action_executed"], dtype=np.float64)
+                )
+            if self._buffers.actual_times_executed is not None and "actual_times_executed" in obs:
+                self._buffers.actual_times_executed.write(
+                    np.array(obs["actual_times_executed"], dtype=np.float64)
+                )
+
 
 class WebsocketPolicyServerAsynchronous:
     """Run inference in the main process and communicate via shared memory."""
@@ -282,9 +304,11 @@ class WebsocketPolicyServerAsynchronous:
         host: str = "0.0.0.0",
         port: int = 8000,
         buffer_config: BufferConfig | None = None,
+        use_rtc: bool = False,
     ) -> None:
         self._policy = policy
         self._config = buffer_config or BufferConfig()
+        self._config.use_rtc = use_rtc
         self._buffers = SharedBuffers.create(self._config)
 
         self._worker = SubAndPubWorker(
@@ -345,6 +369,16 @@ class WebsocketPolicyServerAsynchronous:
             obs_prompt = (
                 self._buffers.prompt.read() if self._config.use_prompt else None
             )
+            actual_action = (
+                self._buffers.actual_action_executed.read()
+                if self._buffers.actual_action_executed is not None
+                else None
+            )
+            actual_times = (
+                self._buffers.actual_times_executed.read()
+                if self._buffers.actual_times_executed is not None
+                else None
+            )
 
         obs_dict = {
             "state": obs_state.reshape(-1),
@@ -359,6 +393,11 @@ class WebsocketPolicyServerAsynchronous:
                 bytes(obs_prompt).decode("utf-8", errors="ignore").split("\0")[0]
             )
             obs_dict["prompt"] = prompt_str
+
+        if actual_action is not None:
+            obs_dict["actual_action_executed"] = actual_action
+        if actual_times is not None:
+            obs_dict["actual_times_executed"] = actual_times
 
         action = self._policy.infer(obs_dict)
         infer_ms = (time.perf_counter() - t0) * 1000.0

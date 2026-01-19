@@ -72,6 +72,7 @@ def main(args: Args) -> None:
             policy=policy,
             host="0.0.0.0",
             port=args.port,
+            use_rtc=args.rtc_delay > 0,
         )
 
     server.serve_forever()

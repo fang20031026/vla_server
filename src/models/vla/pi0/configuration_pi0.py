@@ -54,6 +54,8 @@ class Pi0Config(PretrainedConfig):
         remove_image_padding: Optional[List[int]] = [48, 208],
         freeze_vision_encoder: bool = False,
         train_expert_only: bool = False,
+        training_time_rtc: bool = False,
+        rtc_max_delay: int = 5,
         **kwargs):
 
         self.paligemma_config = self.sub_configs["paligemma_config"](**paligemma_config)
@@ -63,4 +65,6 @@ class Pi0Config(PretrainedConfig):
         self.remove_image_padding = remove_image_padding
         self.freeze_vision_encoder = freeze_vision_encoder
         self.train_expert_only = train_expert_only
+        self.training_time_rtc = training_time_rtc
+        self.rtc_max_delay = rtc_max_delay
         super().__init__(**kwargs)
