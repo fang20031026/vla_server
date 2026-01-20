@@ -2,16 +2,16 @@
 
 # Robot Learning Framework
 
-统一的机器人学习训练与推理框架，支持 VA / VLA / RM / RL 四种模型类型，提供训练入口、数据集适配、以及 WebSocket 推理服务。
+统一的机器人学习训练与推理框架，支持 VA / VLA / RM / RL / AT 五种模型类型，提供训练入口、数据集适配、以及 WebSocket 推理服务。
 
-## 核心特性
+## ✨ 核心特性
 
-- **多模型支持**：VA（纯视觉）、VLA（视觉+语言）、RM（价值/奖励）、RL（预留）
+- **多模型支持**：VA（视觉-动作）、VLA（视觉-语言-动作）、RM（奖励/价值模型）、RL（强化学习）、AT（动作令牌化器）
 - **LeRobot 数据集**：支持 v16/v20（仓库内 vendored：`third_parts/lerobot`）
 - **训练加速**：DeepSpeed ZeRO、混合精度、（可选）FlashAttention
 - **推理服务**：WebSocket（sync/async 两种服务端实现）
 
-## 已支持模型
+## 🤖 已支持模型
 
 | 类型 | 模型 |
 |------|------|
@@ -19,18 +19,19 @@
 | **VLA** | [`pi0`](src/models/vla/pi0/README.md), [`pi05`](src/models/vla/pi05/README.md), [`pi0fast`](src/models/vla/pi0fast/README.md), [`rdt2vq`](src/models/vla/rdt2vq/README.md), [`rdt2fm`](src/models/vla/rdt2fm/README.md), [`wall_x`](src/models/vla/wall_x/README.md), [`adapter`](src/models/vla/adapter/README.md), [`rynnecvla`](src/models/vla/rynnecvla/README.md) |
 | **RM** | [`pi06value`](src/models/rm/pi06_value/README.md), [`qwen3value`](src/models/rm/qwen3_value/README.md), [`qwen3adv`](src/models/rm/qwen3_adv/README.md) |
 | **RL** | [`pi05star`](src/models/rl/pi05star/README.md) |
-| **AT** | [`rvqvae`](src/models/at/rvqvae/README.md) |
+| **AT** | [`rvqvae`](src/models/at/rvqvae/README.md), [`fast`](src/models/at/fast/README.md) |
 
-## 最新特性 (v0.3.0)
+## 🆕 最新特性
 
-- **RTC 支持**：实时分块，支持基于已执行动作的条件生成（`pi0`, `pi05`, `pi05star`）
-- **动作反馈**：推理时支持 `actual_action_executed` 闭环控制
-- **新增模型**：`qwen3value`, `qwen3adv`, `pi05star`, `rvqvae`
-- **优势加权**：AWR 风格训练，支持可配置阈值比例
+- **RTC 支持**：实时分块，支持基于已执行动作的条件生成（`pi0`, `pi05`, `pi05star`）2026-01``
+- **新增模型**：`qwen3adv` 2026-01``
+- **新增模型**：`qwen3value` 2026-01``
+- **新增模型**：`rvqvae` 2025-12``
+- **新增模型**：`pi05star` 2025-12``
 
 ---
 
-## 快速安装（推荐）
+## 📦 快速安装（推荐）
 
 仓库提供一键安装脚本 `install.sh`，会：
 
@@ -55,7 +56,7 @@ python -c "from src.datasets import VlaDataset; print('OK: datasets')"
 
 ---
 
-## Transformers 替换（必须）
+## 🔧 Transformers 替换（必须）
 
 本项目依赖 `third_parts/transformers_replace/` 中的修改版实现。`install.sh` 会自动完成替换；如需手动执行：
 
@@ -67,7 +68,7 @@ cp -r third_parts/transformers_replace/* "$TRANSFORMERS_DIR/"
 
 ---
 
-## FlashAttention（可选）
+## ⚡ FlashAttention（可选）
 
 在配置中开启 `attn_implementation: flash_attention_2` 前，请先安装 `flash-attn`：
 
@@ -80,7 +81,7 @@ https://github.com/Dao-AILab/flash-attention/releases
 
 ---
 
-## 训练
+## 🚀 训练
 
 ### 选择配置文件
 
@@ -124,17 +125,26 @@ bash scripts/train/train.sh -c configs/train_example/example_pi0.yaml -- --max_s
 
 ---
 
-## 推理服务（WebSocket）
+## 🌐 推理服务（WebSocket）
 
-启动服务（示例）：
+使用 `scripts/infer/infer.sh` 启动推理服务：
 
 ```bash
-python src/serving/serve_policy.py \
-  --checkpoint /path/to/outputs/example_pi0/checkpoint-10000 \
-  --port 8000 \
-  --attn_implementation flash_attention_2 \
-  --torch_dtype bfloat16 \
-  --server_type async
+# 配置参数（在脚本中修改）
+BASE_DIR=/path/to/checkpoints      # 检查点根目录
+JOB_NAME=example_pi0               # 任务名称
+MODEL_DIR=checkpoint-100           # 模型目录
+DATASET_NAME=astribot              # 数据集名称
+CFG_BETA=1.5                       # CFG 系数
+DENOISE_NUM_STEPS=10               # 去噪步数
+PORT=8000                          # 服务端口
+ATTN_IMPLEMENTATION=eager          # 注意力实现 (eager/flash_attention_2)
+TORCH_DTYPE=bfloat16               # 数据类型
+SERVER_TYPE=sync                   # 服务类型 (sync/async)
+RTC_DELAY=0                        # RTC 延迟步数 (0=禁用RTC)
+
+# 启动服务
+bash scripts/infer/infer.sh
 ```
 
 客户端调用（示例）：
@@ -152,11 +162,9 @@ actions = policy.infer(
 )
 ```
 
-> `scripts/infer/infer.sh` 含机器相关路径/环境变量，建议作为模板参考，优先使用上面的通用命令。
-
 ---
 
-## 配置说明（摘要）
+## ⚙️ 配置说明（摘要）
 
 典型配置项（字段可能随具体模型略有差异）：
 
@@ -184,11 +192,13 @@ DeepSpeed 配置位于 `configs/deepspeed/`：`zero1.json` / `zero2.json` / `zer
 
 ---
 
-## 工具集
+## 🛠️ 工具集
 
 - 归一化统计：`bash scripts/tools/compute_norm_stats.sh -c <config_path>`
-- 计算 advantage/value：`tools/pi06value/compute_advantages*.py`、`tools/pi06value/compute_values.py`
-- 可视化：`tools/pi06value/visualize_advantages.py`、`tools/pi06value/visualize_value.py`
+- 计算 advantage/value（pi06）：`tools/pi06value/compute_advantages*.py`、`tools/pi06value/compute_values.py`
+- 计算 advantage/value（qwen3）：`tools/qwen3value/visualize_value.py`、`tools/qwen3adv/compute_rewards.py`
+- 可视化：`tools/pi06value/visualize_advantages.py`、`tools/pi06value/visualize_value.py`、`tools/qwen3adv/visualize_value.py`
+- 动作令牌化：`tools/action_token/write_action_token_to_lerobot.py`
 - 数据集转换/拆分/合并：`tools/lerobot_dataset/convert_hdf5_to_lerobot*.py`、`tools/lerobot_dataset/split_lerobot_dataset.py`、`tools/lerobot_dataset/merge_lerobot_datasets.py`
 - 低分辨率视频生成（依赖系统 ffmpeg）：`tools/lerobot_dataset/create_low_res_videos.py`
 
@@ -212,7 +222,7 @@ DeepSpeed 配置位于 `configs/deepspeed/`：`zero1.json` / `zero2.json` / `zer
 
 ---
 
-## 项目结构
+## 📁 项目结构
 
 ```
 robot-learning-framework/
@@ -229,7 +239,6 @@ robot-learning-framework/
 │   └── utils/                # 通用工具
 ├── configs/
 │   ├── train_example/        # 示例训练配置
-│   ├── train_ksy/            # 实验/项目配置
 │   └── deepspeed/            # DeepSpeed JSON
 ├── scripts/                  # 可执行脚本（多为模板/机器相关）
 ├── tools/                    # 独立工具脚本
@@ -242,7 +251,7 @@ robot-learning-framework/
 
 ---
 
-## 开发指南
+## 📖 开发指南
 
 ### 添加新模型
 

@@ -2,16 +2,16 @@
 
 # Robot Learning Framework
 
-A unified training and inference framework for robot learning, supporting VA / VLA / RM / RL model types, with training pipeline, dataset adapters, and WebSocket inference serving.
+A unified training and inference framework for robot learning, supporting VA / VLA / RM / RL / AT model types, with training pipeline, dataset adapters, and WebSocket inference serving.
 
-## Key Features
+## ✨ Key Features
 
-- **Multi-model Support**: VA (Vision-Action), VLA (Vision-Language-Action), RM (Reward Model), RL (Reserved)
+- **Multi-model Support**: VA (Vision-Action), VLA (Vision-Language-Action), RM (Reward Model), RL (Reinforcement Learning), AT (Action Tokenizer)
 - **LeRobot Datasets**: Supports v16/v20 (vendored in `third_parts/lerobot`)
 - **Training Acceleration**: DeepSpeed ZeRO, mixed precision, (optional) FlashAttention
 - **Inference Serving**: WebSocket (sync/async server implementations)
 
-## Supported Models
+## 🤖 Supported Models
 
 | Type | Models |
 |------|--------|
@@ -19,18 +19,19 @@ A unified training and inference framework for robot learning, supporting VA / V
 | **VLA** | [`pi0`](src/models/vla/pi0/README.md), [`pi05`](src/models/vla/pi05/README.md), [`pi0fast`](src/models/vla/pi0fast/README.md), [`rdt2vq`](src/models/vla/rdt2vq/README.md), [`rdt2fm`](src/models/vla/rdt2fm/README.md), [`wall_x`](src/models/vla/wall_x/README.md), [`adapter`](src/models/vla/adapter/README.md), [`rynnecvla`](src/models/vla/rynnecvla/README.md) |
 | **RM** | [`pi06value`](src/models/rm/pi06_value/README.md), [`qwen3value`](src/models/rm/qwen3_value/README.md), [`qwen3adv`](src/models/rm/qwen3_adv/README.md) |
 | **RL** | [`pi05star`](src/models/rl/pi05star/README.md) |
-| **AT** | [`rvqvae`](src/models/at/rvqvae/README.md) |
+| **AT** | [`rvqvae`](src/models/at/rvqvae/README.md), [`fast`](src/models/at/fast/README.md) |
 
-## What's New (v0.3.0)
+## 🆕 What's New
 
-- **RTC Support**: Real-Time Chunking for conditioning on previously executed actions (`pi0`, `pi05`, `pi05star`)
-- **Action Feedback**: `actual_action_executed` for closed-loop control in inference
-- **New Models**: `qwen3value`, `qwen3adv`, `pi05star`, `rvqvae`
-- **Advantage Weighting**: AWR-style training with configurable threshold ratios
+- **RTC Support**: Real-Time Chunking for conditioning on previously executed actions (`pi0`, `pi05`, `pi05star`) 2026-01``
+- **New Model**: `qwen3adv` 2026-01``
+- **New Model**: `qwen3value` 2026-01``
+- **New Model**: `rvqvae` 2025-12``
+- **New Model**: `pi05star` 2025-12``
 
 ---
 
-## Quick Installation (Recommended)
+## 📦 Quick Installation (Recommended)
 
 The repository provides a one-click installation script `install.sh` that:
 
@@ -55,7 +56,7 @@ python -c "from src.datasets import VlaDataset; print('OK: datasets')"
 
 ---
 
-## Transformers Replacement (Required)
+## 🔧 Transformers Replacement (Required)
 
 This project depends on modified implementations in `third_parts/transformers_replace/`. `install.sh` performs this automatically; for manual execution:
 
@@ -67,7 +68,7 @@ cp -r third_parts/transformers_replace/* "$TRANSFORMERS_DIR/"
 
 ---
 
-## FlashAttention (Optional)
+## ⚡ FlashAttention (Optional)
 
 Before enabling `attn_implementation: flash_attention_2` in config, install `flash-attn`:
 
@@ -80,7 +81,7 @@ https://github.com/Dao-AILab/flash-attention/releases
 
 ---
 
-## Training
+## 🚀 Training
 
 ### Choose Config File
 
@@ -124,17 +125,26 @@ Output is written to the directory specified by `output_dir` in config (e.g., `o
 
 ---
 
-## Inference Serving (WebSocket)
+## 🌐 Inference Serving (WebSocket)
 
-Start server (example):
+Use `scripts/infer/infer.sh` to start inference server:
 
 ```bash
-python src/serving/serve_policy.py \
-  --checkpoint /path/to/outputs/example_pi0/checkpoint-10000 \
-  --port 8000 \
-  --attn_implementation flash_attention_2 \
-  --torch_dtype bfloat16 \
-  --server_type async
+# Configure parameters (modify in script)
+BASE_DIR=/path/to/checkpoints      # Checkpoint root directory
+JOB_NAME=example_pi0               # Job name
+MODEL_DIR=checkpoint-100           # Model directory
+DATASET_NAME=astribot              # Dataset name
+CFG_BETA=1.5                       # CFG coefficient
+DENOISE_NUM_STEPS=10               # Denoising steps
+PORT=8000                          # Server port
+ATTN_IMPLEMENTATION=eager          # Attention implementation (eager/flash_attention_2)
+TORCH_DTYPE=bfloat16               # Data type
+SERVER_TYPE=sync                   # Server type (sync/async)
+RTC_DELAY=0                        # RTC delay steps (0=disable RTC)
+
+# Start server
+bash scripts/infer/infer.sh
 ```
 
 Client usage (example):
@@ -152,11 +162,9 @@ actions = policy.infer(
 )
 ```
 
-> `scripts/infer/infer.sh` contains machine-specific paths/env vars; use it as a template reference, preferring the generic commands above.
-
 ---
 
-## Configuration Reference
+## ⚙️ Configuration Reference
 
 Typical config fields (may vary slightly by model):
 
@@ -184,11 +192,13 @@ DeepSpeed configs are in `configs/deepspeed/`: `zero1.json` / `zero2.json` / `ze
 
 ---
 
-## Tools
+## 🛠️ Tools
 
 - Normalization stats: `bash scripts/tools/compute_norm_stats.sh -c <config_path>`
-- Compute advantage/value: `tools/pi06value/compute_advantages*.py`, `tools/pi06value/compute_values.py`
-- Visualization: `tools/pi06value/visualize_advantages.py`, `tools/pi06value/visualize_value.py`
+- Compute advantage/value (pi06): `tools/pi06value/compute_advantages*.py`, `tools/pi06value/compute_values.py`
+- Compute advantage/value (qwen3): `tools/qwen3value/visualize_value.py`, `tools/qwen3adv/compute_rewards.py`
+- Visualization: `tools/pi06value/visualize_advantages.py`, `tools/pi06value/visualize_value.py`, `tools/qwen3adv/visualize_value.py`
+- Action tokenization: `tools/action_token/write_action_token_to_lerobot.py`
 - Dataset convert/split/merge: `tools/lerobot_dataset/convert_hdf5_to_lerobot*.py`, `tools/lerobot_dataset/split_lerobot_dataset.py`, `tools/lerobot_dataset/merge_lerobot_datasets.py`
 - Low-res video generation (requires ffmpeg): `tools/lerobot_dataset/create_low_res_videos.py`
 
@@ -213,7 +223,7 @@ Default conda environment comes from `CONDA_ENV_DEFAULT` in `scripts/common/cond
 
 ---
 
-## Project Structure
+## 📁 Project Structure
 
 ```
 robot-learning-framework/
@@ -230,7 +240,6 @@ robot-learning-framework/
 │   └── utils/                # Common utilities
 ├── configs/
 │   ├── train_example/        # Example training configs
-│   ├── train_ksy/            # Experimental/project configs
 │   └── deepspeed/            # DeepSpeed JSON
 ├── scripts/                  # Executable scripts (mostly templates/machine-specific)
 ├── tools/                    # Standalone tool scripts
@@ -243,7 +252,7 @@ robot-learning-framework/
 
 ---
 
-## Development Guide
+## 📖 Development Guide
 
 ### Adding a New Model
 
