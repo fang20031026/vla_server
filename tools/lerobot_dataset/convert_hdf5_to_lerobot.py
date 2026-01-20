@@ -19,9 +19,9 @@ import tempfile
 import time
 import traceback
 from dataclasses import dataclass
-from multiprocessing import Pool, cpu_count
+from multiprocessing import cpu_count
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Generator, List, Optional, Tuple
 
 import cv2
 import h5py
@@ -38,22 +38,16 @@ from src.utils.logging import setup_logging
 # Utility Functions
 # ============================================================================
 
+
 def xyz_quat_to_so3(xyz_quat: np.ndarray) -> np.ndarray:
-    """Convert xyz + quaternion (7D) to xyz + SO(3) (9D)"""
-    x, y, z, qx, qy, qz, qw = xyz_quat
-
-    # Quaternion to rotation matrix
-    rotation = R.from_quat([qx, qy, qz, qw])
-    rot_matrix = rotation.as_matrix()
-
-    # Extract first two rows
-    so3 = rot_matrix[:2].flatten()
-
+    """Convert xyz + quaternion (7D) to xyz + SO(3) (9D)."""
+    rotation = R.from_quat(xyz_quat[3:7])
+    so3 = rotation.as_matrix()[:2].flatten()
     return np.hstack([xyz_quat[:3], so3])
 
 
 def extract_compress_file(mp4_data: h5py.Dataset) -> np.ndarray:
-    """Extract frames from compressed MP4 data in HDF5"""
+    """Extract frames from compressed MP4 data in HDF5."""
     frame_list = []
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temp_video:
         temp_path = temp_video.name
@@ -89,37 +83,27 @@ def extract_jpeg_frames(rgb_data: np.ndarray, rgb_size: np.ndarray) -> List[np.n
     offset = 0
     rgb_size = rgb_size.astype(int)
 
-    for i in range(len(rgb_size)):
-        jpeg_bytes = rgb_data[offset:offset + rgb_size[i]]
+    for i, size in enumerate(rgb_size):
+        jpeg_bytes = rgb_data[offset:offset + size]
         frame = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
         if frame is not None:
             frame_list.append(frame)
         else:
             logging.warning(f"Failed to decode JPEG frame {i}")
-            # Create a placeholder black frame if decode fails
             frame_list.append(np.zeros((720, 1280, 3), dtype=np.uint8))
-        offset += rgb_size[i]
+        offset += size
 
     return frame_list
 
 
 def get_jpeg_frame_resolution(rgb_data: np.ndarray, rgb_size: np.ndarray) -> Tuple[int, int]:
-    """Get resolution (height, width) from the first JPEG frame.
-
-    Args:
-        rgb_data: 1D uint8 array containing concatenated JPEG bytes
-        rgb_size: 1D array containing the byte size of each JPEG frame
-
-    Returns:
-        Tuple of (height, width)
-    """
+    """Get resolution (height, width) from the first JPEG frame."""
     first_frame_size = int(rgb_size[0])
     jpeg_bytes = rgb_data[:first_frame_size]
     frame = cv2.imdecode(np.frombuffer(jpeg_bytes, np.uint8), cv2.IMREAD_COLOR)
-    if frame is not None:
-        return frame.shape[0], frame.shape[1]
-    else:
+    if frame is None:
         raise ValueError("Failed to decode first JPEG frame to get resolution")
+    return frame.shape[0], frame.shape[1]
 
 
 def get_episode_success_flag(episode_path: Path) -> int:
@@ -128,34 +112,19 @@ def get_episode_success_flag(episode_path: Path) -> int:
     Checks 'traj_success_flag' first, then 'success_flag'.
     Returns 1 if the last frame's flag is > 0, otherwise 0.
     Default to 1 (success) if no flag is found.
-
-    Args:
-        episode_path: Path to the HDF5 episode file
-
-    Returns:
-        1 if episode is successful, 0 otherwise
     """
     with h5py.File(episode_path, 'r') as f:
-        # Try traj_success_flag first (trajectory-level success)
-        if 'traj_success_flag' in f:
-            flag = f['traj_success_flag'][-1]
-            if hasattr(flag, '__len__'):
-                flag = flag[0]
-            return 1 if float(flag) > 0 else 0
-
-        # Try success_flag (frame-level, use last frame)
-        if 'success_flag' in f:
-            flag = f['success_flag'][-1]
-            if hasattr(flag, '__len__'):
-                flag = flag[0]
-            return 1 if float(flag) > 0 else 0
-
-    # Default to success if no flag found
+        for flag_key in ('traj_success_flag', 'success_flag'):
+            if flag_key in f:
+                flag = f[flag_key][-1]
+                if hasattr(flag, '__len__'):
+                    flag = flag[0]
+                return 1 if float(flag) > 0 else 0
     return 1
 
 
 def resize_image_with_padding(image: np.ndarray, target_size: int) -> np.ndarray:
-    """Resize image to target size with aspect ratio preservation and padding
+    """Resize image to target size with aspect ratio preservation and padding.
 
     Args:
         image: Input image (H, W, C) in RGB format
@@ -165,30 +134,64 @@ def resize_image_with_padding(image: np.ndarray, target_size: int) -> np.ndarray
         Resized image (target_size, target_size, C) with black padding
     """
     h, w = image.shape[:2]
-
-    # Calculate scaling to fit within target size
     scale = min(target_size / h, target_size / w)
     new_h, new_w = int(h * scale), int(w * scale)
 
-    # Resize image
     resized = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
-
-    # Create black canvas
     canvas = np.zeros((target_size, target_size, image.shape[2]), dtype=image.dtype)
 
-    # Calculate padding to center the image
     pad_top = (target_size - new_h) // 2
     pad_left = (target_size - new_w) // 2
-
-    # Place resized image on canvas
-    canvas[pad_top:pad_top+new_h, pad_left:pad_left+new_w] = resized
+    canvas[pad_top:pad_top + new_h, pad_left:pad_left + new_w] = resized
 
     return canvas
+
+
+def extract_first_value(data) -> str:
+    """Extract first string value from nested list or return string directly."""
+    while isinstance(data, list) and data:
+        data = data[0]
+    return data if isinstance(data, str) else ""
+
+
+def expand_labels_to_prompts(labels: List[Dict], length: int) -> List[str]:
+    """Expand labels to a list of prompts for each frame.
+
+    Args:
+        labels: List of dicts with keys: frame(int), prompt(str), valid(bool)
+        length: Total number of frames
+
+    Returns:
+        List of prompts, one per frame
+    """
+    prompts: List[str] = []
+    last_frame = 0
+
+    labels = sorted(labels, key=lambda x: int(x.get("frame", 0)))
+
+    for label in labels:
+        frame = max(0, min(int(label.get("frame", 0)), length))
+        prompt = label.get("prompt", "None")
+        valid = bool(label.get("valid", False))
+        prompt = prompt if valid else "None"
+
+        if frame > last_frame:
+            prompts += [prompt] * (frame - last_frame)
+            last_frame = frame
+
+    if last_frame < length:
+        prompts += ["None"] * (length - last_frame)
+
+    if not prompts:
+        prompts = ["None"] * length
+
+    return prompts
 
 
 # ============================================================================
 # Feature Definitions
 # ============================================================================
+
 
 class JointDim:
     CHASSIS = 3
@@ -253,6 +256,7 @@ ASTRIBOT_FEATURES = {
 # Configuration
 # ============================================================================
 
+
 @dataclass
 class ConverterConfig:
     raw_path: Path
@@ -262,16 +266,15 @@ class ConverterConfig:
     robot_type: str = "S1-stationary"
     hdf5_compressed: bool = True
     video_encoding: bool = True
-    small_image_size: int = 224  # Size for low-resolution videos
+    small_image_size: Optional[int] = 224
     nproc: int = 2
     nthreads: int = 2
     num_workers: int = 4
-    coarse_prompt: Optional[str] = None  # Custom coarse prompt to override JSON extraction
-    replace_state_with_action: bool = False  # Replace state with previous action (except frame 0)
+    coarse_prompt: Optional[str] = None
+    replace_state_with_action: bool = False
+    ros_version: int = 1
 
 
-
-# Action mappings
 ACTION_DICT = {
     "grab": "pick up the {}",
     "grasp": "pick up the {}",
@@ -298,30 +301,34 @@ OBJECT_DICT = {
 
 
 # ============================================================================
-# Step 1: JSON Annotation Processing
+# Prompt Processing
 # ============================================================================
+
 
 def preprocess_object(obj: str) -> str:
-    """Preprocess object names"""
+    """Preprocess object names."""
     return OBJECT_DICT.get(obj, obj.replace("_", " "))
 
-# ============================================================================
-# Optimized Unified Prompt Processing  
-# ============================================================================
 
-def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3):
-    """Unified prompt writer for HDF5 (List[str] version)."""
+def write_prompts_to_hdf5(
+    hdf5_path: Path,
+    fine_prompts: List[str],
+    coarse_prompts: List[str],
+    max_retries: int = 3
+) -> bool:
+    """Write prompts to HDF5 file."""
     if not hdf5_path.exists():
         logging.error(f"HDF5 file not found: {hdf5_path}")
         return False
+
     for attempt in range(max_retries):
         try:
             with h5py.File(hdf5_path, 'r+') as f:
                 dt = h5py.string_dtype(encoding="utf-8")
-                if 'fine_prompt' in f: del f['fine_prompt']
-                f.create_dataset('fine_prompt', data=fine_prompts, dtype=dt)
-                if 'coarse_prompt' in f: del f['coarse_prompt']
-                f.create_dataset('coarse_prompt', data=coarse_prompts, dtype=dt)
+                for key, data in [('fine_prompt', fine_prompts), ('coarse_prompt', coarse_prompts)]:
+                    if key in f:
+                        del f[key]
+                    f.create_dataset(key, data=data, dtype=dt)
             return True
         except OSError as e:
             if 'unable to lock file' in str(e) and attempt < max_retries - 1:
@@ -332,56 +339,71 @@ def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3
     return False
 
 
-def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=30):
+def apply_custom_prompt_to_files(hdf5_files: List[Path], prompt: str) -> int:
+    """Apply custom prompt to all HDF5 files."""
+    success_count = 0
+    for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
+        with h5py.File(hdf5_path, 'r') as f:
+            num_frames = f['joints_dict/joints_position_command'].shape[0]
+        prompts = [prompt] * num_frames
+        if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
+            success_count += 1
+    return success_count
+
+
+def build_fine_prompt(attrs: Dict) -> str:
+    """Build fine-grained prompt from annotation attributes."""
+    arm = extract_first_value(attrs.get("Arm", ""))
+    obj = extract_first_value(attrs.get("Object", ""))
+    action = extract_first_value(attrs.get("Action", ""))
+
+    if action in ACTION_DICT:
+        template = ACTION_DICT[action]
+        prompt = template.format(preprocess_object(obj)) if "{}" in template else template
+    else:
+        prompt = f"{action} {preprocess_object(obj)}" if obj else action
+
+    if arm:
+        prompt = f"the {arm.replace('_', ' ')} {prompt}"
+
+    return prompt.replace("_", " ")
+
+
+def process_all_prompts(
+    hdf5_dir: Path,
+    json_dir: Optional[Path] = None,
+    custom_coarse_prompt: Optional[str] = None,
+    fps: int = 30
+) -> int:
     """Process prompts for all HDF5 files."""
     hdf5_files = list(hdf5_dir.glob("*.hdf5"))
     if not hdf5_files:
         return 0
-    
-    # Case: no JSON annotations.
-    if not json_dir or not json_dir.exists():
+
+    json_files = list(json_dir.rglob('*.json')) if json_dir and json_dir.exists() else []
+
+    if not json_files:
         if not custom_coarse_prompt:
             logging.error("No JSON and no custom_coarse_prompt")
             return 0
         logging.info(f"Using custom prompt: {custom_coarse_prompt}")
-        success_count = 0
-        for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
-            with h5py.File(hdf5_path, 'r') as f:
-                num_frames = f['joints_dict/joints_position_command'].shape[0]
-            prompts = [custom_coarse_prompt] * num_frames
-            if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
-                success_count += 1
-        return success_count
-    
-    # Case: with JSON annotations.
-    json_files = list(json_dir.rglob('*.json'))
-    if not json_files:
-        if not custom_coarse_prompt:
-            return 0
-        success_count = 0
-        for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
-            with h5py.File(hdf5_path, 'r') as f:
-                num_frames = f['joints_dict/joints_position_command'].shape[0]
-            prompts = [custom_coarse_prompt] * num_frames
-            if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
-                success_count += 1
-        return success_count
-    
+        return apply_custom_prompt_to_files(hdf5_files, custom_coarse_prompt)
+
     logging.info(f"Found {len(json_files)} JSON files")
     success_count = 0
+
     for json_path in tqdm(json_files, desc="Processing JSON"):
         try:
             with open(json_path, 'r') as f:
-                annotations = json.load(f)   # list of labels items
+                annotations = json.load(f)
         except Exception as e:
             logging.warning(f"Failed to load {json_path}: {e}")
             continue
 
-        if not isinstance(annotations, list) or len(annotations) == 0:
+        if not isinstance(annotations, list) or not annotations:
             continue
 
         for labels in annotations:
-            # 1) Use each item's own fileName (do not only take [0]).
             video_name = labels.get("fileName", "")
             if not video_name:
                 continue
@@ -395,13 +417,13 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
             if isinstance(result, str):
                 try:
                     result = json.loads(result)
-                except:
+                except json.JSONDecodeError:
                     result = {}
 
             result_annotations = result.get("annotations", [])
 
-            # coarse
-            coarse_prompt = custom_coarse_prompt if custom_coarse_prompt else "Complete the task"
+            # Extract coarse prompt
+            coarse_prompt = custom_coarse_prompt or "Complete the task"
             if not custom_coarse_prompt:
                 for ann in result_annotations:
                     if ann.get("toolName") == "textTool":
@@ -409,118 +431,89 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
                         if "coarse_prompt" in value:
                             coarse_prompt = value["coarse_prompt"].replace("_", " ")
                             break
-            # fine
+
+            # Extract fine prompts
             fine_list = []
             for ann in result_annotations:
-                if ann.get("toolName") == "videoFrameTool":
-                    for label in ann.get("result", []):
-                        frame_idx = int(label.get("time", 0) * fps)
-                        if "attributes" not in label or label["attributes"].get("Data_Validity", ["valid_data"])[0] == "invalid_data":
-                            fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
-                            continue
+                if ann.get("toolName") != "videoFrameTool":
+                    continue
 
-                        attrs = label["attributes"]
-                        arm = attrs.get("Arm", [""])
-                        while isinstance(arm, list) and arm: arm = arm[0]
-                        obj = attrs.get("Object", [""])
-                        while isinstance(obj, list) and obj: obj = obj[0]
-                        action = attrs.get("Action", [""])
-                        while isinstance(action, list) and action: action = action[0]
+                for label in ann.get("result", []):
+                    frame_idx = int(label.get("time", 0) * fps)
+                    attrs = label.get("attributes", {})
 
-                        try:
-                            if action in ACTION_DICT:
-                                prompt = ACTION_DICT[action].format(preprocess_object(obj)) if "{}" in ACTION_DICT[action] else ACTION_DICT[action]
-                            else:
-                                prompt = f"{action} {preprocess_object(obj)}" if obj else action
-                            if arm:
-                                prompt = f"the {arm.replace('_', ' ')} {prompt}"
-                            fine_list.append({"frame": frame_idx, "prompt": prompt.replace("_", " "), "valid": True})
-                        except:
-                            fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
-                    break
+                    if not attrs or attrs.get("Data_Validity", ["valid_data"])[0] == "invalid_data":
+                        fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
+                        continue
+
+                    try:
+                        prompt = build_fine_prompt(attrs)
+                        fine_list.append({"frame": frame_idx, "prompt": prompt, "valid": True})
+                    except Exception:
+                        fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
+                break
 
             if not fine_list:
                 continue
 
-            # 3) Expand to num_frames using the legacy-compatible padding strategy.
             with h5py.File(hdf5_path, "r") as f:
                 num_frames = f["joints_dict/joints_position_command"].shape[0]
 
-            coarse_list = []
-            for item in fine_list:
-                if item.get("valid", False):
-                    coarse_list.append({"frame": int(item["frame"]), "prompt": coarse_prompt, "valid": True})
-                else:
-                    coarse_list.append({"frame": int(item["frame"]), "prompt": "None", "valid": False})
+            coarse_list = [
+                {"frame": int(item["frame"]), "prompt": coarse_prompt if item.get("valid") else "None", "valid": item.get("valid", False)}
+                for item in fine_list
+            ]
 
             fine_full = expand_labels_to_prompts(fine_list, num_frames)
             coarse_full = expand_labels_to_prompts(coarse_list, num_frames)
 
             if write_prompts_to_hdf5(hdf5_path, fine_full, coarse_full):
-                success_count += 1    
+                success_count += 1
+
     return success_count
 
-def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_encoding: bool, small_image_size: int = 224) -> Dict:
-    """Extract feature definitions from HDF5 file
 
-    Args:
-        hdf5_path: Path to HDF5 file
-        hdf5_compressed: Whether HDF5 contains compressed images
-        video_encoding: Whether to use video encoding
-        small_image_size: Size for small resolution videos (default: 224)
-    """
+# ============================================================================
+# Feature Extraction
+# ============================================================================
+
+
+def define_features_from_hdf5(
+    hdf5_path: Path,
+    _hdf5_compressed: bool,
+    video_encoding: bool,
+    small_image_size: Optional[int] = 224
+) -> Dict:
+    """Extract feature definitions from HDF5 file."""
     topics = []
     features = {}
-
-    # Cameras to skip during conversion
-    SKIP_CAMERAS = ["torso"]
+    skip_cameras = ["torso"]
 
     with h5py.File(hdf5_path, "r") as f:
         f.visititems(lambda name, obj: topics.append(name) if isinstance(obj, h5py.Dataset) else None)
 
         for topic in topics:
-            # Check if this is an RGB topic (e.g., images_dict/head/rgb)
             topic_parts = topic.split("/")
+
             if "rgb" in topic_parts and topic.endswith("/rgb"):
-                # Skip specified cameras
-                if any(cam in topic for cam in SKIP_CAMERAS):
+                if any(cam in topic for cam in skip_cameras):
                     logging.info(f"Skipping camera: {topic}")
                     continue
 
                 sample = f[topic]
+                height, width = _get_image_dimensions(f, topic, sample)
+                if height is None:
+                    continue
 
-                # Try to get resolution from attributes first
-                if "height" in sample.attrs and "width" in sample.attrs:
-                    height = int(sample.attrs["height"])
-                    width = int(sample.attrs["width"])
-                else:
-                    # For JPEG sequence format: get resolution from rgb_size and decode first frame
-                    rgb_size_key = topic.replace("/rgb", "/rgb_size")
-                    if rgb_size_key in f:
-                        # JPEG sequence format
-                        rgb_data = sample[:]
-                        rgb_size = f[rgb_size_key][:]
-                        try:
-                            height, width = get_jpeg_frame_resolution(rgb_data, rgb_size)
-                            logging.info(f"Detected JPEG sequence for {topic}: {width}x{height}")
-                        except ValueError as e:
-                            logging.warning(f"Failed to get resolution for {topic}: {e}")
-                            continue
-                    else:
-                        logging.warning(f"Skipping {topic}: no height/width attrs and no rgb_size found")
-                        continue
-
-                # Add original resolution feature
-                features[topic.replace("/", ".")] = {
+                feature_key = topic.replace("/", ".")
+                features[feature_key] = {
                     "dtype": "video" if video_encoding else "image",
                     "shape": (3, height, width),
                     "names": ["channel", "height", "width"],
                 }
 
-                # Add small resolution feature (only if small_image_size is specified and > 0)
-                if small_image_size is not None and small_image_size > 0:
-                    small_key = topic.replace("/", ".") + f"_{small_image_size}"
-                    features[small_key] = {
+                if small_image_size:
+                    features[f"{feature_key}_{small_image_size}"] = {
                         "dtype": "video" if video_encoding else "image",
                         "shape": (3, small_image_size, small_image_size),
                         "names": ["channel", "height", "width"],
@@ -529,176 +522,212 @@ def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_enco
             elif "compress_len" in topic_parts or "timestamp" in topic or "rgb_size" in topic:
                 continue
 
-            elif "joints_dict" in topic.split("/"):
+            elif "joints_dict" in topic_parts:
                 topic_key = topic.replace("/", ".")
-                if topic_key not in ASTRIBOT_FEATURES:
-                    continue
+                if topic_key in ASTRIBOT_FEATURES:
+                    features[topic_key] = {
+                        "dtype": str(f[topic][0].dtype),
+                        "shape": f[topic][0].shape,
+                        "names": ASTRIBOT_FEATURES[topic_key],
+                    }
 
-                features[topic_key] = {
-                    "dtype": str(f[topic][0].dtype),
-                    "shape": f[topic][0].shape,
-                    "names": ASTRIBOT_FEATURES[topic_key],
-                }
-
-            # elif topic == "poses_dict/merge_pose":
-            elif "poses_dict" in topic.split("/"):
+            elif "poses_dict" in topic_parts:
                 features["cartesian_so3_dict.cartesian_pose_state"] = {
                     "dtype": str(f[topic][0].dtype),
                     "shape": (34,),
                     "names": ASTRIBOT_FEATURES["cartesian_so3_dict.cartesian_pose_state"],
                 }
 
-            # elif topic == "command_poses_dict/merge_pose":
-            elif "command_poses_dict" in topic.split("/"):
+            elif "command_poses_dict" in topic_parts:
                 features["cartesian_so3_dict.cartesian_pose_command"] = {
                     "dtype": str(f[topic][0].dtype),
                     "shape": (34,),
                     "names": ASTRIBOT_FEATURES["cartesian_so3_dict.cartesian_pose_command"],
                 }
 
-
     return features
+
+
+def _get_image_dimensions(
+    f: h5py.File,
+    topic: str,
+    sample: h5py.Dataset
+) -> Tuple[Optional[int], Optional[int]]:
+    """Get image dimensions from HDF5 dataset."""
+    if "height" in sample.attrs and "width" in sample.attrs:
+        return int(sample.attrs["height"]), int(sample.attrs["width"])
+
+    rgb_size_key = topic.replace("/rgb", "/rgb_size")
+    if rgb_size_key in f:
+        try:
+            height, width = get_jpeg_frame_resolution(sample[:], f[rgb_size_key][:])
+            logging.info(f"Detected JPEG sequence for {topic}: {width}x{height}")
+            return height, width
+        except ValueError as e:
+            logging.warning(f"Failed to get resolution for {topic}: {e}")
+            return None, None
+
+    logging.warning(f"Skipping {topic}: no height/width attrs and no rgb_size found")
+    return None, None
+
+
+# ============================================================================
+# Cartesian Pose Extraction (ROS1 and ROS2)
+# ============================================================================
+
+
+def _extract_cartesian_pose_ros1(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
+    """Extract cartesian pose from HDF5 file using ROS1 format."""
+    prefix = 'command_poses_dict' if is_command else 'poses_dict'
+    joint_key = 'joints_position_command' if is_command else 'joints_position_state'
+
+    torso = xyz_quat_to_so3(file[f'{prefix}/astribot_torso'][frame_idx])
+    left_hand = xyz_quat_to_so3(file[f'{prefix}/astribot_arm_left'][frame_idx])
+    left_g = file[f'{prefix}/astribot_gripper_left'][frame_idx]
+    right_hand = xyz_quat_to_so3(file[f'{prefix}/astribot_arm_right'][frame_idx])
+    right_g = file[f'{prefix}/astribot_gripper_right'][frame_idx]
+    head = file[f'joints_dict/{joint_key}'][frame_idx][-2:]
+    chassis = file[f'joints_dict/{joint_key}'][frame_idx][:3]
+
+    return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+
+
+def _extract_cartesian_pose_ros2(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
+    """Extract cartesian pose from HDF5 file using ROS2 format."""
+    prefix = 'command_poses_dict' if is_command else 'poses_dict'
+    joint_key = 'joints_position_command' if is_command else 'joints_position_state'
+
+    merge_pose = file[f'{prefix}/merge_pose'][frame_idx]
+    joint_pose = file[f'joints_dict/{joint_key}'][frame_idx]
+
+    torso = xyz_quat_to_so3(merge_pose[7:14])
+    left_hand = xyz_quat_to_so3(merge_pose[14:21])
+    left_g = np.atleast_1d(joint_pose[14])
+    right_hand = xyz_quat_to_so3(merge_pose[21:28])
+    right_g = np.atleast_1d(joint_pose[22])
+    head = joint_pose[-2:]
+    chassis = joint_pose[:3]
+
+    return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+
+
+# ============================================================================
+# Frame Extraction
+# ============================================================================
+
+
+def _load_all_frames(
+    file: h5py.File,
+    features: Dict,
+    hdf5_compressed: bool,
+    small_image_size: Optional[int]
+) -> Dict[str, List[np.ndarray]]:
+    """Load all image frames from HDF5 file."""
+    total_frames = {}
+
+    for feature_id in features:
+        if small_image_size and f"_{small_image_size}" in feature_id:
+            continue
+
+        feature_name_hd5 = feature_id.replace(".", "/")
+        if not feature_name_hd5.endswith("/rgb"):
+            continue
+
+        rgb_size_key = feature_name_hd5.replace("/rgb", "/rgb_size")
+        if rgb_size_key in file:
+            rgb_data = file[feature_name_hd5][:]
+            rgb_size = file[rgb_size_key][:]
+            total_frames[feature_name_hd5] = extract_jpeg_frames(rgb_data, rgb_size)
+        elif hdf5_compressed:
+            total_frames[feature_name_hd5] = extract_compress_file(file[feature_name_hd5])
+        else:
+            total_frames[feature_name_hd5] = np.array(file[feature_name_hd5])
+
+    return total_frames
+
+
+def _extract_single_frame(
+    file: h5py.File,
+    frame_idx: int,
+    features: Dict,
+    total_frames: Dict[str, List[np.ndarray]],
+    small_image_size: Optional[int],
+    replace_state_with_action: bool,
+    extract_pose_fn
+) -> Dict:
+    """Extract a single frame's data."""
+    frame = {}
+
+    for feature_id in features:
+        feature_name_hd5 = feature_id.replace(".", "/")
+
+        if feature_name_hd5.endswith("/rgb") or (small_image_size and f"_{small_image_size}" in feature_id):
+            if small_image_size and f"_{small_image_size}" in feature_id:
+                original_feature_hd5 = feature_id.replace(f"_{small_image_size}", "").replace(".", "/")
+                original_image = total_frames[original_feature_hd5][frame_idx]
+                rgb_image = original_image[..., ::-1]
+                frame[feature_id] = resize_image_with_padding(rgb_image, small_image_size)
+            else:
+                image = total_frames[feature_name_hd5][frame_idx]
+                frame[feature_id] = image[..., ::-1]
+
+        elif 'prompt' in feature_id:
+            if feature_name_hd5 in file:
+                text = file[feature_name_hd5][frame_idx].decode('utf-8')
+                text_list = [ord(char) for char in text] + [32] * max(0, 128 - len(text))
+                frame[feature_id] = torch.from_numpy(np.array(text_list[:128]))
+
+        elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
+            frame[feature_id] = torch.from_numpy(extract_pose_fn(file, frame_idx, is_command=True))
+
+        elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
+            if replace_state_with_action and frame_idx > 0:
+                frame[feature_id] = torch.from_numpy(extract_pose_fn(file, frame_idx - 1, is_command=True))
+            else:
+                frame[feature_id] = torch.from_numpy(extract_pose_fn(file, frame_idx, is_command=False))
+
+        elif feature_name_hd5 in file:
+            frame[feature_id] = torch.from_numpy(file[feature_name_hd5][frame_idx])
+
+    return frame
 
 
 def extract_episode_frames(
     episode_path: Path,
     features: Dict,
     hdf5_compressed: bool,
-    small_image_size: int = 224,
-    replace_state_with_action: bool = False
-):
+    small_image_size: Optional[int] = 224,
+    replace_state_with_action: bool = False,
+    ros_version: int = 1
+) -> Generator[Tuple[Dict, List[str], str], None, None]:
     """Extract frames from a single HDF5 episode (generator version - streaming).
 
     Args:
         episode_path: Path to episode HDF5 file
-        features: Feature definitions (includes both original and small resolution features)
-        hdf5_compressed: Whether HDF5 contains compressed images (MP4) or JPEG sequence
-        small_image_size: Size for small resolution images (default: 224)
-        replace_state_with_action: Replace state with previous action (except frame 0)
+        features: Feature definitions
+        hdf5_compressed: Whether HDF5 contains compressed images
+        small_image_size: Size for small resolution images
+        replace_state_with_action: Replace state with previous action
+        ros_version: ROS version (1 or 2)
 
     Yields:
         Tuple[Dict, List[str], str]: (frame, tasks, coarse_task) for each frame
     """
+    extract_pose_fn = _extract_cartesian_pose_ros1 if ros_version == 1 else _extract_cartesian_pose_ros2
 
     with h5py.File(episode_path, "r") as file:
-        # Extract images (only for original resolution features)
-        # Optimization: if small_image_size is None/0, skip decoding all frames for resize.
-        total_frames = {}
-        for feature_id in features:
-            # Skip small resolution features here - they'll be generated from originals
-            if small_image_size and f"_{small_image_size}" in feature_id:
-                continue
-
-            feature_name_hd5 = feature_id.replace(".", "/")
-            if feature_name_hd5.endswith("/rgb"):
-                # Check if this is JPEG sequence format (has rgb_size)
-                rgb_size_key = feature_name_hd5.replace("/rgb", "/rgb_size")
-                if rgb_size_key in file:
-                    # JPEG sequence format
-                    rgb_data = file[feature_name_hd5][:]
-                    rgb_size = file[rgb_size_key][:]
-                    frames = extract_jpeg_frames(rgb_data, rgb_size)
-                    total_frames[feature_name_hd5] = frames
-                elif hdf5_compressed:
-                    # MP4 compressed format
-                    mp4_frames = extract_compress_file(file[feature_name_hd5])
-                    total_frames[feature_name_hd5] = mp4_frames
-                else:
-                    # Raw numpy array format (H, W, C) per frame
-                    mp4_frames = np.array(file[feature_name_hd5])
-                    total_frames[feature_name_hd5] = mp4_frames
-
+        total_frames = _load_all_frames(file, features, hdf5_compressed, small_image_size)
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
-        # Stream frames one by one.
         for frame_idx in range(num_frames):
-            frame = {}
+            frame = _extract_single_frame(
+                file, frame_idx, features, total_frames,
+                small_image_size, replace_state_with_action, extract_pose_fn
+            )
 
-            for feature_id in features:
-                feature_name_hd5 = feature_id.replace(".", "/")
+            tasks = [file['fine_prompt'][frame_idx].decode('utf-8')] if 'fine_prompt' in file else ['None']
+            coarse_task = file['coarse_prompt'][frame_idx].decode('utf-8') if 'coarse_prompt' in file else 'None'
 
-                # Handle RGB images
-                if feature_name_hd5.endswith("/rgb") or (small_image_size and f"_{small_image_size}" in feature_id):
-                    # Check if this is a small resolution feature
-                    if small_image_size and f"_{small_image_size}" in feature_id:
-                        # Get the original feature name
-                        original_feature_id = feature_id.replace(f"_{small_image_size}", "")
-                        original_feature_hd5 = original_feature_id.replace(".", "/")
-
-                        # Get original image and resize
-                        original_image = total_frames[original_feature_hd5][frame_idx]
-                        # BGR to RGB first
-                        rgb_image = original_image[..., ::-1]
-                        # Resize with padding
-                        resized_image = resize_image_with_padding(rgb_image, small_image_size)
-                        frame[feature_id] = resized_image
-                    else:
-                        # Original resolution image
-                        image = total_frames[feature_name_hd5][frame_idx]
-                        # BGR to RGB
-                        frame[feature_id] = image[..., ::-1]
-
-                elif 'prompt' in feature_id:
-                    if feature_name_hd5 in file.keys():
-                        text = file[feature_name_hd5][frame_idx].decode('utf-8')
-                        text_list = [ord(char) for char in text]
-                        text_list += [32] * (128 - len(text_list))
-                        frame[feature_id] = torch.from_numpy(np.array(text_list))
-
-                elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
-                    torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx])
-                    left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx])
-                    left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx]
-                    right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx])
-                    right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx]
-                    head = file['joints_dict/joints_position_command'][frame_idx][-2:]
-                    chassis = file['joints_dict/joints_position_command'][frame_idx][:3]
-
-                    merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-                    frame[feature_id] = torch.from_numpy(merge)
-
-                elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
-                    if replace_state_with_action and frame_idx > 0:
-                        # Use previous frame's action as current state
-                        prev_torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx - 1])
-                        prev_left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx - 1])
-                        prev_left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx - 1]
-                        prev_right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx - 1])
-                        prev_right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx - 1]
-                        prev_head = file['joints_dict/joints_position_command'][frame_idx - 1][-2:]
-                        prev_chassis = file['joints_dict/joints_position_command'][frame_idx - 1][:3]
-
-                        merge = np.concatenate([prev_torso, prev_left_hand, prev_left_g, prev_right_hand, prev_right_g, prev_head, prev_chassis])
-                        frame[feature_id] = torch.from_numpy(merge)
-                    else:
-                        # Use actual state
-                        torso = xyz_quat_to_so3(file['poses_dict/astribot_torso'][frame_idx])
-                        left_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_left'][frame_idx])
-                        left_g = file['poses_dict/astribot_gripper_left'][frame_idx]
-                        right_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_right'][frame_idx])
-                        right_g = file['poses_dict/astribot_gripper_right'][frame_idx]
-                        head = file['joints_dict/joints_position_state'][frame_idx][-2:]
-                        chassis = file['joints_dict/joints_position_state'][frame_idx][:3]
-
-                        merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-                        frame[feature_id] = torch.from_numpy(merge)
-
-                elif feature_name_hd5 in file.keys():
-                    frame[feature_id] = torch.from_numpy(file[feature_name_hd5][frame_idx])
-
-            # Read fine_prompt for detailed frame-level instructions
-            if 'fine_prompt' in file.keys():
-                tasks = [file['fine_prompt'][frame_idx].decode('utf-8')]
-            else:
-                tasks = ['None']
-
-            # Read coarse_prompt for coarse frame-level instructions
-            if 'coarse_prompt' in file.keys():
-                coarse_task = file['coarse_prompt'][frame_idx].decode('utf-8')
-            else:
-                coarse_task = 'None'
-
-            # Yield frames lazily instead of appending to a list.
             yield frame, tasks, coarse_task
 
 
@@ -706,23 +735,24 @@ def extract_episode_frames(
 # Main Converter Class
 # ============================================================================
 
+
 class CompleteHDF5Converter:
-    """Complete standalone converter"""
+    """Complete standalone converter."""
 
     def __init__(self, config: ConverterConfig):
         self.config = config
         self.logger = logging.getLogger(__name__)
 
-    def process_json_annotations(self):
-        """Step 1: Process JSON annotations (optimized)."""
-        self.logger.info(f"\n{'='*60}\nStep 1: Processing JSON Annotations\n{'='*60}")
+    def process_json_annotations(self) -> None:
+        """Step 1: Process JSON annotations."""
+        self.logger.info(f"\n{'=' * 60}\nStep 1: Processing JSON Annotations\n{'=' * 60}")
         hdf5_dir = self.config.raw_path / 'hdf5'
         json_dir = self.config.raw_path / 'Labels' if (self.config.raw_path / 'Labels').exists() else None
         success_count = process_all_prompts(hdf5_dir, json_dir, self.config.coarse_prompt, self.config.fps)
         self.logger.info(f"Successfully processed {success_count} HDF5 files")
 
-    def convert_to_lerobot(self):
-        """Step 2: Convert HDF5 to LeRobot format"""
+    def convert_to_lerobot(self) -> None:
+        """Step 2: Convert HDF5 to LeRobot format."""
         self.logger.info("=" * 60)
         self.logger.info("Step 2: Converting to LeRobot Format")
         self.logger.info("=" * 60)
@@ -736,7 +766,6 @@ class CompleteHDF5Converter:
 
         self.logger.info(f"Found {len(episode_list)} episodes")
 
-        # Define features from first episode
         features = define_features_from_hdf5(
             episode_list[0],
             self.config.hdf5_compressed,
@@ -744,7 +773,6 @@ class CompleteHDF5Converter:
             self.config.small_image_size
         )
 
-        # Create LeRobot dataset
         output_dir = self.config.output_path / self.config.dataset_name
         if output_dir.exists():
             shutil.rmtree(output_dir)
@@ -759,66 +787,70 @@ class CompleteHDF5Converter:
             image_writer_processes=self.config.nproc,
         )
 
-        # Process episodes
         for idx, episode_path in enumerate(tqdm(episode_list, desc="Converting episodes")):
-            try:
-                self.logger.info(f"Processing {idx+1}/{len(episode_list)}: {episode_path.name}")
+            self._process_episode(dataset, episode_path, features, idx, len(episode_list))
 
-                # Get episode success flag from HDF5
-                is_episode_success = get_episode_success_flag(episode_path)
-
-                # Streaming: read from the generator and write directly (avoid building a full frames list).
-                coarse_task = "None"
-                valid_frame_num = 0
-
-                for frame, tasks, coarse_task_frame in extract_episode_frames(
-                    episode_path,
-                    features,
-                    self.config.hdf5_compressed,
-                    self.config.small_image_size,
-                    self.config.replace_state_with_action
-                ):
-                    if tasks[0] == 'None':
-                        continue
-                    coarse_task = coarse_task_frame
-                    valid_frame_num += 1
-                    dataset.add_frame_no_save(frame, tasks, coarse_task=coarse_task_frame)
-
-                if valid_frame_num == 0:
-                    self.logger.warning(f"Episode {episode_path.name} has no valid frames")
-                    continue
-
-                dataset.save_episode_no_save(task=coarse_task, encode_videos=True, is_episode_success=is_episode_success)
-
-            except Exception as e:
-                self.logger.error(f"Failed to process {episode_path}: {e}")
-                traceback.print_exc()
-                # Reset episode buffer on failure to allow next episode to process
-                dataset.episode_buffer = dataset.create_episode_buffer()
-
-        # Consolidate dataset
         dataset.consolidate(run_compute_stats=False)
 
-        # Reorganize 224x224 videos into separate directory and update info.json
-        self.reorganize_small_videos(dataset, self.config.small_image_size)
+        if self.config.small_image_size:
+            self._reorganize_small_videos(dataset)
 
-        self.logger.info("✓ Conversion completed!")
+        self.logger.info("Conversion completed!")
 
-    def reorganize_small_videos(self, dataset, small_image_size: int = 224):
-        """Reorganize small resolution videos into separate directory structure
+    def _process_episode(
+        self,
+        dataset: LeRobotDataset,
+        episode_path: Path,
+        features: Dict,
+        idx: int,
+        total: int
+    ) -> None:
+        """Process a single episode."""
+        try:
+            self.logger.info(f"Processing {idx + 1}/{total}: {episode_path.name}")
+            is_episode_success = get_episode_success_flag(episode_path)
 
-        Moves videos for features ending with _{small_image_size} from videos/ to videos_{small_image_size}_{small_image_size}/
-        and updates info.json to include video_{small_image_size}_{small_image_size}_path
-        """
-        self.logger.info(f"Reorganizing {small_image_size}×{small_image_size} videos...")
+            coarse_task = "None"
+            valid_frame_num = 0
 
-        # Create target directory
+            for frame, tasks, coarse_task_frame in extract_episode_frames(
+                episode_path,
+                features,
+                self.config.hdf5_compressed,
+                self.config.small_image_size,
+                self.config.replace_state_with_action,
+                self.config.ros_version
+            ):
+                if tasks[0] == 'None':
+                    continue
+                coarse_task = coarse_task_frame
+                valid_frame_num += 1
+                dataset.add_frame_no_save(frame, tasks, coarse_task=coarse_task_frame)
+
+            if valid_frame_num == 0:
+                self.logger.warning(f"Episode {episode_path.name} has no valid frames")
+                return
+
+            dataset.save_episode_no_save(task=coarse_task, encode_videos=True, is_episode_success=is_episode_success)
+
+        except Exception as e:
+            self.logger.error(f"Failed to process {episode_path}: {e}")
+            traceback.print_exc()
+            dataset.episode_buffer = dataset.create_episode_buffer()
+
+    def _reorganize_small_videos(self, dataset: LeRobotDataset) -> None:
+        """Reorganize small resolution videos into separate directory structure."""
+        small_size = self.config.small_image_size
+        self.logger.info(f"Reorganizing {small_size}x{small_size} videos...")
+
         output_dir = self.config.output_path / self.config.dataset_name
         videos_dir = output_dir / "videos"
-        small_videos_dir = output_dir / f"videos_{small_image_size}_{small_image_size}"
+        small_videos_dir = output_dir / f"videos_{small_size}_{small_size}"
 
-        # Find features with small resolution suffix
-        small_features = [key for key in dataset.meta.features if f"_{small_image_size}" in key and dataset.meta.features[key]["dtype"] == "video"]
+        small_features = [
+            key for key in dataset.meta.features
+            if f"_{small_size}" in key and dataset.meta.features[key]["dtype"] == "video"
+        ]
 
         if not small_features:
             self.logger.info("No small resolution video features found")
@@ -826,15 +858,10 @@ class CompleteHDF5Converter:
 
         self.logger.info(f"Found {len(small_features)} small resolution video features: {small_features}")
 
-        # Move videos for each small feature
         for feature_key in small_features:
-            # Source: videos/chunk-XXX/{feature_key}/...  (e.g., images_dict.head.rgb_224)
-            # Target: videos_224_224/chunk-XXX/{original_key}/...  (e.g., images_dict.head.rgb)
-
-            # Remove the _224 suffix to get the original feature name
-            original_feature_key = feature_key.replace(f"_{small_image_size}", "")
-
+            original_feature_key = feature_key.replace(f"_{small_size}", "")
             feature_videos = list(videos_dir.rglob(f"*/{feature_key}/*.mp4"))
+
             if not feature_videos:
                 self.logger.warning(f"No videos found for feature {feature_key}")
                 continue
@@ -842,75 +869,60 @@ class CompleteHDF5Converter:
             self.logger.info(f"Moving {len(feature_videos)} videos for {feature_key} -> {original_feature_key}")
 
             for video_path in feature_videos:
-                # Calculate relative path from videos/
                 rel_path = video_path.relative_to(videos_dir)
-
-                # Replace the feature_key with original_feature_key in the path
                 rel_path_str = str(rel_path).replace(feature_key, original_feature_key)
                 target_path = small_videos_dir / rel_path_str
-
-                # Create target directory
                 target_path.parent.mkdir(parents=True, exist_ok=True)
-
-                # Move video
                 shutil.move(str(video_path), str(target_path))
 
-            # Remove empty source directories for this feature
-            feature_dirs = list(videos_dir.rglob(f"*/{feature_key}"))
-            for feature_dir in feature_dirs:
+            for feature_dir in videos_dir.rglob(f"*/{feature_key}"):
                 if feature_dir.is_dir() and not list(feature_dir.iterdir()):
                     feature_dir.rmdir()
 
-        # Update info.json to add video_{small_image_size}_{small_image_size}_path
+        self._update_info_json(output_dir, small_size)
+
+    def _update_info_json(self, output_dir: Path, small_size: int) -> None:
+        """Update info.json with small video path."""
         info_path = output_dir / "meta" / "info.json"
         with open(info_path, 'r') as f:
             info = json.load(f)
 
-        # Add new video path key
-        new_video_path_key = f"video_{small_image_size}_{small_image_size}_path"
-        new_video_path = f"videos_{small_image_size}_{small_image_size}/chunk-{{episode_chunk:03d}}/{{video_key}}/episode_{{episode_index:06d}}.mp4"
+        info[f"video_{small_size}_{small_size}_path"] = (
+            f"videos_{small_size}_{small_size}/chunk-{{episode_chunk:03d}}/{{video_key}}/episode_{{episode_index:06d}}.mp4"
+        )
 
-        info[new_video_path_key] = new_video_path
-
-        # Remove the _224 suffix features from the features dict
-        # since the videos in videos_224_224/ use the original feature names
-        features_to_remove = []
-        for feature_key in info["features"]:
-            if f"_{small_image_size}" in feature_key and info["features"][feature_key].get("dtype") == "video":
-                features_to_remove.append(feature_key)
+        features_to_remove = [
+            key for key in info["features"]
+            if f"_{small_size}" in key and info["features"][key].get("dtype") == "video"
+        ]
 
         for feature_key in features_to_remove:
             del info["features"][feature_key]
-            self.logger.info(f"Removed feature {feature_key} from info.json (videos use original names in videos_{small_image_size}_{small_image_size}/)")
+            self.logger.info(f"Removed feature {feature_key} from info.json")
 
-        # Write back
         with open(info_path, 'w') as f:
             json.dump(info, f, indent=4)
 
-        self.logger.info(f"✓ Added {new_video_path_key} to info.json")
-        self.logger.info(f"✓ {small_image_size}×{small_image_size} videos reorganized to {small_videos_dir}")
-        self.logger.info(f"✓ Videos use original feature names (without _{small_image_size} suffix)")
+        self.logger.info(f"Added video_{small_size}_{small_size}_path to info.json")
 
-    def run(self):
-        """Run complete conversion pipeline"""
+    def run(self) -> None:
+        """Run complete conversion pipeline."""
         self.logger.info("=" * 60)
         self.logger.info("Complete HDF5 to LeRobot Converter")
         self.logger.info("=" * 60)
         self.logger.info(f"Raw Path: {self.config.raw_path}")
         self.logger.info(f"Output Path: {self.config.output_path}")
         self.logger.info(f"Dataset: {self.config.dataset_name}")
-        if self.config.coarse_prompt is not None:
+        self.logger.info(f"ROS Version: {self.config.ros_version}")
+        if self.config.coarse_prompt:
             self.logger.info(f"Custom Coarse Prompt: {self.config.coarse_prompt}")
         self.logger.info("=" * 60)
 
-        # Step 1: Process annotations
         self.process_json_annotations()
-
-        # Step 2: Convert to LeRobot
         self.convert_to_lerobot()
 
         self.logger.info("=" * 60)
-        self.logger.info("✓ Pipeline Completed Successfully!")
+        self.logger.info("Pipeline Completed Successfully!")
         self.logger.info("=" * 60)
 
 
@@ -918,7 +930,8 @@ class CompleteHDF5Converter:
 # CLI
 # ============================================================================
 
-def parse_args():
+
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Complete HDF5 to LeRobot converter")
 
     parser.add_argument("--raw_dir", type=Path, required=True, dest="raw_path")
@@ -928,27 +941,27 @@ def parse_args():
     parser.add_argument("--robot_type", type=str, default="S1-stationary")
     parser.add_argument("--hdf5_compressed", action="store_true", default=True)
     parser.add_argument("--video_encoding", action="store_true", default=True)
-    parser.add_argument("--small_image_size", type=int, default=0, help="Size for low-resolution videos (default: 224)")
+    parser.add_argument("--small_image_size", type=int, default=0, help="Size for low-resolution videos")
     parser.add_argument("--nproc", type=int, default=2)
     parser.add_argument("--nthreads", type=int, default=2)
     parser.add_argument("--num_workers", type=int, default=None)
-    parser.add_argument("--coarse_prompt", type=str, default=None, help="Custom coarse prompt to override JSON extraction")
-    parser.add_argument("--replace_state_with_action", action="store_true", default=False, help="Replace state with previous action (except frame 0)")
+    parser.add_argument("--coarse_prompt", type=str, default=None, help="Custom coarse prompt")
+    parser.add_argument("--replace_state_with_action", action="store_true", default=False)
+    parser.add_argument("--ros_version", type=int, default=1, choices=[1, 2], help="ROS version (1 or 2)")
 
     return parser.parse_args()
 
 
-def main():
+def main() -> None:
     setup_logging(level="info")
     args = parse_args()
 
     if args.num_workers is None:
         args.num_workers = max(1, cpu_count() - 1)
 
-    # Optimization: treat small_image_size=0 as None to skip low-resolution processing.
-    if args.small_image_size == 0:
-        args.small_image_size = None
-        logging.info("small_image_size=0 detected, skipping small resolution processing for faster conversion")
+    small_image_size = args.small_image_size if args.small_image_size > 0 else None
+    if small_image_size is None:
+        logging.info("small_image_size=0 detected, skipping small resolution processing")
 
     config = ConverterConfig(
         raw_path=args.raw_path,
@@ -958,12 +971,13 @@ def main():
         robot_type=args.robot_type,
         hdf5_compressed=args.hdf5_compressed,
         video_encoding=args.video_encoding,
-        small_image_size=args.small_image_size,
+        small_image_size=small_image_size,
         nproc=args.nproc,
         nthreads=args.nthreads,
         num_workers=args.num_workers,
         coarse_prompt=args.coarse_prompt,
-        replace_state_with_action=args.replace_state_with_action
+        replace_state_with_action=args.replace_state_with_action,
+        ros_version=args.ros_version
     )
 
     converter = CompleteHDF5Converter(config)

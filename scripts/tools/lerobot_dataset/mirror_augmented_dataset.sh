@@ -3,7 +3,7 @@
 # Supports processing multiple datasets in parallel.
 #
 # Usage:
-#   bash scripts/tools/mirror_augmented_dataset.sh [-o <subdir>] [-b PATH] [-R ID] [-w N] [-p N] [-d SPEC]
+#   bash scripts/tools/lerobot_dataset/mirror_augmented_dataset.sh [-o <subdir>] [-b PATH] [-R ID] [-w N] [-p N] [-d SPEC]
 #
 # Options:
 #   -d, --dataset     Dataset subdirectory name (can be repeated)
@@ -15,7 +15,7 @@
 #
 # Example:
 #   Edit DATASETS array below, then run:
-#   bash scripts/tools/mirror_augmented_dataset.sh
+#   bash scripts/tools/lerobot_dataset/mirror_augmented_dataset.sh
 
 set -euo pipefail
 
@@ -42,6 +42,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+setup_paths
+activate_conda
+
 [[ ${#DATASETS[@]} -gt 0 ]] || { echo "Error: no datasets specified. Add to DATASETS array or use -d option" >&2; exit 1; }
 
 # Validate output_dir is only used with single input
@@ -50,94 +54,37 @@ if [[ -n "$OUTPUT_DIR" && ${#DATASETS[@]} -gt 1 ]]; then
   exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-cd "$REPO_ROOT"
-
-source "$REPO_ROOT/scripts/common/conda.sh"
-conda_activate_env
-
 MIRROR_SCRIPT="tools/lerobot_dataset/mirror_augmented_dataset.py"
-[[ -f "$MIRROR_SCRIPT" ]] || { echo "Mirror script not found: $MIRROR_SCRIPT" >&2; exit 1; }
+require_file "$MIRROR_SCRIPT" "Mirror script"
 
-# Function to process a single dataset
+# Process a single dataset
 process_mirror() {
   local input_dir="$1"
-  local output_dir="$2"
-
   local full_input_dir="${BASE_PATH%/}/${input_dir}"
   local full_output_dir
-  if [[ -n "$output_dir" ]]; then
-    full_output_dir="${BASE_PATH%/}/${output_dir}"
+
+  if [[ ${#DATASETS[@]} -eq 1 && -n "$OUTPUT_DIR" ]]; then
+    full_output_dir="${BASE_PATH%/}/${OUTPUT_DIR}"
   else
     full_output_dir="${full_input_dir}_flip"
   fi
 
-  if [[ ! -d "$full_input_dir" ]]; then
-    echo "[ERROR] Input dir not found: $full_input_dir"
-    return 1
-  fi
+  require_dir "$full_input_dir" "Input dir"
 
-  local CMD=(python "$MIRROR_SCRIPT"
-    --input_dir "$full_input_dir"
-    --output_dir "$full_output_dir"
-    --repo_id "$REPO_ID"
-    --max_workers "$MAX_WORKERS"
-  )
-
-  echo "=========================================="
-  echo "Mirror Augmented Dataset Generator"
-  echo "=========================================="
-  echo "base_path:    $BASE_PATH"
-  echo "input_dir:    $full_input_dir"
-  echo "output_dir:   $full_output_dir"
-  echo "repo_id:      $REPO_ID"
-  echo "max_workers:  $MAX_WORKERS"
-  echo "=========================================="
+  log_header "Mirror Augmented Dataset Generator"
+  log_kv "base_path" "$BASE_PATH"
+  log_kv "input_dir" "$full_input_dir"
+  log_kv "output_dir" "$full_output_dir"
+  log_kv "repo_id" "$REPO_ID"
+  log_kv "max_workers" "$MAX_WORKERS"
+  log_separator
   echo ""
 
-  "${CMD[@]}"
+  python "$MIRROR_SCRIPT" \
+    --input_dir "$full_input_dir" \
+    --output_dir "$full_output_dir" \
+    --repo_id "$REPO_ID" \
+    --max_workers "$MAX_WORKERS"
 }
 
-echo "=========================================="
-echo "Total datasets: ${#DATASETS[@]}, Parallel: $PARALLEL"
-echo "=========================================="
-echo ""
-
-# Run tasks in parallel with controlled concurrency (batch mode)
-total=${#DATASETS[@]}
-batch=0
-
-for ((i=0; i<total; i+=PARALLEL)); do
-    batch=$((batch + 1))
-    batch_end=$((i + PARALLEL))
-    if ((batch_end > total)); then
-        batch_end=$total
-    fi
-
-    echo "[Batch $batch] Starting tasks $((i+1))-$batch_end of $total"
-
-    # Start a batch of tasks
-    for ((j=i; j<batch_end; j++)); do
-        input_dir="${DATASETS[j]}"
-
-        # Use OUTPUT_DIR only for single dataset mode
-        local_output_dir=""
-        if [[ ${#DATASETS[@]} -eq 1 && -n "$OUTPUT_DIR" ]]; then
-            local_output_dir="$OUTPUT_DIR"
-        fi
-
-        echo "  [$(date '+%H:%M:%S')] Starting: $input_dir"
-        process_mirror "$input_dir" "$local_output_dir" &
-    done
-
-    # Wait for this batch to complete
-    wait
-    echo "[Batch $batch] Completed"
-    echo ""
-done
-
-echo ""
-echo "=========================================="
-echo "All tasks completed!"
-echo "=========================================="
+run_parallel_batches "$PARALLEL" process_mirror "${DATASETS[@]}"

@@ -2,7 +2,7 @@
 # Convert HDF5 to LeRobot datasets (supports multiple datasets).
 #
 # Usage:
-#   bash scripts/tools/convert_hdf5_to_lerobot.sh -r <dir> -O <dir> -d <spec> [--mode fast|standard] [--fps N] [--robot_type STR] [--nproc N] [--nthreads N] [--num_workers N] [--replace_state_with_action] [-p|--parallel N]
+#   bash scripts/tools/lerobot_dataset/convert_hdf5_to_lerobot.sh -r <dir> -O <dir> -d <spec> [options]
 #
 # Options:
 #   -r, --raw_dir                 Raw root directory (required)
@@ -15,171 +15,108 @@
 #   -T, --nthreads                Threads per process (default: 2)
 #   -w, --num_workers             DataLoader workers (optional)
 #   -S, --replace_state_with_action Enable replace-state-with-action
+#   -V, --ros_version             ROS version: 1 or 2 (default: 1)
 #   -p, --parallel                Number of parallel tasks (default: 1)
 #
 # Dataset spec format:
 #   subdir:repo_id[:coarse_prompt]
 #
 # Example:
-#   bash scripts/tools/convert_hdf5_to_lerobot.sh -r /data/raw -O /data/lerobot -d "dataset:repo_id"
+#   bash scripts/tools/lerobot_dataset/convert_hdf5_to_lerobot.sh -r /data/raw -O /data/lerobot -d "dataset:repo_id"
 
 set -euo pipefail
 
 export HDF5_USE_FILE_LOCKING=FALSE
 
-RAW_DIR="/media/xavierzeng/TSD302/data"
-OUTPUT_DIR="/home/xavierzeng/workspace/mnt/data/lerobot_dataset/Fold_clothes"
-MODE="standard"
+RAW_DIR=""
+OUTPUT_DIR=""
+MODE="fast"
 FPS=30
 ROBOT_TYPE="S1-stationary"
 NPROC=2
 NTHREADS=2
 NUM_WORKERS=""
 REPLACE_STATE_WITH_ACTION="false"
-DATASETS=(
-# "hdf5_output_RL_20260108_150957_fold_clothes_pi05/hdf5_output_RL_20260108_150957_fold_clothes_pi05:hdf5_output_RL_20260108_150957_fold_clothes_pi05/lerobot_so3_data_30hz:Arrange the garment and fold it."
-# "hdf5_output_RL_20260108_185113_fold_clothes_pi05/hdf5_output_RL_20260108_185113_fold_clothes_pi05:hdf5_output_RL_20260108_185113_fold_clothes_pi05/lerobot_so3_data_30hz:Arrange the garment and fold it."
-# "hdf5_output_RL_20260108_191153_fold_clothes_pi05/hdf5_output_RL_20260108_191153_fold_clothes_pi05:hdf5_output_RL_20260108_191153_fold_clothes_pi05/lerobot_so3_data_30hz:Arrange the garment and fold it."
-"hdf5_output_RL_20260108_221716_fold_clothes_pi05/hdf5_output_RL_20260108_221716_fold_clothes_pi05:hdf5_output_RL_20260108_221716_fold_clothes_pi05/lerobot_so3_data_30hz:Arrange the garment and fold it."
+ROS_VERSION=1
+PARALLEL=1
+DATASETS=()
+
+# Mode to script mapping
+declare -A MODE_SCRIPTS=(
+  ["fast"]="tools/lerobot_dataset/convert_hdf5_to_lerobot_fast.py"
+  ["standard"]="tools/lerobot_dataset/convert_hdf5_to_lerobot.py"
 )
-PARALLEL=2
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    -r|--raw_dir)                RAW_DIR="$2"; shift 2 ;;
-    -O|--output_dir)             OUTPUT_DIR="$2"; shift 2 ;;
-    -d|--dataset)                DATASETS+=("$2"); shift 2 ;;
-    -m|--mode)                   MODE="$2"; shift 2 ;;
-    -f|--fps)                    FPS="$2"; shift 2 ;;
-    -R|--robot_type)             ROBOT_TYPE="$2"; shift 2 ;;
-    -N|--nproc)                  NPROC="$2"; shift 2 ;;
-    -T|--nthreads)               NTHREADS="$2"; shift 2 ;;
-    -w|--num_workers)            NUM_WORKERS="$2"; shift 2 ;;
-    -S|--replace_state_with_action) REPLACE_STATE_WITH_ACTION="true"; shift 1 ;;
-    -p|--parallel)               PARALLEL="$2"; shift 2 ;;
+    -r|--raw_dir)                   RAW_DIR="$2"; shift 2 ;;
+    -O|--output_dir)                OUTPUT_DIR="$2"; shift 2 ;;
+    -d|--dataset)                   DATASETS+=("$2"); shift 2 ;;
+    -m|--mode)                      MODE="$2"; shift 2 ;;
+    -f|--fps)                       FPS="$2"; shift 2 ;;
+    -R|--robot_type)                ROBOT_TYPE="$2"; shift 2 ;;
+    -N|--nproc)                     NPROC="$2"; shift 2 ;;
+    -T|--nthreads)                  NTHREADS="$2"; shift 2 ;;
+    -w|--num_workers)               NUM_WORKERS="$2"; shift 2 ;;
+    -S|--replace_state_with_action) REPLACE_STATE_WITH_ACTION="true"; shift ;;
+    -V|--ros_version)               ROS_VERSION="$2"; shift 2 ;;
+    -p|--parallel)                  PARALLEL="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
-[[ -z "$RAW_DIR" ]] && { echo "Error: --raw_dir is required" >&2; exit 1; }
-[[ -z "$OUTPUT_DIR" ]] && { echo "Error: --output_dir is required" >&2; exit 1; }
-[[ -d "$RAW_DIR" ]] || { echo "Raw dir not found: $RAW_DIR" >&2; exit 1; }
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+setup_paths
+activate_conda
 
+require_var "raw_dir" "$RAW_DIR"
+require_var "output_dir" "$OUTPUT_DIR"
+require_dir "$RAW_DIR" "Raw dir"
 [[ ${#DATASETS[@]} -gt 0 ]] || { echo "Error: provide --dataset" >&2; exit 1; }
+[[ -v "MODE_SCRIPTS[$MODE]" ]] || { echo "Error: --mode must be fast|standard, got: $MODE" >&2; exit 1; }
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
-cd "$REPO_ROOT"
-
-source "$REPO_ROOT/scripts/common/conda.sh"
-conda_activate_env
-
-if [[ "$MODE" == "fast" ]]; then
-  CONVERTER_SCRIPT="tools/lerobot_dataset/convert_hdf5_to_lerobot_fast.py"
-elif [[ "$MODE" == "standard" ]]; then
-  CONVERTER_SCRIPT="tools/lerobot_dataset/convert_hdf5_to_lerobot.py"
-else
-  echo "Error: --mode must be fast|standard, got: $MODE" >&2
-  exit 1
-fi
-
-[[ -f "$CONVERTER_SCRIPT" ]] || { echo "Converter script not found: $CONVERTER_SCRIPT" >&2; exit 1; }
-
+CONVERTER_SCRIPT="${MODE_SCRIPTS[$MODE]}"
+require_file "$CONVERTER_SCRIPT" "Converter script"
 mkdir -p "$OUTPUT_DIR"
 
-# Function to run a single dataset conversion
+# Convert a single dataset
 run_dataset_conversion() {
   local dataset_spec="$1"
   local subdir="${dataset_spec%%:*}"
   local rest="${dataset_spec#*:}"
   local repo_id="${rest%%:*}"
   local coarse_prompt=""
-  if [[ "$rest" == *:* ]]; then
-    coarse_prompt="${rest#*:}"
-  fi
+  [[ "$rest" == *:* ]] && coarse_prompt="${rest#*:}"
 
   local raw_path="${RAW_DIR%/}/$subdir"
-  [[ -d "$raw_path/hdf5" ]] || { echo "HDF5 dir not found: $raw_path/hdf5" >&2; return 1; }
-  if [[ -z "$coarse_prompt" && ! -d "$raw_path/Labels" ]]; then
-    echo "Labels dir not found (and no coarse_prompt): $raw_path/Labels" >&2
-    return 1
-  fi
+  require_dir "$raw_path/hdf5" "HDF5 dir"
+  [[ -n "$coarse_prompt" || -d "$raw_path/Labels" ]] || { echo "Labels dir not found (and no coarse_prompt): $raw_path/Labels" >&2; return 1; }
 
   local CMD=(python "$CONVERTER_SCRIPT"
-    --raw_dir "$raw_path"
-    --output_dir "$OUTPUT_DIR"
-    --dataset_name "$repo_id"
-    --fps "$FPS"
-    --robot_type "$ROBOT_TYPE"
-    --nproc "$NPROC"
-    --nthreads "$NTHREADS"
+    --raw-path "$raw_path" --output-path "$OUTPUT_DIR" --dataset-name "$repo_id"
+    --fps "$FPS" --robot-type "$ROBOT_TYPE" --nproc "$NPROC"
+    --nthreads "$NTHREADS" --ros-version "$ROS_VERSION"
   )
-  if [[ -n "$NUM_WORKERS" ]]; then
-    CMD+=(--num_workers "$NUM_WORKERS")
-  fi
-  if [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]]; then
-    CMD+=(--replace_state_with_action)
-  fi
-  if [[ -n "$coarse_prompt" ]]; then
-    CMD+=(--coarse_prompt "$coarse_prompt")
-  fi
+  [[ -n "$NUM_WORKERS" ]] && CMD+=(--num-workers "$NUM_WORKERS")
+  [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]] && CMD+=(--replace-state-with-action)
+  [[ -n "$coarse_prompt" ]] && CMD+=(--coarse-prompt "$coarse_prompt")
 
-  echo "=========================================="
-  echo "Convert HDF5 -> LeRobot"
-  echo "=========================================="
-  echo "mode:         $MODE"
-  echo "raw_dir:      $raw_path"
-  echo "output_dir:   $OUTPUT_DIR"
-  echo "dataset_name: $repo_id"
-  echo "fps:          $FPS"
-  echo "robot_type:   $ROBOT_TYPE"
-  echo "nproc:        $NPROC"
-  echo "nthreads:     $NTHREADS"
-  if [[ -n "$NUM_WORKERS" ]]; then
-    echo "num_workers:  $NUM_WORKERS"
-  fi
-  if [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]]; then
-    echo "replace_state_with_action: true"
-  fi
-  echo "=========================================="
+  log_header "Convert HDF5 -> LeRobot"
+  log_kv "mode" "$MODE"
+  log_kv "raw_path" "$raw_path"
+  log_kv "output_path" "$OUTPUT_DIR"
+  log_kv "dataset_name" "$repo_id"
+  log_kv "fps" "$FPS"
+  log_kv "robot_type" "$ROBOT_TYPE"
+  log_kv "nproc" "$NPROC"
+  log_kv "nthreads" "$NTHREADS"
+  log_kv "ros_version" "$ROS_VERSION"
+  log_kv "num_workers" "$NUM_WORKERS"
+  [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]] && log_kv "replace_state_with_action" "true"
+  log_separator
   echo ""
 
   "${CMD[@]}"
 }
 
-# Run tasks in parallel with controlled concurrency (batch mode)
-total=${#DATASETS[@]}
-batch=0
-
-echo "=========================================="
-echo "Total datasets: $total, Parallel: $PARALLEL"
-echo "=========================================="
-echo ""
-
-for ((i=0; i<total; i+=PARALLEL)); do
-    batch=$((batch + 1))
-    batch_end=$((i + PARALLEL))
-    if ((batch_end > total)); then
-        batch_end=$total
-    fi
-
-    echo "[Batch $batch] Starting tasks $((i+1))-$batch_end of $total"
-
-    # Start a batch of tasks
-    for ((j=i; j<batch_end; j++)); do
-        dataset_spec="${DATASETS[j]}"
-        echo "  [$(date '+%H:%M:%S')] Starting: $dataset_spec"
-        run_dataset_conversion "$dataset_spec" &
-    done
-
-    # Wait for this batch to complete
-    wait
-    echo "[Batch $batch] Completed"
-    echo ""
-done
-
-echo ""
-echo "=========================================="
-echo "All tasks completed!"
-echo "=========================================="
-
+run_parallel_batches "$PARALLEL" run_dataset_conversion "${DATASETS[@]}"

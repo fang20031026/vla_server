@@ -37,7 +37,7 @@ from src.utils.logging import setup_logging
 
 def xyz_quat_to_so3(xyz_quat: np.ndarray) -> np.ndarray:
     """Convert xyz + quaternion (7D) to xyz + SO(3) (9D)"""
-    x, y, z, qx, qy, qz, qw = xyz_quat
+    qx, qy, qz, qw = xyz_quat[3:7]
 
     # Quaternion to rotation matrix
     rotation = R.from_quat([qx, qy, qz, qw])
@@ -135,6 +135,7 @@ class ConverterConfig:
     num_workers: int = 4
     coarse_prompt: Optional[str] = None  # Custom coarse prompt to override JSON extraction
     replace_state_with_action: bool = False  # Replace state with previous action (except frame 0)
+    ros_version: int = 1  # ROS version: 1 for ROS1, 2 for ROS2
 
 
 
@@ -199,56 +200,97 @@ def write_prompts_to_hdf5(hdf5_path, fine_prompts, coarse_prompts, max_retries=3
     return False
 
 
-def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=30):
-    """Process prompts for all HDF5 files."""
+def _apply_custom_prompt_to_hdf5_files(hdf5_files: List[Path], custom_prompt: str) -> int:
+    """Apply custom prompt to all HDF5 files.
+
+    Args:
+        hdf5_files: List of HDF5 file paths
+        custom_prompt: Custom prompt to apply
+    """
+    success_count = 0
+    for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
+        with h5py.File(hdf5_path, 'r') as f:
+            num_frames = f['joints_dict/joints_position_command'].shape[0]
+        prompts = [custom_prompt] * num_frames
+        if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
+            success_count += 1
+    return success_count
+
+
+def _extract_first_value(data) -> str:
+    """Extract first string value from nested list or return string directly."""
+    while isinstance(data, list) and data:
+        data = data[0]
+    return data if isinstance(data, str) else ""
+
+
+def _build_fine_prompt(attrs: Dict, fps: int, frame_time: float) -> Dict:
+    """Build fine prompt dict from label attributes."""
+    frame_idx = int(frame_time * fps)
+
+    if "attributes" not in attrs or attrs.get("Data_Validity", ["valid_data"])[0] == "invalid_data":
+        return {"frame": frame_idx, "prompt": "None", "valid": False}
+
+    attr_data = attrs["attributes"]
+    arm = _extract_first_value(attr_data.get("Arm", ""))
+    obj = _extract_first_value(attr_data.get("Object", ""))
+    action = _extract_first_value(attr_data.get("Action", ""))
+
+    try:
+        if action in ACTION_DICT:
+            template = ACTION_DICT[action]
+            prompt = template.format(preprocess_object(obj)) if "{}" in template else template
+        else:
+            prompt = f"{action} {preprocess_object(obj)}" if obj else action
+
+        if arm:
+            prompt = f"the {arm.replace('_', ' ')} {prompt}"
+
+        return {"frame": frame_idx, "prompt": prompt.replace("_", " "), "valid": True}
+    except Exception:
+        return {"frame": frame_idx, "prompt": "None", "valid": False}
+
+
+def process_all_prompts(hdf5_dir: Path, json_dir: Optional[Path] = None,
+                        custom_coarse_prompt: Optional[str] = None, fps: int = 30) -> int:
+    """Process prompts for all HDF5 files.
+
+    Args:
+        hdf5_dir: Directory containing HDF5 files
+        json_dir: Directory containing JSON annotation files
+        custom_coarse_prompt: Custom prompt to override JSON extraction
+        fps: Frames per second for time to frame conversion
+    """
     hdf5_files = list(hdf5_dir.glob("*.hdf5"))
     if not hdf5_files:
         return 0
-    
-    # Case: no JSON annotations.
-    if not json_dir or not json_dir.exists():
+
+    # Case 1: No JSON directory or no JSON files - use custom prompt if available
+    json_files = list(json_dir.rglob('*.json')) if json_dir and json_dir.exists() else []
+
+    if not json_files:
         if not custom_coarse_prompt:
             logging.error("No JSON and no custom_coarse_prompt")
             return 0
         logging.info(f"Using custom prompt: {custom_coarse_prompt}")
-        success_count = 0
-        for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
-            with h5py.File(hdf5_path, 'r') as f:
-                num_frames = f['joints_dict/joints_position_command'].shape[0]
-            prompts = [custom_coarse_prompt] * num_frames
-            if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
-                success_count += 1
-        return success_count
-    
-    # Case: with JSON annotations.
-    json_files = list(json_dir.rglob('*.json'))
-    if not json_files:
-        if not custom_coarse_prompt:
-            return 0
-        success_count = 0
-        for hdf5_path in tqdm(hdf5_files, desc="Adding prompts"):
-            with h5py.File(hdf5_path, 'r') as f:
-                num_frames = f['joints_dict/joints_position_command'].shape[0]
-            prompts = [custom_coarse_prompt] * num_frames
-            if write_prompts_to_hdf5(hdf5_path, prompts, prompts):
-                success_count += 1
-        return success_count
-    
+        return _apply_custom_prompt_to_hdf5_files(hdf5_files, custom_coarse_prompt)
+
+    # Case 2: Process JSON annotations
     logging.info(f"Found {len(json_files)} JSON files")
     success_count = 0
+
     for json_path in tqdm(json_files, desc="Processing JSON"):
         try:
             with open(json_path, 'r') as f:
-                annotations = json.load(f)   # list of labels items
+                annotations = json.load(f)
         except Exception as e:
             logging.warning(f"Failed to load {json_path}: {e}")
             continue
 
-        if not isinstance(annotations, list) or len(annotations) == 0:
+        if not isinstance(annotations, list) or not annotations:
             continue
 
         for labels in annotations:
-            # 1) Use each item's own fileName (do not only take [0]).
             video_name = labels.get("fileName", "")
             if not video_name:
                 continue
@@ -262,13 +304,13 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
             if isinstance(result, str):
                 try:
                     result = json.loads(result)
-                except:
+                except Exception:
                     result = {}
 
             result_annotations = result.get("annotations", [])
 
-            # coarse
-            coarse_prompt = custom_coarse_prompt if custom_coarse_prompt else "Complete the task"
+            # Extract coarse prompt
+            coarse_prompt = custom_coarse_prompt or "Complete the task"
             if not custom_coarse_prompt:
                 for ann in result_annotations:
                     if ann.get("toolName") == "textTool":
@@ -276,55 +318,33 @@ def process_all_prompts(hdf5_dir, json_dir=None, custom_coarse_prompt=None, fps=
                         if "coarse_prompt" in value:
                             coarse_prompt = value["coarse_prompt"].replace("_", " ")
                             break
-            # fine
+
+            # Extract fine prompts
             fine_list = []
             for ann in result_annotations:
                 if ann.get("toolName") == "videoFrameTool":
                     for label in ann.get("result", []):
-                        frame_idx = int(label.get("time", 0) * fps)
-                        if "attributes" not in label or label["attributes"].get("Data_Validity", ["valid_data"])[0] == "invalid_data":
-                            fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
-                            continue
-
-                        attrs = label["attributes"]
-                        arm = attrs.get("Arm", [""])
-                        while isinstance(arm, list) and arm: arm = arm[0]
-                        obj = attrs.get("Object", [""])
-                        while isinstance(obj, list) and obj: obj = obj[0]
-                        action = attrs.get("Action", [""])
-                        while isinstance(action, list) and action: action = action[0]
-
-                        try:
-                            if action in ACTION_DICT:
-                                prompt = ACTION_DICT[action].format(preprocess_object(obj)) if "{}" in ACTION_DICT[action] else ACTION_DICT[action]
-                            else:
-                                prompt = f"{action} {preprocess_object(obj)}" if obj else action
-                            if arm:
-                                prompt = f"the {arm.replace('_', ' ')} {prompt}"
-                            fine_list.append({"frame": frame_idx, "prompt": prompt.replace("_", " "), "valid": True})
-                        except:
-                            fine_list.append({"frame": frame_idx, "prompt": "None", "valid": False})
+                        fine_list.append(_build_fine_prompt(label, fps, label.get("time", 0)))
                     break
 
             if not fine_list:
                 continue
 
-            # 3) Expand prompts to num_frames with the same fill logic as the original script.
+            # Expand prompts to full frame count
             with h5py.File(hdf5_path, "r") as f:
                 num_frames = f["joints_dict/joints_position_command"].shape[0]
 
-            coarse_list = []
-            for item in fine_list:
-                if item.get("valid", False):
-                    coarse_list.append({"frame": int(item["frame"]), "prompt": coarse_prompt, "valid": True})
-                else:
-                    coarse_list.append({"frame": int(item["frame"]), "prompt": "None", "valid": False})
+            coarse_list = [
+                {"frame": int(item["frame"]), "prompt": coarse_prompt if item["valid"] else "None", "valid": item["valid"]}
+                for item in fine_list
+            ]
 
             fine_full = expand_labels_to_prompts(fine_list, num_frames)
             coarse_full = expand_labels_to_prompts(coarse_list, num_frames)
 
             if write_prompts_to_hdf5(hdf5_path, fine_full, coarse_full):
-                success_count += 1    
+                success_count += 1
+
     return success_count
 
 def expand_labels_to_prompts(
@@ -367,13 +387,13 @@ def expand_labels_to_prompts(
 
     return prompts
 
-def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_encoding: bool) -> Dict:
+def define_features_from_hdf5(hdf5_path: Path, _hdf5_compressed: bool, _video_encoding: bool) -> Dict:
     """Extract feature definitions from HDF5 file (excluding video features)
 
     Args:
         hdf5_path: Path to HDF5 file
-        hdf5_compressed: Whether HDF5 contains compressed images
-        video_encoding: Whether to use video encoding
+        _hdf5_compressed: Reserved for future use
+        _video_encoding: Reserved for future use
     """
     topics = []
     features = {}
@@ -419,28 +439,77 @@ def define_features_from_hdf5(hdf5_path: Path, hdf5_compressed: bool, video_enco
     return features
 
 
+def _extract_cartesian_pose_ros1(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
+    """Extract cartesian pose from HDF5 file using ROS1 format.
+
+    Args:
+        file: Open HDF5 file handle
+        frame_idx: Frame index to extract
+        is_command: True for command pose, False for state pose
+    """
+    prefix = 'command_poses_dict' if is_command else 'poses_dict'
+    joint_key = 'joints_position_command' if is_command else 'joints_position_state'
+
+    torso = xyz_quat_to_so3(file[f'{prefix}/astribot_torso'][frame_idx])
+    left_hand = xyz_quat_to_so3(file[f'{prefix}/astribot_arm_left'][frame_idx])
+    left_g = file[f'{prefix}/astribot_gripper_left'][frame_idx]
+    right_hand = xyz_quat_to_so3(file[f'{prefix}/astribot_arm_right'][frame_idx])
+    right_g = file[f'{prefix}/astribot_gripper_right'][frame_idx]
+    head = file[f'joints_dict/{joint_key}'][frame_idx][-2:]
+    chassis = file[f'joints_dict/{joint_key}'][frame_idx][:3]
+
+    return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+
+
+def _extract_cartesian_pose_ros2(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
+    """Extract cartesian pose from HDF5 file using ROS2 format.
+
+    Args:
+        file: Open HDF5 file handle
+        frame_idx: Frame index to extract
+        is_command: True for command pose, False for state pose
+    """
+    prefix = 'command_poses_dict' if is_command else 'poses_dict'
+    joint_key = 'joints_position_command' if is_command else 'joints_position_state'
+
+    merge_pose = file[f'{prefix}/merge_pose'][frame_idx]
+    joint_pose = file[f'joints_dict/{joint_key}'][frame_idx]
+
+    torso = xyz_quat_to_so3(merge_pose[7:14])
+    left_hand = xyz_quat_to_so3(merge_pose[14:21])
+    left_g = np.atleast_1d(joint_pose[14])
+    right_hand = xyz_quat_to_so3(merge_pose[21:28])
+    right_g = np.atleast_1d(joint_pose[22])
+    head = joint_pose[-2:]
+    chassis = joint_pose[:3]
+
+    return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+
+
 def extract_episode_frames(
     episode_path: Path,
     features: Dict,
-    hdf5_compressed: bool,
-    replace_state_with_action: bool = False
+    _hdf5_compressed: bool,
+    replace_state_with_action: bool = False,
+    ros_version: int = 1
 ):
     """Extract frames from a single HDF5 episode (streaming generator, no videos).
 
     Args:
         episode_path: Path to episode HDF5 file
         features: Feature definitions (excluding video features)
-        hdf5_compressed: Whether HDF5 contains compressed images
+        _hdf5_compressed: Reserved for future use
         replace_state_with_action: Replace state with previous action (except frame 0)
+        ros_version: ROS version (1 for ROS1, 2 for ROS2)
 
     Yields:
         Tuple[Dict, List[str], str]: (frame, tasks, coarse_task) for each frame
     """
-    # import ipdb;ipdb.set_trace()
+    extract_pose = _extract_cartesian_pose_ros1 if ros_version == 1 else _extract_cartesian_pose_ros2
+
     with h5py.File(episode_path, "r") as file:
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
-        # Generate frames lazily (without video data).
         for frame_idx in range(num_frames):
             frame = {}
 
@@ -451,108 +520,33 @@ def extract_episode_frames(
                 if "rgb" in feature_name_hd5:
                     continue
 
-                # if 'prompt' in feature_id:
-                #     if feature_name_hd5 in file.keys():
-                #         text = file[feature_name_hd5][frame_idx].decode('utf-8')
-                #         text_list = [ord(char) for char in text]
-                #         text_list += [32] * (128 - len(text_list))
-                #         frame[feature_id] = torch.from_numpy(np.array(text_list))
-
-                # ROS2
-                # elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
-                #     merge_pose = file['command_poses_dict/merge_pose'][frame_idx]
-                #     joint_pose = file['joints_dict/joints_position_command'][frame_idx]
-                #     torso = xyz_quat_to_so3(merge_pose[7:14])
-                #     left_hand = xyz_quat_to_so3(merge_pose[14:21])
-                #     left_g = np.atleast_1d(joint_pose[14])
-                #     right_hand = xyz_quat_to_so3(merge_pose[21:28])
-                #     right_g = np.atleast_1d(joint_pose[22])
-                #     head = joint_pose[-2:]
-                #     chassis = joint_pose[:3]
-                #     merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-                #     frame[feature_id] = torch.from_numpy(merge)
-
-                # elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
-                #     if replace_state_with_action and frame_idx > 0:
-                #         # Use previous frame's action as current state
-                #         prev_merge_pose = file['command_poses_dict/merge_pose'][frame_idx - 1]
-                #         prev_joint_pose = file['joints_dict/joints_position_command'][frame_idx - 1]
-                #         prev_torso = xyz_quat_to_so3(prev_merge_pose[7:14])
-                #         prev_left_hand = xyz_quat_to_so3(prev_merge_pose[14:21])
-                #         prev_left_g = np.atleast_1d(prev_joint_pose[14])
-                #         prev_right_hand = xyz_quat_to_so3(prev_merge_pose[21:28])
-                #         prev_right_g = np.atleast_1d(prev_joint_pose[22])
-                #         prev_head = prev_joint_pose[-2:]
-                #         prev_chassis = prev_joint_pose[:3]
-
-                #         merge = np.concatenate([prev_torso, prev_left_hand, prev_left_g, prev_right_hand, prev_right_g, prev_head, prev_chassis])
-                #         frame[feature_id] = torch.from_numpy(merge)
-                #     else:
-                #         # Use actual state
-                #         torso = xyz_quat_to_so3(file['poses_dict/astribot_torso'][frame_idx])
-                #         left_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_left'][frame_idx])
-                #         left_g = file['poses_dict/astribot_gripper_left'][frame_idx]
-                #         right_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_right'][frame_idx])
-                #         right_g = file['poses_dict/astribot_gripper_right'][frame_idx]
-                #         head = file['joints_dict/joints_position_state'][frame_idx][-2:]
-                #         chassis = file['joints_dict/joints_position_state'][frame_idx][:3]
-
-                #         merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-                #         frame[feature_id] = torch.from_numpy(merge)
-                # ROS1
-                elif feature_id == 'cartesian_so3_dict.cartesian_pose_command':
-                    torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx])
-                    left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx])
-                    left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx]
-                    right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx])
-                    right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx]
-                    head = file['joints_dict/joints_position_command'][frame_idx][-2:]
-                    chassis = file['joints_dict/joints_position_command'][frame_idx][:3]
-
-                    merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
+                if feature_id == 'cartesian_so3_dict.cartesian_pose_command':
+                    merge = extract_pose(file, frame_idx, is_command=True)
                     frame[feature_id] = torch.from_numpy(merge)
 
                 elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
                     if replace_state_with_action and frame_idx > 0:
                         # Use previous frame's action as current state
-                        prev_torso = xyz_quat_to_so3(file['command_poses_dict/astribot_torso'][frame_idx - 1])
-                        prev_left_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_left'][frame_idx - 1])
-                        prev_left_g = file['command_poses_dict/astribot_gripper_left'][frame_idx - 1]
-                        prev_right_hand = xyz_quat_to_so3(file['command_poses_dict/astribot_arm_right'][frame_idx - 1])
-                        prev_right_g = file['command_poses_dict/astribot_gripper_right'][frame_idx - 1]
-                        prev_head = file['joints_dict/joints_position_command'][frame_idx - 1][-2:]
-                        prev_chassis = file['joints_dict/joints_position_command'][frame_idx - 1][:3]
-
-                        merge = np.concatenate([prev_torso, prev_left_hand, prev_left_g, prev_right_hand, prev_right_g, prev_head, prev_chassis])
-                        frame[feature_id] = torch.from_numpy(merge)
+                        merge = extract_pose(file, frame_idx - 1, is_command=True)
                     else:
                         # Use actual state
-                        torso = xyz_quat_to_so3(file['poses_dict/astribot_torso'][frame_idx])
-                        left_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_left'][frame_idx])
-                        left_g = file['poses_dict/astribot_gripper_left'][frame_idx]
-                        right_hand = xyz_quat_to_so3(file['poses_dict/astribot_arm_right'][frame_idx])
-                        right_g = file['poses_dict/astribot_gripper_right'][frame_idx]
-                        head = file['joints_dict/joints_position_state'][frame_idx][-2:]
-                        chassis = file['joints_dict/joints_position_state'][frame_idx][:3]
+                        merge = extract_pose(file, frame_idx, is_command=False)
+                    frame[feature_id] = torch.from_numpy(merge)
 
-                        merge = np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-                        frame[feature_id] = torch.from_numpy(merge)
                 elif feature_name_hd5 in file.keys():
                     frame[feature_id] = torch.from_numpy(file[feature_name_hd5][frame_idx])
 
-            # Read fine_prompt for detailed frame-level instructions
+            # Read prompts
             if 'fine_prompt' in file.keys():
                 tasks = [file['fine_prompt'][frame_idx].decode('utf-8')]
             else:
                 tasks = ['None']
 
-            # Read coarse_prompt for coarse frame-level instructions
             if 'coarse_prompt' in file.keys():
                 coarse_task = file['coarse_prompt'][frame_idx].decode('utf-8')
             else:
                 coarse_task = 'None'
 
-            # Yield frames lazily instead of appending to a list.
             yield frame, tasks, coarse_task
 
 
@@ -628,7 +622,8 @@ class CompleteHDF5Converter:
                     episode_path,
                     features,
                     self.config.hdf5_compressed,
-                    self.config.replace_state_with_action
+                    self.config.replace_state_with_action,
+                    self.config.ros_version
                 ):
                     if tasks[0] == 'None':
                         continue
@@ -833,6 +828,7 @@ def parse_args():
     parser.add_argument("--num-workers", type=int, default=None)
     parser.add_argument("--coarse-prompt", type=str, default=None, help="Custom coarse prompt to override JSON extraction")
     parser.add_argument("--replace-state-with-action", action="store_true", default=False, help="Replace state with previous action (except frame 0)")
+    parser.add_argument("--ros-version", type=int, default=1, choices=[1, 2], help="ROS version for cartesian pose extraction (1 or 2)")
 
     return parser.parse_args()
 
@@ -856,7 +852,8 @@ def main():
         nthreads=args.nthreads,
         num_workers=args.num_workers,
         coarse_prompt=args.coarse_prompt,
-        replace_state_with_action=args.replace_state_with_action
+        replace_state_with_action=args.replace_state_with_action,
+        ros_version=args.ros_version
     )
 
     converter = CompleteHDF5Converter(config)

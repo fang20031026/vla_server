@@ -2,7 +2,7 @@
 # Split a LeRobot dataset into multiple datasets by episode id boundaries.
 #
 # Usage:
-#   bash scripts/tools/split_lerobot_dataset.sh -i <dir> -o <dir> -s <ids> [-r DIR] [-R ID] [-C N] [-w N] [-P NAME]
+#   bash scripts/tools/lerobot_dataset/split_lerobot_dataset.sh -i <dir> -o <dir> -s <ids> [options]
 #
 # Options:
 #   -i, --input_dir          Input dataset directory (required)
@@ -15,7 +15,8 @@
 #   -P, --output_name_prefix Output name prefix (optional)
 #
 # Example:
-#   bash scripts/tools/split_lerobot_dataset.sh -i Fold_clothes_Right -o Fold_clothes_Right_splits -s 300,600,900 --root_dir /data/lerobot --repo_id lerobot_so3_data_30hz
+#   bash scripts/tools/lerobot_dataset/split_lerobot_dataset.sh \
+#     -i Fold_clothes -o Fold_clothes_splits -s 300,600 -r /data/lerobot -R lerobot_so3_data_30hz
 
 set -euo pipefail
 
@@ -42,73 +43,46 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -z "$INPUT_DIR" ]] && { echo "Error: --input_dir is required" >&2; exit 1; }
-[[ -z "$OUTPUT_DIR" ]] && { echo "Error: --output_dir is required" >&2; exit 1; }
-[[ -z "$SPLIT_EPISODE_IDS" ]] && { echo "Error: --split_episode_ids is required" >&2; exit 1; }
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+setup_paths
+activate_conda
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-cd "$REPO_ROOT"
+require_var "input_dir" "$INPUT_DIR"
+require_var "output_dir" "$OUTPUT_DIR"
+require_var "split_episode_ids" "$SPLIT_EPISODE_IDS"
+require_file "tools/lerobot_dataset/split_lerobot_dataset.py" "Split script"
 
-source "$REPO_ROOT/scripts/common/conda.sh"
-conda_activate_env
+# Resolve paths
+IN_PATH=$(resolve_path "$INPUT_DIR" "$ROOT_DIR" "$REPO_ID")
+OUT_ROOT=$(resolve_path "$OUTPUT_DIR" "$ROOT_DIR" "")
 
-SPLIT_SCRIPT="tools/lerobot_dataset/split_lerobot_dataset.py"
-[[ -f "$SPLIT_SCRIPT" ]] || { echo "Split script not found: $SPLIT_SCRIPT" >&2; exit 1; }
-
-IN_PATH="$INPUT_DIR"
-OUT_ROOT="$OUTPUT_DIR"
-
-if [[ -n "$ROOT_DIR" && "$IN_PATH" != /* ]]; then
-  IN_PATH="${ROOT_DIR%/}/$IN_PATH"
-fi
-if [[ -n "$ROOT_DIR" && "$OUT_ROOT" != /* ]]; then
-  OUT_ROOT="${ROOT_DIR%/}/$OUT_ROOT"
-fi
-if [[ -n "$REPO_ID" ]]; then
-  IN_PATH="${IN_PATH%/}/$REPO_ID"
-fi
-
-[[ -d "$IN_PATH" ]] || { echo "Input dir not found: $IN_PATH" >&2; exit 1; }
+require_dir "$IN_PATH" "Input dir"
 mkdir -p "$OUT_ROOT"
 
+# Parse split episode IDs
 IFS=',' read -r -a IDS <<< "$SPLIT_EPISODE_IDS"
 [[ ${#IDS[@]} -gt 0 ]] || { echo "Error: empty --split_episode_ids" >&2; exit 1; }
 
-SPLIT_ARGS=(
+# Build command arguments
+CMD_ARGS=(
   --input_dir "$IN_PATH"
   --output_dir "$OUT_ROOT"
   --split_episode_ids "${IDS[@]}"
   --max_workers "$MAX_WORKERS"
 )
-if [[ -n "$CHUNK_SIZE" ]]; then
-  SPLIT_ARGS+=(--chunk_size "$CHUNK_SIZE")
-fi
-if [[ -n "$OUTPUT_NAME_PREFIX" ]]; then
-  SPLIT_ARGS+=(--output_name_prefix "$OUTPUT_NAME_PREFIX")
-fi
-if [[ -n "$REPO_ID" ]]; then
-  SPLIT_ARGS+=(--repo_id "$REPO_ID")
-fi
+[[ -n "$CHUNK_SIZE" ]] && CMD_ARGS+=(--chunk_size "$CHUNK_SIZE")
+[[ -n "$OUTPUT_NAME_PREFIX" ]] && CMD_ARGS+=(--output_name_prefix "$OUTPUT_NAME_PREFIX")
+[[ -n "$REPO_ID" ]] && CMD_ARGS+=(--repo_id "$REPO_ID")
 
-echo "=========================================="
-echo "Split LeRobot Dataset"
-echo "=========================================="
-echo "input_dir:        $IN_PATH"
-echo "output_dir:       $OUT_ROOT"
-echo "split_episode_ids:${SPLIT_EPISODE_IDS}"
-echo "max_workers:      $MAX_WORKERS"
-if [[ -n "$CHUNK_SIZE" ]]; then
-  echo "chunk_size:       $CHUNK_SIZE"
-fi
-if [[ -n "$OUTPUT_NAME_PREFIX" ]]; then
-  echo "output_prefix:    $OUTPUT_NAME_PREFIX"
-fi
-if [[ -n "$REPO_ID" ]]; then
-  echo "repo_id:          $REPO_ID"
-fi
-echo "=========================================="
+log_header "Split LeRobot Dataset"
+log_kv "input_dir" "$IN_PATH"
+log_kv "output_dir" "$OUT_ROOT"
+log_kv "split_episode_ids" "$SPLIT_EPISODE_IDS"
+log_kv "max_workers" "$MAX_WORKERS"
+log_kv "chunk_size" "$CHUNK_SIZE"
+log_kv "output_prefix" "$OUTPUT_NAME_PREFIX"
+log_kv "repo_id" "$REPO_ID"
+log_separator
 echo ""
 
-exec python "$SPLIT_SCRIPT" "${SPLIT_ARGS[@]}"
-
+exec python tools/lerobot_dataset/split_lerobot_dataset.py "${CMD_ARGS[@]}"

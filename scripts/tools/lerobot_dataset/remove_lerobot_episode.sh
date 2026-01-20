@@ -1,16 +1,15 @@
 #!/bin/bash
 # Remove episodes from a LeRobot dataset and renumber subsequent episodes.
-# Supports removing multiple episodes at once.
 #
 # Usage:
-#   bash scripts/tools/remove_lerobot_episode.sh -d <path> -e <episodes>
+#   bash scripts/tools/lerobot_dataset/remove_lerobot_episode.sh -d <path> -e <episodes>
 #
 # Options:
 #   -d, --dataset_path  Path to dataset directory (required)
 #   -e, --episodes      Episodes to remove (e.g., 1,5,10 or 1-10 or 1,5,10-20) (required)
 #
 # Example:
-#   bash scripts/tools/remove_lerobot_episode.sh -d /path/to/dataset -e 85
+#   bash scripts/tools/lerobot_dataset/remove_lerobot_episode.sh -d /path/to/dataset -e 85
 
 set -euo pipefail
 
@@ -25,30 +24,18 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -z "$DATASET_PATH" ]] && { echo "Error: --dataset_path is required" >&2; exit 1; }
-[[ -z "$EPISODES" ]] && { echo "Error: --episodes is required" >&2; exit 1; }
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+setup_paths
+activate_conda
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-cd "$REPO_ROOT"
+require_var "dataset_path" "$DATASET_PATH"
+require_var "episodes" "$EPISODES"
+require_file "tools/lerobot_dataset/remove_lerobot_episode.py" "Remove script"
 
-source "$REPO_ROOT/scripts/common/conda.sh"
-conda_activate_env
-
-REMOVE_SCRIPT="tools/lerobot_dataset/remove_lerobot_episode.py"
-[[ -f "$REMOVE_SCRIPT" ]] || { echo "Remove script not found: $REMOVE_SCRIPT" >&2; exit 1; }
-
-echo "=========================================="
-echo "Remove LeRobot Episodes"
-echo "=========================================="
-echo "dataset_path: $DATASET_PATH"
-echo "episodes:     $EPISODES"
-echo "=========================================="
+log_header "Remove LeRobot Episodes"
+log_kv "dataset_path" "$DATASET_PATH"
+log_kv "episodes" "$EPISODES"
+log_separator
 echo ""
 
-CMD=(python "$REMOVE_SCRIPT"
-  "$DATASET_PATH"
-  --episodes "$EPISODES"
-)
-
-"${CMD[@]}"
+exec python tools/lerobot_dataset/remove_lerobot_episode.py "$DATASET_PATH" --episodes "$EPISODES"
