@@ -15,9 +15,18 @@
 
 | 类型 | 模型 |
 |------|------|
-| **VA** | `pi0_small` |
-| **VLA** | `pi0`, `pi05`, `rdt2fm`, `rdt2vq`, `wall_x`, `vla_adapter`, `rynnecvla` |
-| **RM** | `pi06value` |
+| **VA** | [`pi0_small`](src/models/va/pi0_small/README.md) |
+| **VLA** | [`pi0`](src/models/vla/pi0/README.md), [`pi05`](src/models/vla/pi05/README.md), [`pi0fast`](src/models/vla/pi0fast/README.md), [`rdt2vq`](src/models/vla/rdt2vq/README.md), [`rdt2fm`](src/models/vla/rdt2fm/README.md), [`wall_x`](src/models/vla/wall_x/README.md), [`adapter`](src/models/vla/adapter/README.md), [`rynnecvla`](src/models/vla/rynnecvla/README.md) |
+| **RM** | [`pi06value`](src/models/rm/pi06_value/README.md), [`qwen3value`](src/models/rm/qwen3_value/README.md), [`qwen3adv`](src/models/rm/qwen3_adv/README.md) |
+| **RL** | [`pi05star`](src/models/rl/pi05star/README.md) |
+| **AT** | [`rvqvae`](src/models/at/rvqvae/README.md) |
+
+## 最新特性 (v0.3.0)
+
+- **RTC 支持**：实时分块，支持基于已执行动作的条件生成（`pi0`, `pi05`, `pi05star`）
+- **动作反馈**：推理时支持 `actual_action_executed` 闭环控制
+- **新增模型**：`qwen3value`, `qwen3adv`, `pi05star`, `rvqvae`
+- **优势加权**：AWR 风格训练，支持可配置阈值比例
 
 ---
 
@@ -208,7 +217,12 @@ DeepSpeed 配置位于 `configs/deepspeed/`：`zero1.json` / `zero2.json` / `zer
 ```
 robot-learning-framework/
 ├── src/                      # 核心库代码
-│   ├── models/               # 模型（va/vla/rm/rl）
+│   ├── models/               # 模型（va/vla/rm/rl/at）
+│   │   ├── va/              # 视觉-动作（pi0_small）
+│   │   ├── vla/             # 视觉-语言-动作（pi0, pi05, pi0fast, rdt2vq, rdt2fm, wall_x, adapter, rynnecvla）
+│   │   ├── rm/              # 奖励/价值模型（pi06_value, qwen3_value, qwen3_adv）
+│   │   ├── rl/              # 强化学习（pi05star）
+│   │   └── at/              # 动作令牌化器（rvqvae）
 │   ├── datasets/             # LeRobot 数据集适配
 │   ├── trainer/              # 训练逻辑（HF Trainer 扩展）
 │   ├── serving/              # WebSocket 推理服务

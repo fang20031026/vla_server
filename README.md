@@ -15,9 +15,18 @@ A unified training and inference framework for robot learning, supporting VA / V
 
 | Type | Models |
 |------|--------|
-| **VA** | `pi0_small` |
-| **VLA** | `pi0`, `pi05`, `rdt2fm`, `rdt2vq`, `wall_x`, `vla_adapter`, `rynnecvla` |
-| **RM** | `pi06value` |
+| **VA** | [`pi0_small`](src/models/va/pi0_small/README.md) |
+| **VLA** | [`pi0`](src/models/vla/pi0/README.md), [`pi05`](src/models/vla/pi05/README.md), [`pi0fast`](src/models/vla/pi0fast/README.md), [`rdt2vq`](src/models/vla/rdt2vq/README.md), [`rdt2fm`](src/models/vla/rdt2fm/README.md), [`wall_x`](src/models/vla/wall_x/README.md), [`adapter`](src/models/vla/adapter/README.md), [`rynnecvla`](src/models/vla/rynnecvla/README.md) |
+| **RM** | [`pi06value`](src/models/rm/pi06_value/README.md), [`qwen3value`](src/models/rm/qwen3_value/README.md), [`qwen3adv`](src/models/rm/qwen3_adv/README.md) |
+| **RL** | [`pi05star`](src/models/rl/pi05star/README.md) |
+| **AT** | [`rvqvae`](src/models/at/rvqvae/README.md) |
+
+## What's New (v0.3.0)
+
+- **RTC Support**: Real-Time Chunking for conditioning on previously executed actions (`pi0`, `pi05`, `pi05star`)
+- **Action Feedback**: `actual_action_executed` for closed-loop control in inference
+- **New Models**: `qwen3value`, `qwen3adv`, `pi05star`, `rvqvae`
+- **Advantage Weighting**: AWR-style training with configurable threshold ratios
 
 ---
 
@@ -209,7 +218,12 @@ Default conda environment comes from `CONDA_ENV_DEFAULT` in `scripts/common/cond
 ```
 robot-learning-framework/
 ├── src/                      # Core library code
-│   ├── models/               # Models (va/vla/rm/rl)
+│   ├── models/               # Models (va/vla/rm/rl/at)
+│   │   ├── va/              # Vision-Action (pi0_small)
+│   │   ├── vla/             # Vision-Language-Action (pi0, pi05, pi0fast, rdt2vq, rdt2fm, wall_x, adapter, rynnecvla)
+│   │   ├── rm/              # Reward/Value Models (pi06_value, qwen3_value, qwen3_adv)
+│   │   ├── rl/              # Reinforcement Learning (pi05star)
+│   │   └── at/              # Action Tokenizer (rvqvae)
 │   ├── datasets/             # LeRobot dataset adapters
 │   ├── trainer/              # Training logic (HF Trainer extension)
 │   ├── serving/              # WebSocket inference serving
