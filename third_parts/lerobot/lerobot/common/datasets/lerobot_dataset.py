@@ -701,6 +701,12 @@ class LeRobotDataset(torch.utils.data.Dataset):
         selected_ep_idx = self.episodes.index(ep_idx) if self.episodes is not None else ep_idx
 
         query_indices = None
+
+        if self.use_coarse_task:
+            item["task_index"] = item["task_index"][0]
+        else:
+            item["task_index"] = item["task_index"][1]
+        
         if self.delta_timestamps is not None:
             # Compute delta_indices dynamically or use precomputed value
             if self.delta_timestamps_trans is not None:
@@ -723,12 +729,10 @@ class LeRobotDataset(torch.utils.data.Dataset):
                 delta_indices = self.delta_indices  # use precomputed value
 
             if self.use_coarse_task:
-                item["task_index"] = item["task_index"][0]
                 item["episode_length"] = torch.tensor(self.meta.episodes[ep_idx]["length"])
                 item["reward"] = item["frame_index"] - item["episode_length"] + 1
                 query_indices, padding = self._get_query_indices_coarse(idx, selected_ep_idx, delta_indices)
             else:
-                item["task_index"] = item["task_index"][1]
                 sub_task_index = item["sub_task_index"]
                 frame_index = item["frame_index"]
                 item["episode_length"] = sub_task_index[0] + sub_task_index[1] + 1

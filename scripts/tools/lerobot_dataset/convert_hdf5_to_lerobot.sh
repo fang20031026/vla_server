@@ -27,17 +27,19 @@ set -euo pipefail
 
 export HDF5_USE_FILE_LOCKING=FALSE
 
-RAW_DIR=""
-OUTPUT_DIR=""
+RAW_DIR="/home/xavierzeng/workspace/mnt/nas_data/temp-data/S1_data/processed_data/"
+OUTPUT_DIR="/home/xavierzeng/workspace/data/lerobot_datasets/Astribot_s1/test"
 MODE="fast"
 FPS=30
 ROBOT_TYPE="S1-stationary"
 NPROC=2
 NTHREADS=2
-NUM_WORKERS=""
-REPLACE_STATE_WITH_ACTION="false"
+NUM_WORKERS="4"
+REPLACE_STATE_WITH_ACTION="true"
 PARALLEL=1
-DATASETS=()
+DATASETS=(
+"hdf5_output_20260121_test_test_more_S1_30_test:hdf5_output_20260121_test_test_more_S1_30_test/lerobot_data_so3_30hz:no prompt"
+)
 
 # Mode to script mapping
 declare -A MODE_SCRIPTS=(
