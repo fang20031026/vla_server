@@ -6,11 +6,9 @@ import socket
 
 import tyro
 
-from src.serving import websocket_policy
 from src.serving.policy import Policy, create_trained_policy
-from src.serving.websocket_policy_server_asynchronous import (
-    WebsocketPolicyServerAsynchronous,
-)
+from src.serving.websocket_policy_asynchronous import WebsocketPolicyServerAsynchronous
+from src.serving.websocket_policy_synchronous import WebsocketPolicyServerSynchronous
 from src.utils.logging import setup_logging
 
 
@@ -61,7 +59,7 @@ def main(args: Args) -> None:
     )
 
     if args.server_type == "sync":
-        server = websocket_policy.WebsocketPolicyServer(
+        server = WebsocketPolicyServerSynchronous(
             policy=policy,
             host="0.0.0.0",
             port=args.port,

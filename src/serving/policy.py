@@ -120,6 +120,12 @@ class Policy(BasePolicy):
             return self._infer_with_rtc(obs)
         return self._infer_standard(obs)
 
+    def reset(self) -> None:
+        """Reset the policy to its initial state, clearing RTC history."""
+        self._last_absolute_actions = None
+        self._last_obs_timestamp = None
+        self._is_first_rtc_inference = True
+
     def infer_batch(self, obs: Any, raw_state: list, dataset_name: list[str]) -> dict:
         """Batch inference for multiple observations."""
         batched_inputs = self.move_to_device(obs.data)
@@ -135,12 +141,6 @@ class Policy(BasePolicy):
         ]
 
         return {"state": raw_state, "actions": pred_actions}
-
-    def reset(self) -> None:
-        """Reset the policy to its initial state, clearing RTC history."""
-        self._last_absolute_actions = None
-        self._last_obs_timestamp = None
-        self._is_first_rtc_inference = True
 
     def _infer_standard(self, obs: dict) -> dict:
         """Standard inference without RTC."""
@@ -183,7 +183,6 @@ class Policy(BasePolicy):
             # Calculate execute_steps: count actions with timestamp < current_obs_timestamp
             execute_steps = int(np.sum(actual_times_executed < current_obs_timestamp))
         else:
-            # Fallback to original logic
             execute_steps = self._calculate_execute_steps(current_obs_timestamp)
 
         action_prefix = self._prepare_action_prefix(state, self._rtc_delay, execute_steps)

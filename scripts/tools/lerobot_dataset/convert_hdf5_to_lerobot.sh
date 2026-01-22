@@ -15,7 +15,6 @@
 #   -T, --nthreads                Threads per process (default: 2)
 #   -w, --num_workers             DataLoader workers (optional)
 #   -S, --replace_state_with_action Enable replace-state-with-action
-#   -V, --ros_version             ROS version: 1 or 2 (default: 1)
 #   -p, --parallel                Number of parallel tasks (default: 1)
 #
 # Dataset spec format:
@@ -37,7 +36,6 @@ NPROC=2
 NTHREADS=2
 NUM_WORKERS=""
 REPLACE_STATE_WITH_ACTION="false"
-ROS_VERSION=1
 PARALLEL=1
 DATASETS=()
 
@@ -59,7 +57,6 @@ while [[ $# -gt 0 ]]; do
     -T|--nthreads)                  NTHREADS="$2"; shift 2 ;;
     -w|--num_workers)               NUM_WORKERS="$2"; shift 2 ;;
     -S|--replace_state_with_action) REPLACE_STATE_WITH_ACTION="true"; shift ;;
-    -V|--ros_version)               ROS_VERSION="$2"; shift 2 ;;
     -p|--parallel)                  PARALLEL="$2"; shift 2 ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
@@ -95,7 +92,7 @@ run_dataset_conversion() {
   local CMD=(python "$CONVERTER_SCRIPT"
     --raw-path "$raw_path" --output-path "$OUTPUT_DIR" --dataset-name "$repo_id"
     --fps "$FPS" --robot-type "$ROBOT_TYPE" --nproc "$NPROC"
-    --nthreads "$NTHREADS" --ros-version "$ROS_VERSION"
+    --nthreads "$NTHREADS"
   )
   [[ -n "$NUM_WORKERS" ]] && CMD+=(--num-workers "$NUM_WORKERS")
   [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]] && CMD+=(--replace-state-with-action)
@@ -110,7 +107,6 @@ run_dataset_conversion() {
   log_kv "robot_type" "$ROBOT_TYPE"
   log_kv "nproc" "$NPROC"
   log_kv "nthreads" "$NTHREADS"
-  log_kv "ros_version" "$ROS_VERSION"
   log_kv "num_workers" "$NUM_WORKERS"
   [[ "$REPLACE_STATE_WITH_ACTION" == "true" ]] && log_kv "replace_state_with_action" "true"
   log_separator

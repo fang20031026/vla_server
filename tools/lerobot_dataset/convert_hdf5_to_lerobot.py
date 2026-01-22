@@ -272,7 +272,6 @@ class ConverterConfig:
     num_workers: int = 4
     coarse_prompt: Optional[str] = None
     replace_state_with_action: bool = False
-    ros_version: int = 1
 
 
 ACTION_DICT = {
@@ -572,12 +571,12 @@ def _get_image_dimensions(
 
 
 # ============================================================================
-# Cartesian Pose Extraction (ROS1 and ROS2)
+# Cartesian Pose Extraction
 # ============================================================================
 
 
-def _extract_cartesian_pose_ros1(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
-    """Extract cartesian pose from HDF5 file using ROS1 format."""
+def _extract_cartesian_pose(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
+    """Extract cartesian pose from HDF5 file."""
     prefix = 'command_poses_dict' if is_command else 'poses_dict'
     joint_key = 'joints_position_command' if is_command else 'joints_position_state'
 
@@ -588,25 +587,6 @@ def _extract_cartesian_pose_ros1(file: h5py.File, frame_idx: int, is_command: bo
     right_g = file[f'{prefix}/astribot_gripper_right'][frame_idx]
     head = file[f'joints_dict/{joint_key}'][frame_idx][-2:]
     chassis = file[f'joints_dict/{joint_key}'][frame_idx][:3]
-
-    return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-
-
-def _extract_cartesian_pose_ros2(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
-    """Extract cartesian pose from HDF5 file using ROS2 format."""
-    prefix = 'command_poses_dict' if is_command else 'poses_dict'
-    joint_key = 'joints_position_command' if is_command else 'joints_position_state'
-
-    merge_pose = file[f'{prefix}/merge_pose'][frame_idx]
-    joint_pose = file[f'joints_dict/{joint_key}'][frame_idx]
-
-    torso = xyz_quat_to_so3(merge_pose[7:14])
-    left_hand = xyz_quat_to_so3(merge_pose[14:21])
-    left_g = np.atleast_1d(joint_pose[14])
-    right_hand = xyz_quat_to_so3(merge_pose[21:28])
-    right_g = np.atleast_1d(joint_pose[22])
-    head = joint_pose[-2:]
-    chassis = joint_pose[:3]
 
     return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
 
@@ -698,7 +678,6 @@ def extract_episode_frames(
     hdf5_compressed: bool,
     small_image_size: Optional[int] = 224,
     replace_state_with_action: bool = False,
-    ros_version: int = 1
 ) -> Generator[Tuple[Dict, List[str], str], None, None]:
     """Extract frames from a single HDF5 episode (generator version - streaming).
 
@@ -708,13 +687,10 @@ def extract_episode_frames(
         hdf5_compressed: Whether HDF5 contains compressed images
         small_image_size: Size for small resolution images
         replace_state_with_action: Replace state with previous action
-        ros_version: ROS version (1 or 2)
 
     Yields:
         Tuple[Dict, List[str], str]: (frame, tasks, coarse_task) for each frame
     """
-    extract_pose_fn = _extract_cartesian_pose_ros1 if ros_version == 1 else _extract_cartesian_pose_ros2
-
     with h5py.File(episode_path, "r") as file:
         total_frames = _load_all_frames(file, features, hdf5_compressed, small_image_size)
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
@@ -722,7 +698,7 @@ def extract_episode_frames(
         for frame_idx in range(num_frames):
             frame = _extract_single_frame(
                 file, frame_idx, features, total_frames,
-                small_image_size, replace_state_with_action, extract_pose_fn
+                small_image_size, replace_state_with_action, _extract_cartesian_pose
             )
 
             tasks = [file['fine_prompt'][frame_idx].decode('utf-8')] if 'fine_prompt' in file else ['None']
@@ -819,7 +795,6 @@ class CompleteHDF5Converter:
                 self.config.hdf5_compressed,
                 self.config.small_image_size,
                 self.config.replace_state_with_action,
-                self.config.ros_version
             ):
                 if tasks[0] == 'None':
                     continue
@@ -913,7 +888,6 @@ class CompleteHDF5Converter:
         self.logger.info(f"Raw Path: {self.config.raw_path}")
         self.logger.info(f"Output Path: {self.config.output_path}")
         self.logger.info(f"Dataset: {self.config.dataset_name}")
-        self.logger.info(f"ROS Version: {self.config.ros_version}")
         if self.config.coarse_prompt:
             self.logger.info(f"Custom Coarse Prompt: {self.config.coarse_prompt}")
         self.logger.info("=" * 60)
@@ -947,7 +921,6 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num_workers", type=int, default=None)
     parser.add_argument("--coarse_prompt", type=str, default=None, help="Custom coarse prompt")
     parser.add_argument("--replace_state_with_action", action="store_true", default=False)
-    parser.add_argument("--ros_version", type=int, default=1, choices=[1, 2], help="ROS version (1 or 2)")
 
     return parser.parse_args()
 
@@ -977,7 +950,6 @@ def main() -> None:
         num_workers=args.num_workers,
         coarse_prompt=args.coarse_prompt,
         replace_state_with_action=args.replace_state_with_action,
-        ros_version=args.ros_version
     )
 
     converter = CompleteHDF5Converter(config)

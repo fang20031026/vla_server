@@ -135,7 +135,6 @@ class ConverterConfig:
     num_workers: int = 4
     coarse_prompt: Optional[str] = None  # Custom coarse prompt to override JSON extraction
     replace_state_with_action: bool = False  # Replace state with previous action (except frame 0)
-    ros_version: int = 1  # ROS version: 1 for ROS1, 2 for ROS2
 
 
 
@@ -439,8 +438,8 @@ def define_features_from_hdf5(hdf5_path: Path, _hdf5_compressed: bool, _video_en
     return features
 
 
-def _extract_cartesian_pose_ros1(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
-    """Extract cartesian pose from HDF5 file using ROS1 format.
+def _extract_cartesian_pose(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
+    """Extract cartesian pose from HDF5 file.
 
     Args:
         file: Open HDF5 file handle
@@ -461,37 +460,11 @@ def _extract_cartesian_pose_ros1(file: h5py.File, frame_idx: int, is_command: bo
     return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
 
 
-def _extract_cartesian_pose_ros2(file: h5py.File, frame_idx: int, is_command: bool) -> np.ndarray:
-    """Extract cartesian pose from HDF5 file using ROS2 format.
-
-    Args:
-        file: Open HDF5 file handle
-        frame_idx: Frame index to extract
-        is_command: True for command pose, False for state pose
-    """
-    prefix = 'command_poses_dict' if is_command else 'poses_dict'
-    joint_key = 'joints_position_command' if is_command else 'joints_position_state'
-
-    merge_pose = file[f'{prefix}/merge_pose'][frame_idx]
-    joint_pose = file[f'joints_dict/{joint_key}'][frame_idx]
-
-    torso = xyz_quat_to_so3(merge_pose[7:14])
-    left_hand = xyz_quat_to_so3(merge_pose[14:21])
-    left_g = np.atleast_1d(joint_pose[14])
-    right_hand = xyz_quat_to_so3(merge_pose[21:28])
-    right_g = np.atleast_1d(joint_pose[22])
-    head = joint_pose[-2:]
-    chassis = joint_pose[:3]
-
-    return np.concatenate([torso, left_hand, left_g, right_hand, right_g, head, chassis])
-
-
 def extract_episode_frames(
     episode_path: Path,
     features: Dict,
     _hdf5_compressed: bool,
     replace_state_with_action: bool = False,
-    ros_version: int = 1
 ):
     """Extract frames from a single HDF5 episode (streaming generator, no videos).
 
@@ -500,13 +473,10 @@ def extract_episode_frames(
         features: Feature definitions (excluding video features)
         _hdf5_compressed: Reserved for future use
         replace_state_with_action: Replace state with previous action (except frame 0)
-        ros_version: ROS version (1 for ROS1, 2 for ROS2)
 
     Yields:
         Tuple[Dict, List[str], str]: (frame, tasks, coarse_task) for each frame
     """
-    extract_pose = _extract_cartesian_pose_ros1 if ros_version == 1 else _extract_cartesian_pose_ros2
-
     with h5py.File(episode_path, "r") as file:
         num_frames = file["/joints_dict/joints_position_command"].shape[0]
 
@@ -521,16 +491,16 @@ def extract_episode_frames(
                     continue
 
                 if feature_id == 'cartesian_so3_dict.cartesian_pose_command':
-                    merge = extract_pose(file, frame_idx, is_command=True)
+                    merge = _extract_cartesian_pose(file, frame_idx, is_command=True)
                     frame[feature_id] = torch.from_numpy(merge)
 
                 elif feature_id == 'cartesian_so3_dict.cartesian_pose_state':
                     if replace_state_with_action and frame_idx > 0:
                         # Use previous frame's action as current state
-                        merge = extract_pose(file, frame_idx - 1, is_command=True)
+                        merge = _extract_cartesian_pose(file, frame_idx - 1, is_command=True)
                     else:
                         # Use actual state
-                        merge = extract_pose(file, frame_idx, is_command=False)
+                        merge = _extract_cartesian_pose(file, frame_idx, is_command=False)
                     frame[feature_id] = torch.from_numpy(merge)
 
                 elif feature_name_hd5 in file.keys():
@@ -623,7 +593,6 @@ class CompleteHDF5Converter:
                     features,
                     self.config.hdf5_compressed,
                     self.config.replace_state_with_action,
-                    self.config.ros_version
                 ):
                     if tasks[0] == 'None':
                         continue
@@ -828,7 +797,6 @@ def parse_args():
     parser.add_argument("--num-workers", type=int, default=None)
     parser.add_argument("--coarse-prompt", type=str, default=None, help="Custom coarse prompt to override JSON extraction")
     parser.add_argument("--replace-state-with-action", action="store_true", default=False, help="Replace state with previous action (except frame 0)")
-    parser.add_argument("--ros-version", type=int, default=1, choices=[1, 2], help="ROS version for cartesian pose extraction (1 or 2)")
 
     return parser.parse_args()
 
@@ -853,7 +821,6 @@ def main():
         num_workers=args.num_workers,
         coarse_prompt=args.coarse_prompt,
         replace_state_with_action=args.replace_state_with_action,
-        ros_version=args.ros_version
     )
 
     converter = CompleteHDF5Converter(config)

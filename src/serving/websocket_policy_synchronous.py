@@ -24,7 +24,7 @@ from src.serving.policy import BasePolicy
 module_logger = logging.getLogger(__name__)
 
 
-class WebsocketPolicyServer:
+class WebsocketPolicyServerSynchronous:
     """Serves a policy using the websocket protocol."""
 
     def __init__(
@@ -68,9 +68,12 @@ class WebsocketPolicyServer:
             try:
                 t0 = time.perf_counter()
                 obs = msgpack_numpy.unpackb(await websocket.recv())
+                # Flatten images dict to top level
+                if "images" in obs:
+                    obs.update(obs.pop("images"))
                 action = self._policy.infer(obs)
                 infer_ms = (time.perf_counter() - t0) * 1000.0
-                module_logger.debug("Inference time: %.2f ms", infer_ms)
+                module_logger.info("Inference time: %.2f ms", infer_ms)
                 await websocket.send(packer.pack(action))
             except websockets.ConnectionClosed:
                 module_logger.info("Connection from %s closed", websocket.remote_address)
