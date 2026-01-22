@@ -31,3 +31,43 @@ AGENTS.md
 PROJECT_OPTIMIZATION_PLAN.md
 
 *checkpoints/
+
+# ============================================
+# Compact branch: exclude non-core models
+# ============================================
+
+# Exclude VLA models (keep pi0, pi05 only)
+src/models/vla/pi0fast/
+src/models/vla/rdt2vq/
+src/models/vla/rdt2fm/
+src/models/vla/rynnecvla/
+src/models/vla/adapter/
+src/models/vla/wall_x/
+
+# Exclude RM models
+src/models/rm/
+
+# Exclude RL models
+src/models/rl/
+
+# Exclude AT models
+src/models/at/
+
+# Exclude related configs
+configs/train_example/example_pi0fast.yaml
+configs/train_example/example_pi05star.yaml
+configs/train_example/example_pi06value.yaml
+configs/train_example/example_qwen3adv.yaml
+configs/train_example/example_qwen3value.yaml
+configs/train_example/example_rdt2vq.yaml
+configs/train_example/example_rvqvae.yaml
+
+# Exclude related tools
+tools/qwen3adv/
+tools/qwen3value/
+tools/pi06value/
+tools/action_token/
+scripts/tools/qwen3adv/
+scripts/tools/qwen3value/
+scripts/tools/pi06value/
+scripts/tools/action_token/
