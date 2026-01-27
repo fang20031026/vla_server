@@ -356,11 +356,12 @@ def create_trained_policy(
 
 if __name__ == "__main__":
     import pickle
-    model_path = '/home/extra3/bys/tmp/ckpt/dp_demo_match_menu_bs32_lr1e-5/checkpoint-9926'
+    model_path = '/home/extra3/bys/tmp/ckpt/pnp_pretrained_press_3_botton_his_new_data_baseline/checkpoint-8601'
     policy = create_trained_policy(model_path, warm_up_model=False, denoise_num_steps=5)
-    with open('/home/extra3/bys/qwenar/data.pkl', 'rb') as f:
+    with open('/home/extra3/bys/datax.pkl', 'rb') as f:
         obs = pickle.load(f)
     if "images" in obs:
         obs.update(obs.pop("images"))
-    result = policy.infer(obs)
-    pass
+    for _ in range(10):
+        result = policy.infer(obs)
+        pass

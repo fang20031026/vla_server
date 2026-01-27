@@ -13,6 +13,7 @@ import numpydantic
 import pydantic
 import torch
 import math
+from PIL import Image
 
 from src.utils import constant
 
@@ -27,6 +28,34 @@ class _NormStatsDict(pydantic.BaseModel):
     norm_stats: dict[str, NormStats]
 
 
+
+# @dataclasses.dataclass(frozen=True)
+# class S1Inputs():
+#     """Inputs for the S1 policy.
+
+#     Expected inputs:
+#     - images: dict[name, img] where img is [channel, height, width]. name must be in EXPECTED_CAMERAS.
+#     - state: [14]
+#     - actions: [action_horizon, 14]
+#     """
+
+#     # The action dimension of the model. Will be used to pad state and actions.
+#     action_dim: int
+
+#     # The expected cameras names. All input cameras must be in this set. Missing cameras will be
+#     # replaced with black images and the corresponding `image_mask` will be set to False.
+#     EXPECTED_CAMERAS: ClassVar[tuple[str, ...]] = ("cam_high", "cam_left_wrist", "cam_right_wrist", "cam_stereo")
+
+#     def __call__(self, data: dict) -> dict:
+#         # state = pad_to_dim(data["state"], self.action_dim)
+#         data = _decode_s1(data)
+#         # inputs = {}
+
+#         # Get the state. We are padding from 14 to the model action dim.
+#         state = pad_to_dim(data["state"], self.action_dim)
+#         data["state"] = state
+#         data['state_copy'] = copy.copy(state) # use in action tokenizer
+#         return data
 
 @dataclasses.dataclass(frozen=True)
 class S1Inputs():
@@ -52,98 +81,90 @@ class S1Inputs():
         # Get the state. We are padding from 14 to the model action dim.
         state = pad_to_dim(data["state"], self.action_dim)
         inputs["state"] = state
-        
-        # if "images" in data.keys():
-        #     in_images = data["images"]
-        #     # if set(in_images) - set(self.EXPECTED_CAMERAS):
-        #     #     raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
 
-        #     # Assume that base image always exists.
-        #     base_image = in_images["cam_high"]
+        images = {'cam_high': data['cam_high'], 'cam_left_wrist': data['cam_left_wrist'], 'cam_right_wrist': data['cam_right_wrist']}
+        data['images'] = images
 
-        #     images = {
-        #         "base_rgb": base_image,
-        #     }
-        #     image_masks = {
-        #         "base_rgb": np.True_,
-        #     }
+        if "images" in data.keys():
+            in_images = data["images"]
+            # if set(in_images) - set(self.EXPECTED_CAMERAS):
+            #     raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
 
-        #     # Add the extra images.
-        #     extra_image_names = {
-        #         "left_wrist_rgb": "cam_left_wrist",
-        #         "right_wrist_rgb": "cam_right_wrist",
-        #         "det_mask": "det_mask",
-        #         "obj_mask": "obj_mask",
-        #     }
+            # Assume that base image always exists.
+            base_image = in_images["cam_high"]
 
-        #     for dest, source in extra_image_names.items():
-        #         if source in in_images:
-        #             images[dest] = in_images[source]
-        #             image_masks[dest] = np.True_
-        #         # else:
-        #         #     images[dest] = np.zeros_like(base_image)
-        #         #     image_masks[dest] = np.False_
+            images = {
+                "base_rgb": base_image,
+            }
+            image_masks = {
+                "base_rgb": np.True_,
+            }
 
-        #     data.pop("images")
-        #     data['images'] = images
-        
-        # if set(in_images) - set(self.EXPECTED_CAMERAS):
-        #     raise ValueError(f"Expected images to contain {self.EXPECTED_CAMERAS}, got {tuple(in_images)}")
+            # Add the extra images.
+            extra_image_names = {
+                "left_wrist_rgb": "cam_left_wrist",
+                "right_wrist_rgb": "cam_right_wrist",
+                "det_mask": "det_mask",
+                "obj_mask": "obj_mask",
+            }
 
-        # Assume that base image always exists.
-        base_image = data["cam_high"]
+            for dest, source in extra_image_names.items():
+                if source in in_images:
+                    images[dest] = in_images[source]
+                    image_masks[dest] = np.True_
+                # else:
+                #     images[dest] = np.zeros_like(base_image)
+                #     image_masks[dest] = np.False_
 
-        images = {
-            "base_rgb": base_image,
-        }
-        image_masks = {
-            "base_rgb": np.True_,
-        }
-
-        # Add the extra images.
-        extra_image_names = {
-            "left_wrist_rgb": "cam_left_wrist",
-            "right_wrist_rgb": "cam_right_wrist",
-            "det_mask": "det_mask",
-            "obj_mask": "obj_mask",
-        }
-
-        for dest, source in extra_image_names.items():
-            if source in data:
-                images[dest] = data[source]
-                image_masks[dest] = np.True_
-            # else:
-            #     images[dest] = np.zeros_like(base_image)
-            #     image_masks[dest] = np.False_
-
-        # data.pop("images")
-        # data['images'] = images
+            inputs.update({
+                "images": images,
+                # "images_mask": image_masks,
+            })
 
         # Actions are only available during training.
-        # if "actions" in data:
-        #     actions = np.asarray(data["actions"])
-        #     inputs["actions"] = pad_to_dim(actions, self.action_dim)
-
         if "actions" in data:
             actions = np.asarray(data["actions"])
-            data["actions"] = pad_to_dim(actions, self.action_dim)
-        data['state_copy'] = copy.copy(state) # use in action tokenizer
-        if 'actions' in inputs:
-            data['actions_copy'] = copy.copy(inputs['actions'])
-        return data
+            inputs["actions"] = pad_to_dim(actions, self.action_dim)
         
-        # inputs['state_copy'] = copy.copy(state) # use in action tokenizer
-        # if 'actions' in inputs:
-        #     inputs['actions_copy'] = copy.copy(inputs['actions'])
+        if 'prompt' in data:
+            inputs['prompt'] = data['prompt'] # update_0305
+        if 'finegrained_prompt' in data:
+            inputs['finegrained_prompt'] = data['finegrained_prompt']
+        if 'obj_bbox' in data:
+            inputs['obj_bbox'] = data['obj_bbox']
+        if 'det_bbox' in data:
+            inputs['det_bbox'] = data['det_bbox']
+        if 'messages' in data:
+            inputs['messages'] = data['messages']
+        if 'waypoints_state' in data:
+            inputs['waypoints_state'] = data['waypoints_state']
+        if 'waypoints_action' in data:
+            inputs['waypoints_action'] = data['waypoints_action']
+        if 'obj_keypoints' in data:
+            inputs['obj_keypoints'] = data['obj_keypoints']
+        if 'det_keypoints' in data:
+            inputs['det_keypoints'] = data['det_keypoints']
+        if 'frame_ratio' in data:
+            inputs['frame_ratio'] = data['frame_ratio']
+        if 'caption' in data:
+            inputs['caption'] = data['caption']
+        if 'reasoning' in data:
+            inputs['reasoning'] = data['reasoning']
+        if 'stage' in data:
+            inputs['stage'] = data['stage']
 
-        # # reasoning
-        # for key in ['keypoints', 'bboxes', 'finegrained_prompt_reasoning', 'subtask_reasoning', 'alternative_prompt', 'alternative_finegrained_prompt', \
-        #             'last_finegrained_prompt', 'last_finegrained_prompt_completion', 'next_finegrained_prompt', 'next_alternative_finegrained_prompt', \
-        #             'next_finegrained_prompt_reasoning', 'finegrained_percent', 'motion_vectors']:
-        #     if key in data:
-        #         inputs[key] = data[key]
+        inputs['state_copy'] = copy.copy(state) # use in action tokenizer
+        if 'actions' in inputs:
+            inputs['actions_copy'] = copy.copy(inputs['actions'])
+
+        # reasoning
+        for key in ['keypoints', 'bboxes', 'finegrained_prompt_reasoning', 'subtask_reasoning', 'alternative_prompt', 'alternative_finegrained_prompt', \
+                    'last_finegrained_prompt', 'last_finegrained_prompt_completion', 'next_finegrained_prompt', 'next_alternative_finegrained_prompt', \
+                    'next_finegrained_prompt_reasoning', 'finegrained_percent', 'motion_vectors']:
+            if key in data:
+                inputs[key] = data[key]
         
-        # return inputs
+        return inputs
 
 
 @dataclasses.dataclass(frozen=True)
@@ -306,12 +327,41 @@ class Unnormalize():
         return (x + 1.0) / 2.0 * (stats.q99 - stats.q01 + 1e-6) + stats.q01
 
 @dataclasses.dataclass(frozen=True)
+class ResizeImages():
+    height: int
+    width: int
+    def __call__(self, data):
+        data["images"] = {k: resize_with_pad(v, self.height, self.width) for k, v in data["images"].items()}
+        return data
+
+@dataclasses.dataclass(frozen=True)
 class InferenceDPInput():
     with_padding_torso: bool = False
     processor: Optional[AutoProcessor] = None
     double_hands_only: bool = False
     def __call__(self, data):
-        messages = data.pop("messages", None)
+        if "messages" in data:
+            messages = data.pop("messages", None)
+        else:
+            messages = [
+                {
+                    "role": "system",
+                    "content": [
+                        {"type": "text", "text": "Fake sys prompt."},
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image"},
+                        {"type": "image"},
+                        {"type": "image"},
+                        {"type": "text", "text": "This is a fake prompt."},
+                        {"type": "state"},
+                    ],
+                }
+            ]
+            print('No messages received, this should not be ignored if you are not warming up your model.')
         
         state = data["state"]
         discretized_state = np.digitize(state, bins=np.linspace(-1, 1, 256 + 1)[:-1]) - 1
@@ -324,6 +374,7 @@ class InferenceDPInput():
         text = self.processor.apply_chat_template(
             messages, toeknize = False, add_generation_prompt=True
         )
+        
         
         # replace state pad token with state string
         while constant.DEFAULT_STATE_TOKEN in text:
@@ -347,12 +398,12 @@ class InferenceDPInput():
                 1,
             )
         
-        # if (images_names := data.pop("images_names", None)) is None:
-        #     images_names = ["base_rgb", "left_wrist_rgb", "right_wrist_rgb"]
-        # images = [data["images"][image_name] for image_name in images_names]
+        if (images_names := data.pop("images_names", None)) is None:
+            images_names = ["base_rgb", "left_wrist_rgb", "right_wrist_rgb"]
+        images = [data["images"][image_name] for image_name in images_names]
         
-        images_names = ['cam_high', 'cam_left_wrist', 'cam_right_wrist']
-        images = [data[image_name] for image_name in images_names]
+        # images_names = ['cam_high', 'cam_left_wrist', 'cam_right_wrist']
+        # images = [data[image_name] for image_name in images_names]
         
         # inputs = self.processor(text=[text], images=images, padding=True, return_tensors="pt").to('cuda')
         
@@ -569,3 +620,47 @@ def make_bool_mask(dims: list) -> tuple[bool, ...]:
         else:
             result.extend([False] * (-dim))
     return tuple(result)
+
+def resize_with_pad(images: np.ndarray, height: int, width: int, method=Image.BILINEAR) -> np.ndarray:
+    """Replicates tf.image.resize_with_pad for multiple images using PIL. Resizes a batch of images to a target height.
+
+    Args:
+        images: A batch of images in [..., height, width, channel] format.
+        height: The target height of the image.
+        width: The target width of the image.
+        method: The interpolation method to use. Default is bilinear.
+
+    Returns:
+        The resized images in [..., height, width, channel].
+    """
+    # If the images are already the correct size, return them as is.
+    if images.shape[-3:-1] == (height, width):
+        return images
+
+    original_shape = images.shape
+
+    images = images.reshape(-1, *original_shape[-3:])
+    resized = np.stack([_resize_with_pad_pil(Image.fromarray(im), height, width, method=method) for im in images])
+    return resized.reshape(*original_shape[:-3], *resized.shape[-3:])
+
+def _resize_with_pad_pil(image: Image.Image, height: int, width: int, method: int) -> Image.Image:
+    """Replicates tf.image.resize_with_pad for one image using PIL. Resizes an image to a target height and
+    width without distortion by padding with zeros.
+
+    Unlike the jax version, note that PIL uses [width, height, channel] ordering instead of [batch, h, w, c].
+    """
+    cur_width, cur_height = image.size
+    if cur_width == width and cur_height == height:
+        return image  # No need to resize if the image is already the correct size.
+
+    ratio = max(cur_width / width, cur_height / height)
+    resized_height = int(cur_height / ratio)
+    resized_width = int(cur_width / ratio)
+    resized_image = image.resize((resized_width, resized_height), resample=method)
+
+    zero_image = Image.new(resized_image.mode, (width, height), 0)
+    pad_height = max(0, int((height - resized_height) / 2))
+    pad_width = max(0, int((width - resized_width) / 2))
+    zero_image.paste(resized_image, (pad_width, pad_height))
+    assert zero_image.size == (width, height)
+    return zero_image

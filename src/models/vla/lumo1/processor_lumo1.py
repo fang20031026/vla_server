@@ -43,7 +43,7 @@ from src.trainer.trainer import register_processor
 from src.utils.BaseProcessor import BaseProcessor
 
 from src.utils.lumo_utils import S1Inputs, S1Outputs, DeltaActionsSO3, AbsoluteActionsSO3, Normalize, \
-    Unnormalize, InferenceDPInput, InferenceDPOutput, make_bool_mask, deserialize_json
+    Unnormalize, ResizeImages, InferenceDPInput, InferenceDPOutput, make_bool_mask, deserialize_json
 
 
 class Qwen2_5_VLVideosProcessorKwargs(VideosKwargs, total=False):
@@ -95,8 +95,8 @@ class Lumo1Processor(ProcessorMixin, BaseProcessor):
         tokenizer=None,
         chat_template=None,
 
-        # key_mapping: dict[str, Any] = None,
-        # image_resolution: dict[str, tuple[int, int]] = None,
+        key_mapping: dict[str, Any] = None,
+        image_resolution: dict[str, tuple[int, int]] = (360, 640),
         # image_augmentation: dict[str, dict[str, Any]] = None,
         # action_valid_dim: dict[str, tuple[int, int]] = None,
         action_max_dim: int = 29,
@@ -104,7 +104,7 @@ class Lumo1Processor(ProcessorMixin, BaseProcessor):
         # action_delta_mask: Sequence[int] | None = None,
         # action_axis: Literal["self", "base", "torso"] = "self",
         # state_axis: Literal["base", "torso", "abstorso"] = "base",
-        normalization_mode: Literal["mean_std", "quantile", "none"] = "none",
+        normalization_mode: Literal["mean_std", "quantile", "none"] = "quantile",
         # normalization_per_timestep: bool = False,
         norm_stats_path: str | None = None,
         # normalization_base_path: str | None = None,
@@ -118,6 +118,9 @@ class Lumo1Processor(ProcessorMixin, BaseProcessor):
         ):
         self.image_token = "<|image_pad|>" if not hasattr(tokenizer, "image_token") else tokenizer.image_token
         self.video_token = "<|video_pad|>" if not hasattr(tokenizer, "video_token") else tokenizer.video_token
+
+        self.key_mapping = copy.deepcopy(key_mapping)
+        self.image_resolution = image_resolution
 
         self.action_max_dim = action_max_dim
         self.normalization_mode = normalization_mode
@@ -265,17 +268,20 @@ class Lumo1Processor(ProcessorMixin, BaseProcessor):
 
         normalize_transform_input = Normalize(norm_stats, normalization_mode=self.normalization_mode)
         unnormalize_transform_output = Unnormalize(norm_stats, normalization_mode=self.normalization_mode)
-
+        resize_images = ResizeImages(height=self.image_resolution[0], width=self.image_resolution[1])
+        
         model_transform_input = InferenceDPInput(
             with_padding_torso=self.with_padding_torso,
             processor=self,
             double_hands_only=self.double_hands_only
         )
         model_transform_output = InferenceDPOutput(processor=self)
+
         transforms_list_input = [
             data_transform_input,
             action_transform_input,
             normalize_transform_input,
+            resize_images,
             model_transform_input,
         ]
         transforms_list_output = [
@@ -295,18 +301,32 @@ class Lumo1Processor(ProcessorMixin, BaseProcessor):
         dataset_name: str,
     ) -> np.ndarray:
         """Restore model outputs to absolute action space and return numpy array."""
-        if isinstance(state, np.ndarray):
-            state = torch.from_numpy(state)
+        # if isinstance(state, np.ndarray):
+        #     state = torch.from_numpy(state)
 
         output = self.output_transforms({
             "actions": actions['actions'],
-            "state": state.float().cpu().numpy(),
+            "state": actions['state'],
             "input_ids": actions['input_ids'],
             "vlm_outputs": actions['vlm_outputs'],
             "label": actions.get('label', None)
         })
 
         return output["actions"]
+
+    def generate_mock_observation(self) -> dict[str, Any]:
+        """Generate mock observation that matches the pi0 model's input format."""
+        obs = {}
+        # import pdb; pdb.set_trace()
+        H, W = self.image_resolution
+        for _, img_name in self.key_mapping.get("images", []).items():
+            obs[img_name] = np.zeros((3, H, W), dtype=np.float32)
+
+        state_dim = self.action_max_dim
+
+        obs["state"] = np.zeros(state_dim, dtype=np.float32)
+        obs["prompt"] = "This is a fake prompt"
+        return obs
 
     @classmethod
     def from_pretrained(

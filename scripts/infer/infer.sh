@@ -1,13 +1,13 @@
 export CUDA_VISIBLE_DEVICES=0 
 export CUDA_HOME=/usr/local/cuda-12.4
 
-BASE_DIR=/kpfs-regular/xavier/code/checkpoints
-JOB_NAME=example_pi0
-MODEL_DIR=checkpoint-100
+BASE_DIR=/home/extra3/bys/tmp/ckpt
+JOB_NAME=pnp_pretrained_finetune_basketball_bz32_lr1e-5
+MODEL_DIR=checkpoint-10140
 DATASET_NAME=astribot
 CFG_BETA=1.5
-DENOISE_NUM_STEPS=10
-RTC_DELAY=3
+DENOISE_NUM_STEPS=5
+RTC_DELAY=0
 PORT=8000
 ATTN_IMPLEMENTATION=eager
 TORCH_DTYPE=bfloat16

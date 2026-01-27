@@ -79,6 +79,11 @@ pip install flash-attn --no-build-isolation
 如果源码编译失败，请根据 `install.sh` 的 "FlashAttention toolchain check" 输出，选择与 `Python/Torch/CUDA/CXX11 ABI` 匹配的 wheel：
 https://github.com/Dao-AILab/flash-attention/releases
 
+目前测试发现，`flash-attn` 2.7.4.post1可用：
+```bash
+wget https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1%2Bcu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
+pip install flash_attn-2.7.4.post1+cu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
+```
 ---
 
 ## 🚀 训练
