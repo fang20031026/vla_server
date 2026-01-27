@@ -15,6 +15,7 @@ _MODEL_IMPORTS = {
     # VLA (Vision-Language-Action) models
     "pi0": "src.models.vla.pi0",
     "pi05": "src.models.vla.pi05",
+    "lumo1": "src.models.vla.lumo1",
 }
 
 @lru_cache(maxsize=None)

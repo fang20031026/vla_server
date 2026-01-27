@@ -199,3 +199,37 @@ ENV_NCCL_DEBUG = "NCCL_DEBUG"
 ENV_PYTORCH_CUDA_ALLOC_CONF = "PYTORCH_CUDA_ALLOC_CONF"
 ENV_HF_HOME = "HF_HOME"
 ENV_TOKENIZERS_PARALLELISM = "TOKENIZERS_PARALLELISM"
+
+
+# ============================================================================
+# Lumo1 Specific Constants
+# ============================================================================
+
+IGNORE_INDEX = -100
+IMAGE_TOKEN_INDEX = 151655
+ACTION_TOKEN_START_INDEX = 151665
+ACTION_TOKEN_END_INDEX = 151666
+ACTION_TOKEN_INDEX = 151667
+VIDEO_TOKEN_INDEX = 151656
+
+DEFAULT_IMAGE_TOKEN = "<|image_pad|>"
+DEFAULT_STATE_TOKEN = "<|state_pad|>"
+DEFAULT_ACTION_TOKEN = "<|action_pad|>"
+DEFAULT_VIDEO_TOKEN = "<|video_pad|>"
+DEFAULT_BBOX_START_TOKEN = "<|box_start|>"
+DEFAULT_BBOX_END_TOKEN = "<|box_end|>"
+DEFAULT_BBOX_TOKEN = "<|box_pad|>"
+DEFAULT_OBJECT_START_TOKEN = "<|object_ref_start|>"
+DEFAULT_OBJECT_END_TOKEN = "<|object_ref_end|>"
+DEFAULT_WAYPOINT_TOKEN = "<|waypoint_pad|>"
+DEFAULT_WAYPOINT_START_TOKEN = "<|waypoint_start|>"
+DEFAULT_WAYPOINT_END_TOKEN = "<|waypoint_end|>"
+DEFAULT_KEYPOINT_TOKEN = "<|keypoint_pad|>"
+DEFAULT_KEYPOINT_START_TOKEN = "<|keypoint_start|>"
+DEFAULT_KEYPOINT_END_TOKEN = "<|keypoint_end|>"
+DEFAULT_CAPTION_START_TOKEN = "<|caption_start|>"
+DEFAULT_CAPTION_END_TOKEN = "<|caption_end|>"
+DEFAULT_THINK_START_TOKEN = "<|think_start|>"
+DEFAULT_THINK_END_TOKEN = "<|think_end|>"
+
+ACTION_PREDICT_SYSTEM_PROMPT = "You should control the robot by predicting special action tokens."
