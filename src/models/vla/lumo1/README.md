@@ -13,7 +13,7 @@ conda activate robot_learning
 ```bash
 pip install flash-attn --no-build-isolation
 ```
-直接安装可能编译出问题，建议直接下载wheel安装：
+直接安装可能编译出问题，建议下载wheel安装：
 ```bash
 wget https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1%2Bcu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
 pip install flash_attn-2.7.4.post1+cu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
