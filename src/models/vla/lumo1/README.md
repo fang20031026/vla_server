@@ -1,173 +1,42 @@
-# Pi0
+# Lumo1
+关于lumo1上机的描述暂且写在此处以供参考
 
-[English](#english) | [中文](#chinese)
+## Environment
+安装环境可以follow [README.md](../../../../README.md):
+```bash
+bash install.sh
+conda activate robot_learning
+```
+对于lumo来说，flash-attention-2必须安装，我移除了vlm侧的eager attention，所以不安会报错。
 
----
-
-<a id="english"></a>
-
-## English
-
-### Overview
-
-**Pi0** is a Vision-Language-Action (VLA) model with dual-tower architecture (PaliGemma + Gemma Expert). It processes visual observations and language instructions to generate robot actions using Flow Matching.
-
-- **Type**: VLA (Vision-Language-Action)
-- **Architecture**: PaliGemma (2048d, 18L) + Gemma Expert (1024d, 18L)
-- **Training**: Flow Matching with Euler ODE solver
-
-### Key Features
-
-- **Dual-Tower Architecture**: Prefix tower (PaliGemma) for vision/language, Suffix tower (Gemma Expert) for action prediction
-- **RTC Support**: Real-Time Chunking for conditioning on previously executed actions
-- **Image Padding Removal**: Configurable removal of padding tokens for efficiency
-- **Flexible Training**: Supports freezing vision encoder or training expert only
-
-### Configuration
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `chunk_size` | int | 32 | Action sequence length |
-| `max_action_dim` | int | 32 | Maximum action dimension |
-| `remove_image_padding` | list | [48, 208] | Image embedding slice range |
-| `training_time_rtc` | bool | False | Enable RTC during training |
-| `rtc_max_delay` | int | 5 | Maximum RTC delay steps |
-| `freeze_vision_encoder` | bool | False | Freeze vision encoder weights |
-
-### Quick Start
-
-**Training Config:**
-```yaml
-model_name_or_path: "/path/to/pi0_base"
-model_kwargs:
-  chunk_size: 32
-  max_action_dim: 32
-  remove_image_padding: [48, 208]
-  training_time_rtc: false
-
-processor_kwargs:
-  max_token_length: 200
-  normalization_mode: "quantile"
-  action_mode: "delta_so3"
-  key_mapping:
-    images:
-      - images_dict.head.rgb
-      - images_dict.left.rgb
-      - images_dict.right.rgb
-    state: cartesian_so3_dict.cartesian_pose_state
-    actions: cartesian_so3_dict.cartesian_pose_command
-    prompt: prompt
+安装flash-attention-2:
+```bash
+pip install flash-attn --no-build-isolation
+```
+直接安装可能编译出问题，建议直接下载wheel安装：
+```bash
+wget https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1%2Bcu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
+pip install flash_attn-2.7.4.post1+cu12torch2.7cxx11abiTRUE-cp311-cp311-linux_x86_64.whl
 ```
 
-**Inference:**
-```python
-from src.models import ensure_model_registered
-from transformers import AutoModel, AutoProcessor
-
-ensure_model_registered("pi0")
-model = AutoModel.from_pretrained("/path/to/checkpoint", trust_remote_code=True)
-processor = AutoProcessor.from_pretrained("/path/to/checkpoint", trust_remote_code=True)
-
-inputs = processor(
-    images=[head_img, left_img, right_img],
-    state=robot_state,
-    prompt="pick up the red cube"
-)
-actions = model.predict_actions(**inputs)
+## Server deployment
+```bash
+bash scripts/infer/infer.sh
 ```
+当你需要部署你的权重或新注册一个模型时，请注意以下几点：
+- norm_stats.json现在自动加载，需要放在`BASE_DIR/JOB_NAME`路径下
+- `preprocessor_config.json`，`chat_template.json`当前训练没有自动保存，所以在起模型之前需要手动复制到`BASE_DIR/JOB_NAME/MODEL_DIR`路径下
+- 需要修改`config.json`中的architecture和model_type为`Lumo1`,`lumo1`(或你手动修改后的模型名)。
+- 注意`preprocessor_config.json`中的processor_class需要修改为`Lumo1Processor`(或你手动修改后的processor类名)
+- 若需要新注册模型，不要忘记在`src/models/__init__.py`中的`_MODEL_IMPORTS`添加模型导入模型路径。
 
-### File Structure
+## 文件结构
 
 ```
-src/models/vla/pi0/
+src/models/vla/lumo1/
 ├── __init__.py
-├── configuration_pi0.py
-├── modeling_pi0.py
-├── processor_pi0.py
-└── README.md
-```
-
----
-
-<a id="chinese"></a>
-
-## 中文
-
-### 概述
-
-**Pi0** 是一个双塔架构的视觉-语言-动作 (VLA) 模型（PaliGemma + Gemma Expert）。它处理视觉观测和语言指令，通过 Flow Matching 生成机器人动作。
-
-- **类型**：VLA (Vision-Language-Action)
-- **架构**：PaliGemma (2048d, 18L) + Gemma Expert (1024d, 18L)
-- **训练方法**：Flow Matching + Euler ODE 求解器
-
-### 核心特性
-
-- **双塔架构**：前缀塔 (PaliGemma) 处理视觉/语言，后缀塔 (Gemma Expert) 预测动作
-- **RTC 支持**：实时分块，可基于已执行动作进行条件生成
-- **图像填充移除**：可配置移除填充 token 以提高效率
-- **灵活训练**：支持冻结视觉编码器或仅训练专家模块
-
-### 配置参数
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `chunk_size` | int | 32 | 动作序列长度 |
-| `max_action_dim` | int | 32 | 最大动作维度 |
-| `remove_image_padding` | list | [48, 208] | 图像嵌入切片范围 |
-| `training_time_rtc` | bool | False | 训练时启用 RTC |
-| `rtc_max_delay` | int | 5 | RTC 最大延迟步数 |
-| `freeze_vision_encoder` | bool | False | 冻结视觉编码器 |
-
-### 快速开始
-
-**训练配置：**
-```yaml
-model_name_or_path: "/path/to/pi0_base"
-model_kwargs:
-  chunk_size: 32
-  max_action_dim: 32
-  remove_image_padding: [48, 208]
-  training_time_rtc: false
-
-processor_kwargs:
-  max_token_length: 200
-  normalization_mode: "quantile"
-  action_mode: "delta_so3"
-  key_mapping:
-    images:
-      - images_dict.head.rgb
-      - images_dict.left.rgb
-      - images_dict.right.rgb
-    state: cartesian_so3_dict.cartesian_pose_state
-    actions: cartesian_so3_dict.cartesian_pose_command
-    prompt: prompt
-```
-
-**推理：**
-```python
-from src.models import ensure_model_registered
-from transformers import AutoModel, AutoProcessor
-
-ensure_model_registered("pi0")
-model = AutoModel.from_pretrained("/path/to/checkpoint", trust_remote_code=True)
-processor = AutoProcessor.from_pretrained("/path/to/checkpoint", trust_remote_code=True)
-
-inputs = processor(
-    images=[head_img, left_img, right_img],
-    state=robot_state,
-    prompt="拿起红色方块"
-)
-actions = model.predict_actions(**inputs)
-```
-
-### 文件结构
-
-```
-src/models/vla/pi0/
-├── __init__.py
-├── configuration_pi0.py
-├── modeling_pi0.py
-├── processor_pi0.py
+├── configuration_lumo1.py
+├── modeling_lumo1.py
+├── processor_lumo1.py
 └── README.md
 ```

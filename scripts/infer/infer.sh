@@ -18,7 +18,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-CHECKPOINT_DIR="${BASE_DIR}/${JOB_NAME}/${MODEL_DIR}"
+CHECKPOINT_DIR="${BASE_DIR}/${JOB_NAME}/${MODEL_DIR}" # BASE_DIR, JOB_NAME, MODEL_DIR 拼起来是模型的路径
 echo $CHECKPOINT_DIR
 
 cd "$REPO_ROOT"
