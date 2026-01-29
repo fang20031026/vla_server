@@ -6,6 +6,7 @@
 ```bash
 bash install.sh
 conda activate robot_learning
+pip install flax # install.sh没安，要手动安装一下
 ```
 对于lumo来说，flash-attention-2必须安装，我移除了vlm侧的eager attention，所以不安会报错。
 
