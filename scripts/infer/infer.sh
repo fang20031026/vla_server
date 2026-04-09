@@ -1,29 +1,46 @@
-export CUDA_VISIBLE_DEVICES=0 
-export CUDA_HOME=/usr/local/cuda-12.4
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
-BASE_DIR=/home/extra3/bys/tmp/ckpt
-JOB_NAME=pnp_pretrained_finetune_basketball_bz32_lr1e-5
-MODEL_DIR=checkpoint-10140
-DATASET_NAME=astribot
-CFG_BETA=1.5
-DENOISE_NUM_STEPS=5
-RTC_DELAY=0
-PORT=8000
-ATTN_IMPLEMENTATION=eager
-TORCH_DTYPE=bfloat16
-SERVER_TYPE=sync # async
+BASE_DIR=/home/baifuhuang
+JOB_NAME=baifu_workspace
+MODEL_DIR=checkpoint-20000
+DATASET_NAME="${DATASET_NAME:-astribot}"
+CFG_BETA="${CFG_BETA:-1.5}"
+DENOISE_NUM_STEPS="${DENOISE_NUM_STEPS:-5}"
+RTC_DELAY="${RTC_DELAY:-0}"
+PORT="${PORT:-8000}"
+ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
+TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
+SERVER_TYPE="${SERVER_TYPE:-sync}" # async
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
 
-CHECKPOINT_DIR="${BASE_DIR}/${JOB_NAME}/${MODEL_DIR}" # BASE_DIR, JOB_NAME, MODEL_DIR 拼起来是模型的路径
+# CHECKPOINT_DIR="${BASE_DIR}/${JOB_NAME}/${MODEL_DIR}" # 
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/tea_bag_0228_pi05_20260228_1207/checkpoint-50000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/touching_soft_objcet_pi05_20260228_1115/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_coffee_1_0228_pi05_20260228_1838/checkpoint-100000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_coffee_pi05_20260225_1718/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/hitting_ball_into_go_pi05_20260303_1035/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/press_three_buttons_pi05_20260304_1734/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/my_train_pi05_new/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/my_train_pi05/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/my_train_rot_pi05/checkpoint-20000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/my_train_rot_pi05/checkpoint-3000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/powm_rot_mask/checkpoint-3000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/powm_rot_mask/checkpoint-2000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/shirt_folding_0304_1_pi05_20260304_1046/checkpoint-50000"
+# CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/fold_clothes_pi05_20260306_1124/checkpoint-100000"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/powm_rot_mask/checkpoint-20000}"
+
+# BASE_DIR, JOB_NAME, MODEL_DIR 拼起来是模型的路径
 echo $CHECKPOINT_DIR
 
 cd "$REPO_ROOT"
 
-python src/serving/serve_policy.py \
+PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" python src/serving/serve_policy.py \
     --checkpoint=${CHECKPOINT_DIR} \
     --attn_implementation="${ATTN_IMPLEMENTATION}" \
     --port=${PORT} \

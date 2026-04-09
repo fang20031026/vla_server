@@ -6,7 +6,7 @@
 #
 
 # BEGIN AUTO-UPDATED DEFAULTS
-CONDA_BASE_DEFAULT="/home/extra/bys/miniconda3"
+CONDA_BASE_DEFAULT="/home/baifuhuang/miniconda3"
 CONDA_ENV_DEFAULT="robot_learning"
 # END AUTO-UPDATED DEFAULTS
 

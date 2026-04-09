@@ -25,15 +25,18 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
     def __init__(
         self,
         key_mapping: dict[str, Any],
-        image_resolution: dict[str, tuple[int, int]],
-        image_augmentation: dict[str, dict[str, Any]],
-        action_valid_dim: dict[str, tuple[int, int]],
+        image_resolution: dict[str, tuple[int, int]] | None = None,
+        image_augmentation: dict[str, dict[str, Any]] | None = None,
+        action_valid_dim: dict[str, tuple[int, int]] | None = None,
         action_max_dim: int = 32,
         action_mode: Literal["delta_so3", "delta_joints", "absolute"] = "delta_so3",
         action_delta_mask: Sequence[int] | None = None,
         action_axis: Literal["self", "base", "torso"] = "self",
-        state_axis: Literal["base", "torso", "abstorso"] = "base",
-        normalization_mode: Literal["mean_std", "quantile", "none"] = "none",
+        # state_axis: Literal["base", "torso", "abstorso"] = "base",
+        ##############################################################################
+        state_axis: Literal["base", "torso", "self", "abstorso"] = "base",
+        ##############################################################################
+        normalization_mode: Literal["mean_std", "quantile", "none"] | dict[str, str] = "none",
         normalization_per_timestep: bool = False,
         normalization_base_path: str | None = None,
         normalization_stats_share: bool = True,
@@ -43,12 +46,89 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         phase: Literal["train", "eval"] = "train",
         **kwargs: Any,
     ) -> None:
+        image_transforms = kwargs.pop("image_transforms", None)
+        action_space = kwargs.pop("action_space", None)
+        ##############################################################################
+        
+        state_source_config = None
+        action_source_config = None
+        target_config = None
+        resolved_max_dim = None
+
+        if isinstance(action_space, dict):
+            state_source_config, action_source_config, target_config, resolved_max_dim = self.resolve_action_space(action_space)
+
+        if resolved_max_dim is not None:
+            action_max_dim = resolved_max_dim
+
+        # 兼容旧配置：如果没给 action_space，继续用 action_valid_dim 兜底
+        if action_valid_dim is None and target_config is not None:
+            action_valid_dim = {k: tuple(v) for k, v in target_config.items()}
+        ##############################################################################
+
+        if image_resolution is None:
+            image_keys = list((key_mapping or {}).get("images", {}).keys())
+            if isinstance(image_transforms, dict):
+                image_keys = list(image_transforms.keys()) or image_keys
+            image_resolution = {k: (224, 224) for k in image_keys}
+
+        if image_augmentation is None:
+            image_augmentation = {}
+
+        if action_valid_dim is None and isinstance(action_space, dict):
+            legacy_target = action_space.get("target", {})
+            if isinstance(legacy_target, dict):
+                action_valid_dim = {
+                    k: tuple(v) for k, v in legacy_target.items()
+                    if isinstance(v, (list, tuple)) and len(v) == 2
+                }
+
+        if action_valid_dim is None:
+            raise TypeError(
+                "Pi05Processor requires `action_valid_dim`. "
+                "Legacy configs can provide it via `action_space.target`."
+            )
+
+        if action_delta_mask is None and isinstance(action_space, dict):
+            mask_parts: list[tuple[int, int, bool]] = []
+            source_cfg = action_space.get("action_source") or action_space.get("state_source")
+            if isinstance(source_cfg, dict):
+                for part_cfg in source_cfg.values():
+                    if not isinstance(part_cfg, dict):
+                        continue
+                    dim = part_cfg.get("dim")
+                    if not isinstance(dim, (list, tuple)) or len(dim) != 2:
+                        continue
+                    start, end = int(dim[0]), int(dim[1])
+                    if end <= start:
+                        continue
+                    mask_parts.append((start, end, bool(part_cfg.get("delta", True))))
+
+            if mask_parts:
+                mask_parts.sort(key=lambda x: x[0])
+                action_delta_mask = [
+                    (end - start) if is_delta else -(end - start)
+                    for start, end, is_delta in mask_parts
+                ]
+
+        if isinstance(normalization_mode, dict):
+            normalization_mode = (
+                normalization_mode.get("actions")
+                or normalization_mode.get("state")
+                or "none"
+            )
+
         self.phase = phase
         self.key_mapping = copy.deepcopy(key_mapping)
         self.image_resolution = copy.deepcopy(image_resolution)
         self.image_augmentation = copy.deepcopy(image_augmentation)
         self.action_valid_dim = copy.deepcopy(action_valid_dim)
         self.action_max_dim = action_max_dim
+        ##############################################################################
+        self.state_source_config = copy.deepcopy(state_source_config) if state_source_config is not None else None
+        self.action_source_config = copy.deepcopy(action_source_config) if action_source_config is not None else None
+        self.target_config = copy.deepcopy(target_config) if target_config is not None else None
+        ##############################################################################
         self.action_mode = action_mode
         self.action_delta_mask = tuple(action_delta_mask) if action_delta_mask else None
         self.state_axis = state_axis
@@ -77,6 +157,44 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
         """Return True if processor is in training phase."""
         return self.phase == "train"
 
+    ##############################################################################
+    @staticmethod
+    def resolve_action_space(
+        action_space: dict[str, Any],
+    ) -> tuple[
+        dict[str, Any] | None,
+        dict[str, Any] | None,
+        dict[str, tuple[int, int]] | None,
+        int | None,
+    ]:
+        """Normalize action_space config into the pieces used by the processor."""
+        if not isinstance(action_space, dict):
+            return None, None, None, None
+
+        state_source = action_space.get("state_source")
+        action_source = action_space.get("action_source")
+        target = action_space.get("target")
+        max_dim = action_space.get("max_dim")
+
+        normalized_target = None
+        if isinstance(target, dict):
+            normalized_target = {}
+            for key, value in target.items():
+                if not isinstance(value, (list, tuple)) or len(value) != 2:
+                    raise ValueError(f"Invalid target range for '{key}': {value}")
+                start, end = int(value[0]), int(value[1])
+                normalized_target[key] = (start, end)
+
+        resolved_max_dim = int(max_dim) if max_dim is not None else None
+
+        return (
+            copy.deepcopy(state_source) if isinstance(state_source, dict) else None,
+            copy.deepcopy(action_source) if isinstance(action_source, dict) else None,
+            normalized_target,
+            resolved_max_dim,
+        )
+    ##############################################################################
+
     @property
     def init_config(self) -> dict[str, Any]:
         """Return a JSON-serializable snapshot of the processor initialization config."""
@@ -86,6 +204,18 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             "image_augmentation": self.image_augmentation,
             "action_valid_dim": self.action_valid_dim,
             "action_max_dim": self.action_max_dim,
+            ##############################################################################
+            "action_space": (
+                {
+                    "state_source": self.state_source_config,
+                    "action_source": self.action_source_config,
+                    "target": self.target_config,
+                    "max_dim": self.action_max_dim,
+                }
+                if self.state_source_config is not None and self.action_source_config is not None and self.target_config is not None
+                else None
+            ),
+            ##############################################################################
             "action_mode": self.action_mode,
             "action_delta_mask": list(self.action_delta_mask) if self.action_delta_mask else None,
             "state_axis": self.state_axis,
@@ -198,16 +328,26 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             action_max_dim=self.action_max_dim,
         )
 
-        action_mode_transform = self.create_action_transform(
-            mode="apply",
-            state_key=state_key,
-            actions_key=actions_key if self.is_train else None,
-            action_mode=self.action_mode,
-            action_delta_mask=self.action_delta_mask,
-            state_axis=self.state_axis,
-            action_axis=self.action_axis,
-            action_valid_dim=self.action_valid_dim,
-        )
+        if self.state_source_config is not None and self.action_source_config is not None:
+            action_mode_transform = self.create_action_transform(
+                mode="apply",
+                state_key=state_key,
+                actions_key=actions_key if self.is_train else None,
+                state_source_config=self.state_source_config,
+                action_source_config=self.action_source_config,
+                target_config=self.target_config,
+            )
+        else:
+            action_mode_transform = self.create_action_transform(
+                mode="apply",
+                state_key=state_key,
+                actions_key=actions_key if self.is_train else None,
+                action_mode=self.action_mode,
+                action_delta_mask=self.action_delta_mask,
+                state_axis=self.state_axis,
+                action_axis=self.action_axis,
+                action_valid_dim=self.action_valid_dim,
+            )
 
         norm_field_mapping: dict[str, str] = {"state": state_key}
         if self.is_train and actions_key:
@@ -245,16 +385,26 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             mode=self.normalization_mode,
         )
 
-        restore_transform = self.create_action_transform(
-            mode="restore",
-            state_key="state",
-            actions_key="actions",
-            action_mode=self.action_mode,
-            action_delta_mask=self.action_delta_mask,
-            state_axis=self.state_axis,
-            action_axis=self.action_axis,
-            action_valid_dim=self.action_valid_dim,
-        )
+        if self.state_source_config is not None and self.action_source_config is not None:
+            restore_transform = self.create_action_transform(
+                mode="restore",
+                state_key="state",
+                actions_key="actions",
+                state_source_config=self.state_source_config,
+                action_source_config=self.action_source_config,
+                target_config=self.target_config,
+            )
+        else:
+            restore_transform = self.create_action_transform(
+                mode="restore",
+                state_key="state",
+                actions_key="actions",
+                action_mode=self.action_mode,
+                action_delta_mask=self.action_delta_mask,
+                state_axis=self.state_axis,
+                action_axis=self.action_axis,
+                action_valid_dim=self.action_valid_dim,
+            )
 
         remove_padding_transform = self.create_remove_padding_transform(
             field_keys=["actions"],
@@ -287,16 +437,26 @@ class Pi05Processor(ProcessorMixin, BaseProcessor):
             action_max_dim=self.action_max_dim,
         )
 
-        action_mode_transform = self.create_action_transform(
-            mode="apply",
-            state_key=state_key,
-            actions_key=actions_key,
-            action_mode=self.action_mode,
-            action_delta_mask=self.action_delta_mask,
-            state_axis=self.state_axis,
-            action_axis=self.action_axis,
-            action_valid_dim=self.action_valid_dim,
-        )
+        if self.state_source_config is not None and self.action_source_config is not None:
+            action_mode_transform = self.create_action_transform(
+                mode="apply",
+                state_key=state_key,
+                actions_key=actions_key,
+                state_source_config=self.state_source_config,
+                action_source_config=self.action_source_config,
+                target_config=self.target_config,
+            )
+        else:
+            action_mode_transform = self.create_action_transform(
+                mode="apply",
+                state_key=state_key,
+                actions_key=actions_key,
+                action_mode=self.action_mode,
+                action_delta_mask=self.action_delta_mask,
+                state_axis=self.state_axis,
+                action_axis=self.action_axis,
+                action_valid_dim=self.action_valid_dim,
+            )
 
         normalize_transform = self.create_normalize_transform(
             field_mapping={"actions": actions_key},

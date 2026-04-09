@@ -4,9 +4,9 @@ from transformers import PretrainedConfig
 
 class GemmaConfig(PretrainedConfig):
     """Configuration for Pi05 PaliGemma and action expert."""
-    
+
     model_type = "pi05_paligemma"
-    
+
     def __init__(
         self,
         width: int = 2048,
@@ -17,6 +17,26 @@ class GemmaConfig(PretrainedConfig):
         head_dim: int = 256,
         attn_implementation: str = "eager",
         **kwargs):
+        # Handle backward compatibility: hidden_size -> width
+        if "hidden_size" in kwargs and width == 2048:  # width is default value
+            width = kwargs.pop("hidden_size")
+
+        # Handle backward compatibility: num_hidden_layers -> depth
+        if "num_hidden_layers" in kwargs and depth == 18:  # depth is default value
+            depth = kwargs.pop("num_hidden_layers")
+
+        # Handle backward compatibility: intermediate_size -> mlp_dim
+        if "intermediate_size" in kwargs and mlp_dim == 16_384:  # mlp_dim is default value
+            mlp_dim = kwargs.pop("intermediate_size")
+
+        # Handle backward compatibility: num_attention_heads -> num_heads
+        if "num_attention_heads" in kwargs and num_heads == 8:  # num_heads is default value
+            num_heads = kwargs.pop("num_attention_heads")
+
+        # Handle backward compatibility: num_key_value_heads -> num_kv_heads
+        if "num_key_value_heads" in kwargs and num_kv_heads == 1:  # num_kv_heads is default value
+            num_kv_heads = kwargs.pop("num_key_value_heads")
+
         self.width = width
         self.depth = depth
         self.mlp_dim = mlp_dim

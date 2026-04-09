@@ -3,12 +3,18 @@ import logging
 import pathlib
 from dataclasses import dataclass
 from typing import Any, Callable, Literal, Sequence
+##############################################################################
+# from src.utils.state_action_transform import StateActionTransform
+##############################################################################
 
 import numpy as np
 import torch
 from torchvision.transforms import v2 as T
 
 from src.utils import normalize as _normalize
+##############################################################################
+from src.utils.state_action_transform import StateActionTransform as SegmentStateActionTransform
+##############################################################################
 
 NormStats = _normalize.NormStats
 StatsBundle = dict[str, NormStats]
@@ -28,28 +34,24 @@ class _MaskSegment:
     def slice(self) -> slice:
         return slice(self.start, self.stop)
 
-
 @dataclass(frozen=True)
 class _MaskInfo:
     bool_mask: np.ndarray
     segments: tuple[_MaskSegment, ...]
     total_dims: int
 
-
 class StateActionTransform:
-    """Helper that applies configurable action/state transforms in-place.
+    """Legacy action/state transform (mask-based, axis-based).
 
-    This class handles:
-    - Coordinate frame conversion (base, torso, abstorso)
+    This transform is used by older checkpoints that do not provide `action_space`
+    with per-segment `frame_ref` configs.
+
+    It supports:
+    - Coordinate frame conversion (base/torso/abstorso)
     - Delta vs absolute action conversion
     - SO3 pose transformations
-
-    Input shapes:
-        state: (D,) where D is the state dimension
-        actions: (T, D) where T is the action horizon
     """
 
-    # Constants for pose dimensions
     TRANSLATION_DIM = 3
     ROTATION_SO3_DIM = 6
     POSE_DIM = 9
@@ -60,7 +62,7 @@ class StateActionTransform:
         mode: Literal["delta_joints", "delta_so3", "absolute"],
         mask: tuple[int, ...] | None,
         *,
-        state_axis: Literal["base", "torso", "abstorso"] = "base",
+        state_axis: Literal["base", "torso", "self", "abstorso"] = "base",
         action_axis: Literal["self", "base", "torso"] = "self",
         action_valid_dim: dict[str, tuple[int, int]] | None = None,
     ) -> None:
@@ -72,15 +74,12 @@ class StateActionTransform:
         self._state_ref_slice = self._get_reference_slice(state_axis)
         self._action_ref_slice = self._get_reference_slice(action_axis)
 
-        # Pre-create identity pose template
         self._identity_pose_template = torch.zeros(self.POSE_DIM)
         self._identity_pose_template[list(self.IDENTITY_INDICES)] = 1.0
 
-        # Initialize mask info (only needed for non-absolute modes)
-        self._mask_info = self._prepare_mask_info(mask) if mode != "absolute" and mask else None
+        self._mask_info = self._prepare_mask_info(mask) if mask else None
 
     def _prepare_mask_info(self, mask: tuple[int, ...]) -> _MaskInfo:
-        """Build mask info from dimension specification."""
         bool_list = []
         segments = []
         start = 0
@@ -99,7 +98,6 @@ class StateActionTransform:
         )
 
     def _get_reference_slice(self, axis: str) -> slice | None:
-        """Extract reference slice from action_valid_dim based on axis."""
         if axis in ("base", "self"):
             return None
 
@@ -112,14 +110,12 @@ class StateActionTransform:
         return slice(*self._action_valid_dim[ref_key])
 
     def _create_reference_pose(self, state: torch.Tensor, ref_slice: slice | None) -> torch.Tensor:
-        """Create reference pose from state or identity template."""
         if ref_slice is not None:
             return state[ref_slice].clone()
         return self._identity_pose_template.to(state.device, state.dtype).clone()
 
     @staticmethod
     def _broadcast_to_target(reference: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        """Broadcast reference tensor to match target tensor shape."""
         while reference.ndim < target.ndim:
             reference = reference.unsqueeze(-2)
         if reference.shape != target.shape:
@@ -131,12 +127,13 @@ class StateActionTransform:
         state: torch.Tensor,
         actions: torch.Tensor | None,
     ) -> None:
-        """Apply coordinate frame conversion and optional delta conversion in-place."""
+        if self._mask_info is None:
+            return
+
         need_ref_poses = self.mode in ("delta_so3", "absolute")
         state_ref_pose = self._create_reference_pose(state, self._state_ref_slice) if need_ref_poses else None
         action_ref_pose = self._create_reference_pose(state, self._action_ref_slice) if need_ref_poses else None
 
-        # For absolute mode, skip if all axes are identity
         if self.mode == "absolute":
             if self._state_ref_slice is None and (actions is None or self._action_ref_slice is None):
                 return
@@ -148,7 +145,6 @@ class StateActionTransform:
             seg_slice = segment.slice
             state_segment = state[..., seg_slice]
 
-            # Handle SO3 pose segments (only for delta_so3 and absolute modes)
             if segment.length == self.POSE_DIM and self.mode in ("delta_so3", "absolute"):
                 if self.mode == "delta_so3" and actions is not None:
                     ref_pose = state_segment if self.action_axis == "self" else action_ref_pose
@@ -162,7 +158,6 @@ class StateActionTransform:
                         actions[..., seg_slice] = self._transform_to_frame(
                             actions[..., seg_slice], action_ref_pose
                         )
-            # Handle joint segments (for delta_joints mode)
             elif self.mode == "delta_joints" and actions is not None:
                 reference = self._broadcast_to_target(state_segment, actions[..., seg_slice])
                 actions[..., seg_slice] = actions[..., seg_slice] - reference
@@ -176,18 +171,15 @@ class StateActionTransform:
         action_poses: torch.Tensor,
         ref_pose: torch.Tensor,
     ) -> torch.Tensor:
-        """Compute SO3 delta transformation from state to actions in reference frame."""
         state_trans = state_pose[:self.TRANSLATION_DIM]
         state_rot = self._so3_to_matrix(state_pose[self.TRANSLATION_DIM:])
         action_trans = action_poses[:, :self.TRANSLATION_DIM]
         action_rot = self._so3_to_matrix(action_poses[:, self.TRANSLATION_DIM:])
         ref_rot = self._so3_to_matrix(ref_pose[self.TRANSLATION_DIM:])
 
-        # Compute relative transformation in world frame
         delta_rot = action_rot @ state_rot.T
         delta_trans = action_trans - state_trans
 
-        # Transform to reference frame
         ref_rot_inv = ref_rot.T
         delta_rot = ref_rot_inv @ delta_rot @ ref_rot
         delta_trans = (ref_rot_inv @ delta_trans.T).T
@@ -199,7 +191,6 @@ class StateActionTransform:
         pose: torch.Tensor,
         frame_pose: torch.Tensor,
     ) -> torch.Tensor:
-        """Transform pose to reference frame coordinate system."""
         pose_trans = pose[:self.TRANSLATION_DIM]
         pose_rot = self._so3_to_matrix(pose[self.TRANSLATION_DIM:])
         frame_trans = frame_pose[:self.TRANSLATION_DIM]
@@ -216,7 +207,6 @@ class StateActionTransform:
         state: torch.Tensor,
         delta_actions: torch.Tensor | None,
     ) -> torch.Tensor | None:
-        """Restore absolute actions from delta actions (inverse of apply_transforms)."""
         if self.mode == "absolute" or delta_actions is None or self._mask_info is None:
             return delta_actions
 
@@ -252,14 +242,12 @@ class StateActionTransform:
         delta_poses: torch.Tensor,
         ref_pose: torch.Tensor,
     ) -> torch.Tensor:
-        """Restore absolute SO3 poses from delta in reference frame."""
         state_trans = state_pose[:self.TRANSLATION_DIM]
         delta_trans = delta_poses[:, :self.TRANSLATION_DIM]
         state_rot = self._so3_to_matrix(state_pose[self.TRANSLATION_DIM:])
         delta_rot = self._so3_to_matrix(delta_poses[:, self.TRANSLATION_DIM:])
         ref_rot = self._so3_to_matrix(ref_pose[self.TRANSLATION_DIM:])
 
-        # Transform delta rotation from reference frame to world frame
         delta_rot_world = torch.einsum(
             "ij,bjk,kl->bil", ref_rot, delta_rot, ref_rot.T
         )
@@ -270,12 +258,10 @@ class StateActionTransform:
 
     @staticmethod
     def _so3_to_matrix(so3: torch.Tensor) -> torch.Tensor:
-        """Convert SO3 6D representation to 3x3 rotation matrix via Gram-Schmidt."""
         eps = 1e-8
         r1 = so3[..., :3]
         r2 = so3[..., 3:6]
 
-        # Gram-Schmidt orthonormalization
         r1_norm = torch.linalg.norm(r1, dim=-1, keepdim=True)
         v1 = r1 / torch.clamp(r1_norm, min=eps)
 
@@ -291,9 +277,7 @@ class StateActionTransform:
 
     @staticmethod
     def _matrix_to_so3(matrix: torch.Tensor) -> torch.Tensor:
-        """Convert 3x3 rotation matrix to SO3 6D representation."""
         return matrix[..., :2, :].reshape(*matrix.shape[:-2], StateActionTransform.ROTATION_SO3_DIM)
-
 
 class BaseProcessor:
     def __init__(self, **kwargs):
@@ -454,7 +438,6 @@ class BaseProcessor:
         actions_batch = np.stack([inst[actions_key] for inst in instances], axis=0).astype(np.float32, copy=False)
         episode_length_batch = np.stack([inst["episode_length"] for inst in instances], axis=0).astype(np.float32, copy=False)
         return state_batch, actions_batch, episode_length_batch[..., None]
-
 
     # ========== Per-Sample Transform Composition Framework ==========
     def build_input_transforms(self) -> Callable | None:
@@ -658,16 +641,32 @@ class BaseProcessor:
         return select_and_pad_transform
 
     @staticmethod
+    # def create_action_transform(
+    #     mode: Literal["apply", "restore"],
+    #     state_key: str,
+    #     actions_key: str | None,
+    #     action_mode: Literal["delta_so3", "delta_joints", "absolute"],
+    #     action_delta_mask: tuple[int, ...] | None,
+    #     state_axis: Literal["base", "torso", "abstorso"],
+    #     action_axis: Literal["self", "base", "torso"],
+    #     action_valid_dim: dict[str, tuple[int, int]] | None = None,
+    # ) -> Callable:
+    ##############################################################################    
     def create_action_transform(
         mode: Literal["apply", "restore"],
         state_key: str,
         actions_key: str | None,
-        action_mode: Literal["delta_so3", "delta_joints", "absolute"],
-        action_delta_mask: tuple[int, ...] | None,
-        state_axis: Literal["base", "torso", "abstorso"],
-        action_axis: Literal["self", "base", "torso"],
+        *,
+        action_mode: Literal["delta_so3", "delta_joints", "absolute"] | None = None,
+        action_delta_mask: tuple[int, ...] | None = None,
+        state_axis: Literal["base", "torso", "self", "abstorso"] = "base",
+        action_axis: Literal["self", "base", "torso"] = "self",
         action_valid_dim: dict[str, tuple[int, int]] | None = None,
+        state_source_config: dict[str, dict] | None = None,
+        action_source_config: dict[str, dict] | None = None,
+        target_config: dict[str, tuple[int, int]] | None = None,
     ) -> Callable:
+    ##############################################################################
         """Create a transform that applies action mode transformation or restores actions.
 
         Args:
@@ -680,13 +679,25 @@ class BaseProcessor:
             action_axis: Action axis reference frame (self, base, or torso)
             action_valid_dim: Dictionary mapping body part names to (start, end) indices
         """
-        action_transform = StateActionTransform(
-            action_mode,
-            action_delta_mask,
-            state_axis=state_axis,
-            action_axis=action_axis,
-            action_valid_dim=action_valid_dim,
-        )
+        if state_source_config is not None and action_source_config is not None:
+            action_transform = SegmentStateActionTransform(
+                state_source_config,
+                action_source_config,
+            )
+        else:
+            if action_mode is None:
+                raise TypeError(
+                    "create_action_transform requires either frame-ref configs "
+                    "(`state_source_config` + `action_source_config`) or legacy configs "
+                    "(`action_mode` + `action_delta_mask` + axes)."
+                )
+            action_transform = StateActionTransform(
+                action_mode,
+                action_delta_mask,
+                state_axis=state_axis,
+                action_axis=action_axis,
+                action_valid_dim=action_valid_dim,
+            )
 
         def action_transform_fn(sample: dict[str, Any]) -> dict[str, Any]:
             state = sample.get(state_key)
@@ -713,7 +724,6 @@ class BaseProcessor:
             return sample
 
         return action_transform_fn
-
 
     def _get_stats_bundle(
         self,

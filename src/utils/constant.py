@@ -41,7 +41,6 @@ DATASET_NAME_KEY = "dataset_name"
 VALUE_KEY = "value"
 ADVANTAGE_KEY = "advantage"
 
-
 # ============================================================================
 # Model Configuration Keys
 # ============================================================================
@@ -60,11 +59,18 @@ ATTN_FLASH_2 = "flash_attention_2"
 ACTION_MODE_DELTA_SO3 = "delta_so3"
 ACTION_MODE_ABSOLUTE = "absolute"
 
+##############################################################################
+# Pose representation dimensions
+TRANSLATION_DIM = 3
+ROTATION_SO3_DIM = 6
+POSE_DIM = TRANSLATION_DIM + ROTATION_SO3_DIM
+IDENTITY_INDICES = (3, 7)
+##############################################################################
+
 # Normalization modes
 NORM_MODE_MEAN_STD = "mean_std"
 NORM_MODE_QUANTILE = "quantile"
 NORM_MODE_NONE = "none"
-
 
 # ============================================================================
 # LeRobot Dataset Versions
@@ -72,7 +78,6 @@ NORM_MODE_NONE = "none"
 
 LEROBOT_VERSION_V16 = "v16"
 LEROBOT_VERSION_V20 = "v20"
-
 
 # ============================================================================
 # File and Directory Names
@@ -98,7 +103,6 @@ PER_REPO_ADVANTAGE_STATS_JSON = "per_repo_advantage_statistics.json"
 CONFIG_JSON = "config.json"
 EXTRA_ARGS_DIR = "extra_args"
 PROCESSOR_CONFIG_JSON = "processor_config.json"
-
 
 # ============================================================================
 # Default Hyperparameters
@@ -126,7 +130,6 @@ DEFAULT_VIDEO_FPS = 30
 DEFAULT_IMAGE_RESOLUTION = 224
 DEFAULT_VIDEO_BACKEND = "pyav"
 
-
 # ============================================================================
 # Camera Names
 # ============================================================================
@@ -147,7 +150,6 @@ ALL_CAMERAS = [
     CAMERA_FRONT,
 ]
 
-
 # ============================================================================
 # Special Token IDs
 # ============================================================================
@@ -162,7 +164,6 @@ UNK_TOKEN_ID = 3
 ADVANTAGE_TOKEN = "<advantage>"
 VALUE_TOKEN = "<value>"
 
-
 # ============================================================================
 # Training Phases
 # ============================================================================
@@ -170,7 +171,6 @@ VALUE_TOKEN = "<value>"
 PHASE_TRAIN = "train"
 PHASE_EVAL = "eval"
 PHASE_TEST = "test"
-
 
 # ============================================================================
 # Logging and Visualization
@@ -189,7 +189,6 @@ TB_KEY_GRAD_NORM = "grad_norm"
 TB_KEY_VALUE_LOSS = "value_loss"
 TB_KEY_ACTION_LOSS = "action_loss"
 
-
 # ============================================================================
 # Environment Variables
 # ============================================================================
@@ -199,7 +198,6 @@ ENV_NCCL_DEBUG = "NCCL_DEBUG"
 ENV_PYTORCH_CUDA_ALLOC_CONF = "PYTORCH_CUDA_ALLOC_CONF"
 ENV_HF_HOME = "HF_HOME"
 ENV_TOKENIZERS_PARALLELISM = "TOKENIZERS_PARALLELISM"
-
 
 # ============================================================================
 # Lumo1 Specific Constants
