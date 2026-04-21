@@ -33,7 +33,7 @@ conda_activate_env
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/powm_rot_mask/checkpoint-2000"
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/shirt_folding_0304_1_pi05_20260304_1046/checkpoint-50000"
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/fold_clothes_pi05_20260306_1124/checkpoint-100000"
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/powm_rot_mask/checkpoint-20000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/unpack_the_package_0_pi05_20260403_1814/checkpoint-100000}"
 
 # BASE_DIR, JOB_NAME, MODEL_DIR 拼起来是模型的路径
 echo $CHECKPOINT_DIR

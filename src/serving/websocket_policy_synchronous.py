@@ -64,6 +64,9 @@ class WebsocketPolicyServerSynchronous:
 
         await websocket.send(packer.pack(self._metadata))
 
+        # Consume the client handshake message (e.g. {"role": "sender"})
+        msgpack_numpy.unpackb(await websocket.recv())
+
         while True:
             try:
                 t0 = time.perf_counter()
