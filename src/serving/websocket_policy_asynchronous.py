@@ -34,8 +34,10 @@ _mp_lock = mp.Lock()
 HEAD_IMG_SIZE = (3, 224, 224)
 LEFT_IMG_SIZE = (3, 224, 224)
 RIGHT_IMG_SIZE = (3, 224, 224)
-STATE_SIZE = (31,)
-ACTION_SIZE = (32, 31)
+STATE_SIZE = (34,)
+MODEL_ACTION_DIM = 31
+FULL_ACTION_DIM = 34
+ACTION_SIZE = (32, FULL_ACTION_DIM)
 PROMPT_SIZE = 128
 USE_PROMPT = True
 
@@ -54,6 +56,30 @@ class BufferConfig:
     use_rtc: bool = False
     actual_action_size: tuple[int, ...] = ACTION_SIZE
     actual_times_size: tuple[int, ...] = (32,)
+
+
+def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.ndarray:
+    """Return actions in the 34-dim executor layout by preserving observed chassis."""
+    actions = np.asarray(actions)
+    action_dim = actions.shape[-1]
+    if action_dim == FULL_ACTION_DIM:
+        return actions
+    if action_dim != MODEL_ACTION_DIM:
+        raise ValueError(
+            f"Expected action dim {MODEL_ACTION_DIM} or {FULL_ACTION_DIM}, got {action_dim}"
+        )
+
+    flat_state = np.asarray(state).reshape(-1)
+    if flat_state.shape[0] < FULL_ACTION_DIM:
+        raise ValueError(
+            f"Expected state dim at least {FULL_ACTION_DIM}, got {flat_state.shape[0]}"
+        )
+
+    chassis = np.broadcast_to(
+        flat_state[MODEL_ACTION_DIM:FULL_ACTION_DIM].astype(actions.dtype, copy=False),
+        actions.shape[:-1] + (FULL_ACTION_DIM - MODEL_ACTION_DIM,),
+    )
+    return np.concatenate([actions, chassis], axis=-1)
 
 
 class SharedDataBuffer:
@@ -240,6 +266,14 @@ class SubAndPubWorker(mp.Process):
             try:
                 obs_recv = await websocket.recv()
                 obs = msgpack_numpy.unpackb(obs_recv)
+
+                # Handle reset control message from client
+                if isinstance(obs, dict) and obs.get("reset") == 1:
+                    with _mp_lock:
+                        self._buffers.reset_flag.write(np.array([1], dtype=np.uint8))
+                    module_logger.info("Reset flag set via client message")
+                    continue
+
                 self._write_observation_to_buffers(obs)
             except websockets.ConnectionClosed:
                 module_logger.info("Sender %s disconnected", client_id)
@@ -381,7 +415,7 @@ class WebsocketPolicyServerAsynchronous:
             )
 
         obs_dict = {
-            "state": obs_state.reshape(-1),
+            "state": obs_state.reshape(-1)[:MODEL_ACTION_DIM],
             "cam_high": obs_head.reshape(self._config.head_img_size),
             "cam_left_wrist": obs_left.reshape(self._config.left_img_size),
             "cam_right_wrist": obs_right.reshape(self._config.right_img_size),
@@ -400,6 +434,7 @@ class WebsocketPolicyServerAsynchronous:
             obs_dict["actual_times_executed"] = actual_times
 
         action = self._policy.infer(obs_dict)
+        action["actions"] = _append_chassis_from_state(action["actions"], obs_state)
         infer_ms = (time.perf_counter() - t0) * 1000.0
         module_logger.debug("Inference time: %.2f ms", infer_ms)
 

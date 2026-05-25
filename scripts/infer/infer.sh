@@ -11,7 +11,8 @@ RTC_DELAY="${RTC_DELAY:-0}"
 PORT="${PORT:-8000}"
 ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
 TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
-SERVER_TYPE="${SERVER_TYPE:-sync}" # async
+# SERVER_TYPE="${SERVER_TYPE:-sync}" # async
+SERVER_TYPE="${SERVER_TYPE:-async}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -33,7 +34,21 @@ conda_activate_env
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/powm_rot_mask/checkpoint-2000"
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/shirt_folding_0304_1_pi05_20260304_1046/checkpoint-50000"
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/fold_clothes_pi05_20260306_1124/checkpoint-100000"
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/unpack_the_package_0_pi05_20260403_1814/checkpoint-100000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/unpack_the_package_0_pi05_20260403_1814/checkpoint-100000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/cover_pen_cap_mask/checkpoint-100000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/wipe_whiteboard_with_pi05_20260501_1733/checkpoint-30000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/fold_clothes_pi05_20260306_1124/checkpoint-100000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/hang_cup_on_rotating_pi05_20260503_1834/checkpoint-50000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/boil_water_for_tea_pi05_20260509_1702/checkpoint-50000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Pick_up_garbage_bag_pi05_20260513_1053/checkpoint-50000
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Tie_bow_knot_pi05_20260515_1048/checkpoint-50000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/organize_items_in_su_pi05_20260511_1402/checkpoint-20000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Pick_up_garbage_pi05_20260523_1334/checkpoint-40000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
+
+
+
 
 # BASE_DIR, JOB_NAME, MODEL_DIR 拼起来是模型的路径
 echo $CHECKPOINT_DIR
