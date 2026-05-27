@@ -9,6 +9,9 @@
 # outputs
 outputs/
 
+examples/
+configs/train_example/
+
 wandb/
 
 #debug
@@ -27,6 +30,8 @@ CLAUDE.md
 .claude
 
 AGENTS.md
+
+/.codex
 
 PROJECT_OPTIMIZATION_PLAN.md
 
