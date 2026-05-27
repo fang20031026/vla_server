@@ -45,7 +45,8 @@ conda_activate_env
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Tie_bow_knot_pi05_20260515_1048/checkpoint-50000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/organize_items_in_su_pi05_20260511_1402/checkpoint-20000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Pick_up_garbage_pi05_20260523_1334/checkpoint-40000}"
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_cocktail_drink_pi05_20260519_1043/checkpoint-100000}"
 
 
 
