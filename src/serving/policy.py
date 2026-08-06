@@ -148,10 +148,23 @@ class Policy(BasePolicy):
         dataset_name = self._metadata.get("dataset_name", "astribot")
         obs["dataset_name"] = dataset_name
 
+        # Extract qfae_latents if present (for pi05_qfae model)
+        qfae_latents = obs.pop("qfae_latents", None)
+
         obs = (self._processor.input_transforms(obs),)
         batched_inputs = self._processor(obs).data
         batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
         batched_inputs["denoise_num_steps"] = self._denoise_num_steps
+
+        # Add qfae_latents to batched_inputs if provided
+        if qfae_latents is not None:
+            if not isinstance(qfae_latents, torch.Tensor):
+                qfae_latents = torch.from_numpy(qfae_latents).float()
+            # Ensure shape is (1, N, D) for batch size 1
+            if qfae_latents.ndim == 2:
+                qfae_latents = qfae_latents.unsqueeze(0)
+            batched_inputs["qfae_latents"] = qfae_latents
+
         batched_inputs = self.move_to_device(batched_inputs)
 
         with torch.inference_mode():
@@ -166,6 +179,9 @@ class Policy(BasePolicy):
         state = obs["state"].copy()
         dataset_name = self._metadata.get("dataset_name", "astribot")
         obs["dataset_name"] = dataset_name
+
+        # Extract qfae_latents if present (for pi05_qfae model)
+        qfae_latents = obs.pop("qfae_latents", None)
 
         current_obs_timestamp = obs.get("obs_timestamp")
 
@@ -195,6 +211,15 @@ class Policy(BasePolicy):
         if action_prefix is not None:
             batched_inputs["action_prefix"] = action_prefix
             batched_inputs["rtc_delay"] = self._rtc_delay
+
+        # Add qfae_latents to batched_inputs if provided
+        if qfae_latents is not None:
+            if not isinstance(qfae_latents, torch.Tensor):
+                qfae_latents = torch.from_numpy(qfae_latents).float()
+            # Ensure shape is (1, N, D) for batch size 1
+            if qfae_latents.ndim == 2:
+                qfae_latents = qfae_latents.unsqueeze(0)
+            batched_inputs["qfae_latents"] = qfae_latents
 
         batched_inputs = self.move_to_device(batched_inputs)
 

@@ -1,0 +1,57 @@
+#!/bin/bash
+# Pi05-QFAE 推理脚本
+# 支持注入外部视角 latent 的推理服务
+
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
+export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
+
+# ==================== 模型配置 ====================
+# Pi05-QFAE 模型路径
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pi05_qfae_twobot_blind_box_stage_b/twobot_blind_box_pi05_qfae_stage_b/checkpoint-10000}"
+
+# ==================== 推理参数 ====================
+DATASET_NAME="${DATASET_NAME:-astribot}"
+CFG_BETA="${CFG_BETA:-1.5}"
+DENOISE_NUM_STEPS="${DENOISE_NUM_STEPS:-10}"
+RTC_DELAY="${RTC_DELAY:-0}"
+PORT="${PORT:-8000}"
+ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
+TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
+SERVER_TYPE="${SERVER_TYPE:-async}"  # sync 或 async
+
+# ==================== QFAE Latent 配置 ====================
+# 注意：当前版本需要客户端在每次推理请求中传入 qfae_latents
+# latents shape: (48, 1152) 或 (N, 1152)
+#
+# 未来可以扩展为：
+# - 从固定文件加载 latents
+# - 从实时编码器获取 latents
+# - 支持 latent 缓存
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$REPO_ROOT/scripts/common/conda.sh"
+conda_activate_env
+
+echo "=========================================="
+echo "Pi05-QFAE 推理服务启动"
+echo "=========================================="
+echo "模型路径: $CHECKPOINT_DIR"
+echo "端口: $PORT"
+echo "服务类型: $SERVER_TYPE"
+echo "CFG Beta: $CFG_BETA"
+echo "去噪步数: $DENOISE_NUM_STEPS"
+echo "=========================================="
+
+cd "$REPO_ROOT"
+
+PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" python src/serving/serve_policy.py \
+    --checkpoint="${CHECKPOINT_DIR}" \
+    --attn_implementation="${ATTN_IMPLEMENTATION}" \
+    --port=${PORT} \
+    --torch_dtype="${TORCH_DTYPE}" \
+    --dataset_name="${DATASET_NAME}" \
+    --cfg_beta=${CFG_BETA} \
+    --denoise_num_steps=${DENOISE_NUM_STEPS} \
+    --rtc_delay=${RTC_DELAY} \
+    --server_type="${SERVER_TYPE}"
