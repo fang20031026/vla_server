@@ -25,6 +25,7 @@ class Args:
     rtc_delay: int = 0  # RTC delay for action prefix
     control_freq: float = 30.0  # Control frequency in Hz for dynamic execute_steps
     server_type: str = "async"  # Server type: sync for blocking inference, async for smooth inference
+    use_qfae_latents: bool = False  # Relay external-view latents to the model (pi05_qfae only; async server)
 
 
 def create_policy(args: Args) -> Policy:
@@ -71,6 +72,7 @@ def main(args: Args) -> None:
             host="0.0.0.0",
             port=args.port,
             use_rtc=args.rtc_delay > 0,
+            use_qfae_latents=args.use_qfae_latents,
         )
 
     server.serve_forever()

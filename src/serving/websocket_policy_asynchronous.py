@@ -41,6 +41,12 @@ ACTION_SIZE = (32, FULL_ACTION_DIM)
 PROMPT_SIZE = 128
 USE_PROMPT = True
 
+# Pi05-QFAE external-view latents. Only allocated when use_qfae_latents is set,
+# so pi0/pi05/lumo1 servers are byte-for-byte unaffected.
+# Must match the checkpoint's qfae_num_latents / qfae_latent_dim.
+QFAE_NUM_LATENTS = 48
+QFAE_LATENT_DIM = 1152
+
 
 @dataclass
 class BufferConfig:
@@ -56,6 +62,8 @@ class BufferConfig:
     use_rtc: bool = False
     actual_action_size: tuple[int, ...] = ACTION_SIZE
     actual_times_size: tuple[int, ...] = (32,)
+    use_qfae_latents: bool = False
+    qfae_latents_size: tuple[int, ...] = (QFAE_NUM_LATENTS, QFAE_LATENT_DIM)
 
 
 def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.ndarray:
@@ -121,6 +129,14 @@ class SharedBuffers:
     reset_flag: SharedDataBuffer
     actual_action_executed: SharedDataBuffer | None = None
     actual_times_executed: SharedDataBuffer | None = None
+    qfae_latents: SharedDataBuffer | None = None
+    # Shared memory is zero-initialised, so an all-zero latents buffer is
+    # indistinguishable from "the client never sent any". Passing those zeros
+    # on as valid would make the model attend to garbage instead of degrading
+    # to native pi0.5 -- the exact trap Pi05QfaeProcessor warns about when it
+    # pairs zero-fill with a False mask. This flag carries that distinction
+    # across the process boundary.
+    qfae_latents_valid: SharedDataBuffer | None = None
 
     @classmethod
     def create(cls, config: BufferConfig) -> SharedBuffers:
@@ -139,6 +155,10 @@ class SharedBuffers:
         if config.use_rtc:
             buffers.actual_action_executed = SharedDataBuffer(config.actual_action_size, np.float64)
             buffers.actual_times_executed = SharedDataBuffer(config.actual_times_size, np.float64)
+        # float32, matching Pi05QfaeProcessor._to_latent_tensor. ~216 KiB.
+        if config.use_qfae_latents:
+            buffers.qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
+            buffers.qfae_latents_valid = SharedDataBuffer((1,), np.uint8)
         return buffers
 
     def close(self) -> None:
@@ -159,6 +179,10 @@ class SharedBuffers:
             self.actual_action_executed.close()
         if self.actual_times_executed is not None:
             self.actual_times_executed.close()
+        if self.qfae_latents is not None:
+            self.qfae_latents.close()
+        if self.qfae_latents_valid is not None:
+            self.qfae_latents_valid.close()
 
 
 class SubAndPubWorker(mp.Process):
@@ -328,6 +352,28 @@ class SubAndPubWorker(mp.Process):
                     np.array(obs["actual_times_executed"], dtype=np.float64)
                 )
 
+            if self._buffers.qfae_latents is not None:
+                incoming = obs.get("qfae_latents")
+                if incoming is not None:
+                    latents = np.asarray(incoming, dtype=np.float32)
+                    expected = self._buffers.qfae_latents.data_shape
+                    # The buffer is fixed-size, so np.copyto would raise on a
+                    # mismatch anyway. Check first to name the actual problem:
+                    # a client sending a token count the server was not sized for.
+                    if latents.shape != expected:
+                        raise ValueError(
+                            f"qfae_latents shape {latents.shape} does not match server "
+                            f"buffer {expected}. The client must send exactly "
+                            f"{expected[0]} x {expected[1]} float32 latents."
+                        )
+                    self._buffers.qfae_latents.write(latents)
+                # Written on both branches: a client that stops sending latents
+                # mid-run must not leave the previous frame's latents marked
+                # valid, or inference would silently reuse a stale external view.
+                self._buffers.qfae_latents_valid.write(
+                    np.array([1 if incoming is not None else 0], dtype=np.uint8)
+                )
+
 
 class WebsocketPolicyServerAsynchronous:
     """Run inference in the main process and communicate via shared memory."""
@@ -339,11 +385,18 @@ class WebsocketPolicyServerAsynchronous:
         port: int = 8000,
         buffer_config: BufferConfig | None = None,
         use_rtc: bool = False,
+        use_qfae_latents: bool = False,
     ) -> None:
         self._policy = policy
         self._config = buffer_config or BufferConfig()
         self._config.use_rtc = use_rtc
+        self._config.use_qfae_latents = use_qfae_latents
         self._buffers = SharedBuffers.create(self._config)
+        if use_qfae_latents:
+            module_logger.info(
+                "QFAE latents relay enabled: %s x %s float32 per frame",
+                *self._config.qfae_latents_size,
+            )
 
         self._worker = SubAndPubWorker(
             host=host,
@@ -413,6 +466,10 @@ class WebsocketPolicyServerAsynchronous:
                 if self._buffers.actual_times_executed is not None
                 else None
             )
+            qfae_latents = None
+            if self._buffers.qfae_latents is not None:
+                if bool(self._buffers.qfae_latents_valid.read()[0]):
+                    qfae_latents = self._buffers.qfae_latents.read()
 
         obs_dict = {
             "state": obs_state.reshape(-1)[:MODEL_ACTION_DIM],
@@ -432,6 +489,10 @@ class WebsocketPolicyServerAsynchronous:
             obs_dict["actual_action_executed"] = actual_action
         if actual_times is not None:
             obs_dict["actual_times_executed"] = actual_times
+        # Absent (not zero-filled) when the client sent none, so the model
+        # degrades to native pi0.5 rather than attending to a blank view.
+        if qfae_latents is not None:
+            obs_dict["qfae_latents"] = qfae_latents
 
         action = self._policy.infer(obs_dict)
         action["actions"] = _append_chassis_from_state(action["actions"], obs_state)
