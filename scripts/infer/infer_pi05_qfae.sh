@@ -20,7 +20,14 @@ TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
 SERVER_TYPE="${SERVER_TYPE:-async}"  # sync 或 async
 # async 服务端经共享内存在两进程间中转观测，缓冲区是定长的，
 # 需显式开启才会为 latents 分配空间并转发。sync 直接整包传递，此开关无作用。
-USE_QFAE_LATENTS="${USE_QFAE_LATENTS:-True}"
+# tyro 为 bool 字段生成的是成对开关（--use-qfae-latents / --no-use-qfae-latents），
+# 不接受 --use_qfae_latents=True 这种赋值写法。
+USE_QFAE_LATENTS="${USE_QFAE_LATENTS:-1}"
+if [ "$USE_QFAE_LATENTS" = "1" ]; then
+    QFAE_FLAG="--use-qfae-latents"
+else
+    QFAE_FLAG="--no-use-qfae-latents"
+fi
 
 # ==================== QFAE Latent 配置 ====================
 # 注意：当前版本需要客户端在每次推理请求中传入 qfae_latents
@@ -58,4 +65,4 @@ PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" python src/serving/serve_policy.py \
     --denoise_num_steps=${DENOISE_NUM_STEPS} \
     --rtc_delay=${RTC_DELAY} \
     --server_type="${SERVER_TYPE}" \
-    --use_qfae_latents="${USE_QFAE_LATENTS}"
+    ${QFAE_FLAG}
