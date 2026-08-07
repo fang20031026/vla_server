@@ -493,10 +493,15 @@ class Pi05QfaeModel(PreTrainedModel):
         self._latent_keep_frac = None
 
         torch.set_float32_matmul_precision("high")
-        # [QFAE] 原生这里是 `self.predict_actions = torch.compile(self.predict_actions)`。
-        # 去掉它：N 可变 —— 每换一个 latent 数就是一次新输入形状，会反复触发重编译，
-        # 收益被编译开销吃掉。真正耗时的去噪循环在方法内部，KV cache 照旧生效。
-        # 若将来固定 N，可以把这行恢复。
+        # [QFAE] 与原生 pi0.5 (modeling_pi05.py) 对齐，恢复 torch.compile。
+        #
+        # 训练侧曾去掉这行，理由是 N 可变 —— 每换一个 latent 数就是一次新输入形状，
+        # 会反复触发重编译，收益被编译开销吃掉。该顾虑对推理不成立：N 由 checkpoint
+        # 的 qfae_num_latents 与数据集共同固定（本 run 为 48），一次编译之后一直命中。
+        #
+        # 代价有界的两种额外重编译：client 有时不发 latents（prefix 少 48 个 token，
+        # 共两种形状），以及 denoise_num_steps 变化（server 启动时即固定）。
+        self.predict_actions = torch.compile(self.predict_actions, mode="default")
 
         self.gradient_checkpointing = False
 
