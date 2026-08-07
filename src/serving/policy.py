@@ -27,6 +27,11 @@ _DEFAULT_KEY_MAPPING: dict[str, Any] = {
     "state": "state",
     "actions": "actions",
     "prompt": "prompt",
+    # Only Pi05QfaeProcessor reads this key; it is inert for pi0/pi05/lumo1,
+    # whose processors never look up "qfae_latents". Without it,
+    # Pi05QfaeProcessor.qfae_latents_key returns None and the latents the
+    # client sends are silently dropped.
+    "qfae_latents": "qfae_latents",
 }
 
 
