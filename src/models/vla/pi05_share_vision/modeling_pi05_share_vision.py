@@ -622,10 +622,11 @@ class Pi05ShareVisionModel(PreTrainedModel):
         )
 
         torch.set_float32_matmul_precision("high")
-        # [SV] 原生这里是 `self.predict_actions = torch.compile(self.predict_actions)`。
-        # 去掉它：M 可变 —— 换一个编码器就是一次新输入形状，会反复触发重编译，
-        # 收益被编译开销吃掉。真正耗时的去噪循环在方法内部，KV cache 照旧生效。
-        # 若将来固定 M，可以把这行恢复。
+        # [推理侧补丁] 恢复 torch.compile（与 pi05_qfae 对齐）。
+        # 训练侧关掉是因为多 checkpoint 实验时 M 可变会反复重编译，
+        # 但推理侧单个 checkpoint 的 M 固定（joint ckpt M=48），compile 一次永久有效。
+        # 首次推理慢（~30s），后续推理快（~100ms -> ~60ms）。
+        self.predict_actions = torch.compile(self.predict_actions, mode="default")
 
         self.gradient_checkpointing = False
 
