@@ -75,6 +75,11 @@ class PolicyWithEncoder(BasePolicy):
             f"parallel mode enabled"
         )
 
+    @property
+    def metadata(self):
+        """代理到 base_policy 的 metadata"""
+        return self.base_policy.metadata
+
     def _load_encoder(self, checkpoint: str):
         """
         加载导出的 QFAE encoder（使用 checkpoint 自带的推理定义）。
