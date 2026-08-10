@@ -20,6 +20,7 @@ Encoder 在三路相机的 SigLIP forward 完成时立即启动（后台线程�
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -33,7 +34,11 @@ from src.serving.policy import BasePolicy
 logger = logging.getLogger(__name__)
 
 # QueryEncoder 的定义在训练仓库里，推理侧没有副本。
-TRAINING_REPO = "/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae"
+# 从环境变量读取，默认值仅用于开发环境。
+TRAINING_REPO = Path(os.getenv(
+    "TRAINING_REPO",
+    "/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae"
+))
 
 
 class PolicyWithEncoder(BasePolicy):
