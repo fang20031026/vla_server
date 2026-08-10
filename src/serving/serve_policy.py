@@ -81,12 +81,15 @@ def main(args: Args) -> None:
             metadata=policy.metadata,
         )
     else:
+        # Sender mode: output_qfae_latents=True when encoder is loaded
+        output_qfae_latents = bool(args.encoder_checkpoint)
         server = WebsocketPolicyServerAsynchronous(
             policy=policy,
             host="0.0.0.0",
             port=args.port,
             use_rtc=args.rtc_delay > 0,
             use_qfae_latents=args.use_qfae_latents,
+            output_qfae_latents=output_qfae_latents,
         )
 
     server.serve_forever()

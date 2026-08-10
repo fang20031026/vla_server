@@ -28,8 +28,9 @@ PORT="${PORT:-8000}"
 ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
 TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
 # sync：观测整包直达 policy，latents 随 actions 一起返回，最简单。
-# async 经共享内存中转，回传 latents 需要额外的输出缓冲区，尚未实现。
-SERVER_TYPE="${SERVER_TYPE:-sync}"
+# async：经共享内存中转，支持 obs_timestamp 回传（warmup 脚本需要）。
+#        latents 回传需要额外的输出缓冲区（暂未实现，返回的 latents 为 None）。
+SERVER_TYPE="${SERVER_TYPE:-async}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"

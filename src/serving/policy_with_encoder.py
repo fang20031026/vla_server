@@ -70,6 +70,9 @@ class PolicyWithEncoder(BasePolicy):
         model._collect_vision_features = True  # 开关：让 embed_prefix 收集 features
         model._on_vision_features = self._on_vision_features
 
+        # 预热后台线程的 CUDA context，消除首次推理时的警告
+        self._warmup_encoder_thread()
+
         logger.info(
             f"PolicyWithEncoder initialized: encoder from {encoder_checkpoint}, "
             f"parallel mode enabled"
@@ -145,6 +148,17 @@ class PolicyWithEncoder(BasePolicy):
                 return latents.squeeze(0)  # (M, D) if B=1
 
         return EncoderWrapper(encoder)
+
+    def _warmup_encoder_thread(self):
+        """预热后台线程的 CUDA context，避免首次推理时的警告。"""
+        def init_cuda():
+            import torch
+            # 在后台线程执行一次简单的 CUDA 操作，建立 context
+            _ = torch.zeros(1, device=self.device)
+
+        # 同步执行，确保预热完成
+        self._encoder_pool.submit(init_cuda).result()
+        logger.info("Encoder thread CUDA context initialized")
 
     def _on_vision_features(self, vision_features: list[torch.Tensor]):
         """

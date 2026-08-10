@@ -64,6 +64,8 @@ class BufferConfig:
     actual_times_size: tuple[int, ...] = (32,)
     use_qfae_latents: bool = False
     qfae_latents_size: tuple[int, ...] = (QFAE_NUM_LATENTS, QFAE_LATENT_DIM)
+    # Sender mode: output qfae_latents back to client (A 侧编码后回传)
+    output_qfae_latents: bool = False
 
 
 def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.ndarray:
@@ -137,6 +139,9 @@ class SharedBuffers:
     # pairs zero-fill with a False mask. This flag carries that distinction
     # across the process boundary.
     qfae_latents_valid: SharedDataBuffer | None = None
+    # Sender mode: output qfae_latents (A 侧编码后回传给 client)
+    output_qfae_latents: SharedDataBuffer | None = None
+    output_qfae_latents_valid: SharedDataBuffer | None = None
 
     @classmethod
     def create(cls, config: BufferConfig) -> SharedBuffers:
@@ -155,10 +160,14 @@ class SharedBuffers:
         if config.use_rtc:
             buffers.actual_action_executed = SharedDataBuffer(config.actual_action_size, np.float64)
             buffers.actual_times_executed = SharedDataBuffer(config.actual_times_size, np.float64)
-        # float32, matching Pi05QfaeProcessor._to_latent_tensor. ~216 KiB.
+        # Receiver mode: input qfae_latents (B 侧接收 A 发来的 latents)
         if config.use_qfae_latents:
             buffers.qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
             buffers.qfae_latents_valid = SharedDataBuffer((1,), np.uint8)
+        # Sender mode: output qfae_latents (A 侧编码后回传给 client)
+        if config.output_qfae_latents:
+            buffers.output_qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
+            buffers.output_qfae_latents_valid = SharedDataBuffer((1,), np.uint8)
         return buffers
 
     def close(self) -> None:
@@ -183,6 +192,10 @@ class SharedBuffers:
             self.qfae_latents.close()
         if self.qfae_latents_valid is not None:
             self.qfae_latents_valid.close()
+        if self.output_qfae_latents is not None:
+            self.output_qfae_latents.close()
+        if self.output_qfae_latents_valid is not None:
+            self.output_qfae_latents_valid.close()
 
 
 class SubAndPubWorker(mp.Process):
@@ -239,6 +252,15 @@ class SubAndPubWorker(mp.Process):
                     "obs_timestamp": float(timestamp[0]),
                     "actions": action,
                 }
+
+                # Sender mode: include output_qfae_latents if available
+                if self._buffers.output_qfae_latents is not None:
+                    if bool(self._buffers.output_qfae_latents_valid.read()[0]):
+                        latents = self._buffers.output_qfae_latents.read()
+                        response["qfae_latents"] = latents
+                    else:
+                        response["qfae_latents"] = None
+
                 packed_response = msgpack_numpy.packb(response)
 
                 for receiver in list(self._receiver_clients):
@@ -386,15 +408,22 @@ class WebsocketPolicyServerAsynchronous:
         buffer_config: BufferConfig | None = None,
         use_rtc: bool = False,
         use_qfae_latents: bool = False,
+        output_qfae_latents: bool = False,
     ) -> None:
         self._policy = policy
         self._config = buffer_config or BufferConfig()
         self._config.use_rtc = use_rtc
         self._config.use_qfae_latents = use_qfae_latents
+        self._config.output_qfae_latents = output_qfae_latents
         self._buffers = SharedBuffers.create(self._config)
         if use_qfae_latents:
             module_logger.info(
-                "QFAE latents relay enabled: %s x %s float32 per frame",
+                "QFAE latents relay enabled (input): %s x %s float32 per frame",
+                *self._config.qfae_latents_size,
+            )
+        if output_qfae_latents:
+            module_logger.info(
+                "QFAE latents relay enabled (output): %s x %s float32 per frame",
                 *self._config.qfae_latents_size,
             )
 
@@ -501,6 +530,20 @@ class WebsocketPolicyServerAsynchronous:
 
         self._buffers.output_timestamp.write(obs_timestamp)
         self._buffers.output_action.write(action["actions"])
+
+        # Sender mode: write output qfae_latents to shared memory
+        if self._buffers.output_qfae_latents is not None:
+            latents = action.get("qfae_latents")
+            if latents is not None:
+                if isinstance(latents, np.ndarray):
+                    self._buffers.output_qfae_latents.write(latents.astype(np.float32))
+                    self._buffers.output_qfae_latents_valid.write(np.array([1], dtype=np.uint8))
+                else:
+                    # latents 为 None（encoder 失败）
+                    self._buffers.output_qfae_latents_valid.write(np.array([0], dtype=np.uint8))
+            else:
+                # policy 没返回 qfae_latents（不是 sender 模式）
+                self._buffers.output_qfae_latents_valid.write(np.array([0], dtype=np.uint8))
 
 
 class DummyPolicy(BasePolicy):
