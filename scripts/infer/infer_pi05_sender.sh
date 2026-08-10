@@ -19,10 +19,6 @@ CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_dat
 # 从 joint checkpoint 导出的 encoder（只含 QueryEncoder 权重）
 ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000/qfae_encoder}"
 
-# 训练仓库路径（包含 siglip_qfae 模块定义）
-TRAINING_REPO="${TRAINING_REPO:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae}"
-export TRAINING_REPO  # 导出给 Python 代码读取
-
 # ==================== 推理参数 ====================
 DATASET_NAME="${DATASET_NAME:-astribot}"
 CFG_BETA="${CFG_BETA:-1.5}"
