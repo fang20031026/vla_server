@@ -77,59 +77,56 @@ class PolicyWithEncoder(BasePolicy):
 
     def _load_encoder(self, checkpoint: str):
         """
-        加载导出的 QFAE encoder（复用 pi05_share_vision 的 encoder 定义）。
+        加载导出的 QFAE encoder（使用 checkpoint 自带的推理定义）。
+
+        Encoder checkpoint 结构：
+            qfae_encoder/
+            ├── config.json
+            ├── model.safetensors
+            └── qfae_encoder_inference.py  # 自包含推理代码
 
         输入：三路相机的 vision_tower 原始输出 [(B,256,1152), ...]
         输出：压缩后的 latents (48, 1152) float32
         """
-        from src.models.vla.pi05_share_vision.encoders import build_latent_encoder
+        import importlib.util
 
-        # 从 checkpoint 加载 config（checkpoint/config.json 里有 encoder 配置）
         checkpoint_path = Path(checkpoint)
-        config_file = checkpoint_path / "config.json"
-        if not config_file.exists():
-            raise FileNotFoundError(f"Encoder config not found: {config_file}")
+        if not checkpoint_path.is_dir():
+            raise FileNotFoundError(f"Encoder checkpoint not found: {checkpoint_path}")
 
-        import json
-        with open(config_file) as f:
-            cfg = json.load(f)
+        # 从 checkpoint 目录加载推理模块
+        inference_file = checkpoint_path / "qfae_encoder_inference.py"
+        if not inference_file.exists():
+            raise FileNotFoundError(
+                f"Encoder inference code not found: {inference_file}\n"
+                f"导出 encoder 时应该包含 qfae_encoder_inference.py"
+            )
 
-        # 提取 encoder 相关配置
-        encoder_type = cfg.get("encoder_type", "qfae")  # 默认 qfae
-        encoder_kwargs = cfg.get("encoder_kwargs", {})
+        # 动态加载模块
+        spec = importlib.util.spec_from_file_location(
+            "_qfae_encoder_inference", inference_file
+        )
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["_qfae_encoder_inference"] = mod
+        spec.loader.exec_module(mod)
 
-        # 使用推理仓库的 build_latent_encoder（和 B 侧一样）
-        encoder = build_latent_encoder(encoder_type, **encoder_kwargs)
-
-        # 加载权重
-        weights_file = checkpoint_path / "encoder_weights.safetensors"
-        if not weights_file.exists():
-            # 兼容旧格式 pytorch_model.bin
-            weights_file = checkpoint_path / "pytorch_model.bin"
-            if not weights_file.exists():
-                raise FileNotFoundError(f"Encoder weights not found in {checkpoint_path}")
-
-        if weights_file.suffix == ".safetensors":
-            from safetensors.torch import load_file
-            state_dict = load_file(weights_file)
-        else:
-            state_dict = torch.load(weights_file, map_location="cpu")
-
-        encoder.load_state_dict(state_dict, strict=True)
-        encoder.to(self.device)
+        # 使用模块提供的加载函数
+        encoder = mod.load_exported_encoder(checkpoint_path, device=self.device)
         encoder.eval()
         encoder.requires_grad_(False)
 
         logger.info(
             f"Loaded QFAE encoder from {checkpoint}: "
-            f"latent_dim={encoder_kwargs.get('latent_dim', 1152)}, "
-            f"num_query_tokens={encoder_kwargs.get('num_query_tokens', [32,8,8])}"
+            f"tokens_per_group={encoder.num_query_tokens} "
+            f"(total {sum(encoder.num_query_tokens)}), "
+            f"latent_dim={encoder.latent_dim}"
         )
 
-        # Wrapper: 三路相机的编码接口
+        # Wrapper: 适配 PolicyWithEncoder 的接口
         class EncoderWrapper:
             def __init__(self, encoder):
                 self.encoder = encoder
+                self.tokens_per_group = encoder.num_query_tokens
 
             @torch.inference_mode()
             def encode_from_features(self, vision_features: list[torch.Tensor]) -> torch.Tensor:
@@ -138,13 +135,8 @@ class PolicyWithEncoder(BasePolicy):
                     三路相机的 vision_tower 原始输出
                 返回: (total_tokens, latent_dim) float32
                 """
-                # 对齐 dtype
-                target_dtype = vision_features[0].dtype
-                if next(self.encoder.parameters()).dtype != target_dtype:
-                    self.encoder.to(target_dtype)
-
-                # QFAE encoder 的 encode 方法接受 list[Tensor]
-                latents = self.encoder.encode(vision_features)  # (B, M, D)
+                # ExportedQfaeEncoder.forward 接受 list[Tensor]，返回 (B, M, D)
+                latents = self.encoder(vision_features)
                 return latents.squeeze(0)  # (M, D) if B=1
 
         return EncoderWrapper(encoder)
