@@ -26,6 +26,10 @@ class Args:
     control_freq: float = 30.0  # Control frequency in Hz for dynamic execute_steps
     server_type: str = "async"  # Server type: sync for blocking inference, async for smooth inference
     use_qfae_latents: bool = False  # Relay external-view latents to the model (pi05_qfae only; async server)
+    # Sender-side (robot A): path to the exported QFAE encoder. When set, the policy
+    # is wrapped so that each inference also emits compressed external-view latents
+    # for the peer robot. Empty (default) = receiver mode, no encoder is loaded.
+    encoder_checkpoint: str = ""
 
 
 def create_policy(args: Args) -> Policy:
@@ -46,6 +50,16 @@ def create_policy(args: Args) -> Policy:
 def main(args: Args) -> None:
     """Main entry point for serve_policy script."""
     policy = create_policy(args)
+
+    # Sender mode (robot A): wrap with the parallel QFAE encoder branch.
+    # Receiver mode (robot B) leaves encoder_checkpoint empty and is unaffected.
+    if args.encoder_checkpoint:
+        from src.serving.policy_with_encoder import PolicyWithEncoder
+
+        logging.info("Sender mode: loading QFAE encoder from %s", args.encoder_checkpoint)
+        policy = PolicyWithEncoder(policy, args.encoder_checkpoint)
+    else:
+        logging.info("Receiver mode: no QFAE encoder")
 
     hostname = socket.gethostname()
     local_ip = socket.gethostbyname(hostname)
