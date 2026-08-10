@@ -1,0 +1,9 @@
+from .configuration_pi05_share_vision import Pi05ShareVisionConfig
+from .modeling_pi05_share_vision import Pi05ShareVisionModel
+from .processor_pi05_share_vision import Pi05ShareVisionProcessor
+
+from transformers import AutoConfig, AutoModel, AutoProcessor
+
+AutoConfig.register("pi05_share_vision", Pi05ShareVisionConfig)
+AutoModel.register(Pi05ShareVisionConfig, Pi05ShareVisionModel)
+AutoProcessor.register(Pi05ShareVisionConfig, Pi05ShareVisionProcessor)
