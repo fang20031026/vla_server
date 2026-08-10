@@ -622,10 +622,11 @@ class Pi05ShareVisionModel(PreTrainedModel):
         )
 
         torch.set_float32_matmul_precision("high")
-        # [SV] 原生这里是 `self.predict_actions = torch.compile(self.predict_actions)`。
-        # 去掉它：M 可变 —— 换一个编码器就是一次新输入形状，会反复触发重编译，
-        # 收益被编译开销吃掉。真正耗时的去噪循环在方法内部，KV cache 照旧生效。
-        # 若将来固定 M，可以把这行恢复。
+        # [推理侧补丁] 恢复 torch.compile（与 pi05_qfae 对齐）。
+        # 训练侧关掉是因为多 checkpoint 实验时 M 可变会反复重编译，
+        # 但推理侧单个 checkpoint 的 M 固定（joint ckpt M=48），compile 一次永久有效。
+        # 首次推理慢（~30s），后续推理快（~100ms -> ~60ms）。
+        self.predict_actions = torch.compile(self.predict_actions, mode="default")
 
         self.gradient_checkpointing = False
 
@@ -1053,12 +1054,13 @@ class Pi05ShareVisionModel(PreTrainedModel):
         特征提取 —— 省下 so400m 的激活显存，且不会影响 pi0.5 原生图像路
         （那是另一次独立调用）。
         """
-        # [推理侧补丁] 延迟构建 encoder：只有真正需要自己编码时才加载依赖
+        # [推理侧补丁] encoder 延迟构建改为直接返回 None（推理侧不需要 encoder）
+        # 训练时 latents 由自己编码，推理时由外部传入或退化为原生 pi05。
+        # 如果走到这里说明 obs 里没有 latents，直接退化即可，不应触发构建。
         if self.latent_encoder is None:
-            from .encoders import build_latent_encoder
-            encoder_type, encoder_kwargs = self._latent_encoder_config
-            self.latent_encoder = build_latent_encoder(encoder_type, **encoder_kwargs)
-            self._maybe_load_latent_encoder_checkpoint()
+            # 推理侧：返回 None 表示"没有外部视角"，模型退化为原生 pi05
+            self._latent_keep_frac = None
+            return None, None, {}
 
         idx = self.config.external_camera_index
         n_ext = self.config.external_num_cameras
