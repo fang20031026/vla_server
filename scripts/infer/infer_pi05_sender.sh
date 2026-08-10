@@ -15,9 +15,9 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== 模型配置 ====================
 # A 自己的原生 pi05（不是 stage B / joint）
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pi05/blind_box_pi05/checkpoint-10000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_coffee_all_pi05_20260629_1406/checkpoint-100000}"
 # 从 joint checkpoint 导出的 encoder（只含 QueryEncoder 权重）
-ENCODER_DIR="${ENCODER_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pi05_share_vision_twobot_full_10pairs/twobot_joint_full_10pairs_fix/checkpoint-10000/qfae_encoder}"
+ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000/qfae_encoder}"
 
 # ==================== 推理参数 ====================
 DATASET_NAME="${DATASET_NAME:-astribot}"
