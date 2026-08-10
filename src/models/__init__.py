@@ -16,6 +16,7 @@ _MODEL_IMPORTS = {
     "pi0": "src.models.vla.pi0",
     "pi05": "src.models.vla.pi05",
     "pi05_qfae": "src.models.vla.pi05_qfae",
+    "pi05_share_vision": "src.models.vla.pi05_share_vision",
     "lumo1": "src.models.vla.lumo1",
 }
 

@@ -101,7 +101,13 @@ class PaliGemmaWithExpertModel(nn.Module):
                 param.data = param.data.to(dtype=torch.float32)
 
     def embed_image(self, image: torch.Tensor):
-        return self.paligemma.model.get_image_features(image)
+        # [QFAE sender] 暴露 vision_tower 原始输出供 encoder 使用
+        # get_image_features = vision_tower → projector，但我们需要 projector 前的
+        vision_feats = self.paligemma.model.vision_tower(image).last_hidden_state  # (B, 256, 1152)
+        self._last_vision_tower_output = vision_feats.detach()  # 避免干扰梯度
+
+        # 继续走 projector
+        return self.paligemma.model.multi_modal_projector(vision_feats)
 
     def embed_language_tokens(self, tokens: torch.Tensor):
         return self.paligemma.language_model.embed_tokens(tokens)
@@ -501,11 +507,21 @@ class Pi05Model(PreTrainedModel):
 
         # Process images
         num_img_embs_sum = 0
+        # [QFAE sender] 逐相机收集 vision_tower 原始输出（projector 前、未裁剪），
+        # 供 QFAE encoder 复用同一次 SigLIP forward。相机顺序即 images 的顺序，
+        # 必须与 encoder checkpoint 的 tokens_per_group 顺序一致。
+        collect_vision = getattr(self, "_collect_vision_features", False)
+        vision_features = [] if collect_vision else None
         for img, img_mask in zip(images, img_masks, strict=True):
             def image_embed_func(img):
                 return self.paligemma_with_expert.embed_image(img)
 
             img_emb = self._apply_checkpoint(image_embed_func, img)
+
+            if collect_vision:
+                vision_features.append(
+                    self.paligemma_with_expert._last_vision_tower_output
+                )
 
             # Remove image padding (black borders) if configured
             if self.config.remove_image_padding is not None:
@@ -520,6 +536,20 @@ class Pi05Model(PreTrainedModel):
             # Create attention masks so that image tokens attend to each other
             att_masks += [0] * num_img_embs
             num_img_embs_sum += num_img_embs
+
+        # [QFAE sender] 三路相机的 SigLIP features 都齐了，立刻通知外部启动 encoder。
+        # 放在这里而不是方法末尾：encoder 由此与下游的语言 embedding、transformer
+        # 和去噪循环并行，其耗时被完全隐藏。回调内的异常不向上传播，
+        # encoder 出问题绝不影响 pi05 出 actions。
+        if collect_vision and vision_features:
+            callback = getattr(self, "_on_vision_features", None)
+            if callback is not None:
+                try:
+                    callback(vision_features)
+                except Exception:
+                    module_logger.exception(
+                        "QFAE vision-features callback failed; pi05 continues unaffected"
+                    )
 
         # Process language tokens
         def lang_embed_func(lang_tokens):
