@@ -511,6 +511,12 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
               state_dim = max(end for _, end in self.action_valid_dim.values())
           obs['state'] = np.zeros(state_dim, dtype=np.float32)
           obs['prompt'] = "This is a fake prompt"
+
+          # [推理侧补丁] 如果配置了 qfae_latents_key，生成假的 latents 用于 warm-up
+          # 避免 warm-up 时触发 encoder 延迟构建（训练依赖不存在）
+          if self.qfae_latents_key:
+              obs[self.qfae_latents_key] = np.zeros((48, 1152), dtype=np.float32)
+
           return obs
 
     def __call__(self, instances: Sequence[Dict[str, Any]]) -> BatchFeature:
