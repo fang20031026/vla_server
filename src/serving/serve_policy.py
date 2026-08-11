@@ -26,6 +26,9 @@ class Args:
     control_freq: float = 30.0  # Control frequency in Hz for dynamic execute_steps
     server_type: str = "async"  # Server type: sync for blocking inference, async for smooth inference
     use_qfae_latents: bool = False  # Relay external-view latents to the model (pi05_qfae only; async server)
+    qfae_max_uses: int = 2  # Maximum B inferences allowed to consume one latent generation
+    qfae_stats_every: int = 100  # Print aggregate QFAE stats every N inferences; 0 disables
+    qfae_log_each_inference: bool = True  # Print one compact QFAE line per B inference
     # Sender-side (robot A): path to the exported QFAE encoder. When set, the policy
     # is wrapped so that each inference also emits compressed external-view latents
     # for the peer robot. Empty (default) = receiver mode, no encoder is loaded.
@@ -38,7 +41,9 @@ def create_policy(args: Args) -> Policy:
         args.checkpoint,
         attn_implementation=args.attn_implementation,
         torch_dtype=args.torch_dtype,
-        warm_up_model=True,
+        # Sender 必须先挂载 encoder callback，再整体 warm-up；否则只会编译
+        # 原生 pi05 分支，第一帧才触发 encoder 与可能的 torch.compile 重编译。
+        warm_up_model=not bool(args.encoder_checkpoint),
         cfg_beta=args.cfg_beta,
         denoise_num_steps=args.denoise_num_steps,
         rtc_delay=args.rtc_delay,
@@ -58,6 +63,7 @@ def main(args: Args) -> None:
 
         logging.info("Sender mode: loading QFAE encoder from %s", args.encoder_checkpoint)
         policy = PolicyWithEncoder(policy, args.encoder_checkpoint)
+        policy.warm_up()
     else:
         logging.info("Receiver mode: no QFAE encoder")
 
@@ -90,6 +96,9 @@ def main(args: Args) -> None:
             use_rtc=args.rtc_delay > 0,
             use_qfae_latents=args.use_qfae_latents,
             output_qfae_latents=output_qfae_latents,
+            qfae_max_uses=args.qfae_max_uses,
+            qfae_stats_every=args.qfae_stats_every,
+            qfae_log_each_inference=args.qfae_log_each_inference,
         )
 
     server.serve_forever()

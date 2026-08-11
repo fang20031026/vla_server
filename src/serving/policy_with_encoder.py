@@ -1,27 +1,22 @@
-"""
-PolicyWithEncoder: Pi05 推理 + QFAE encoder 并行分支。
+"""Pi0.5 inference with a parallel sender-side QFAE encoder branch.
 
-Encoder 在三路相机的 SigLIP forward 完成时立即启动（后台线程），与 pi05 的
-语言 embedding、transformer 和去噪循环并行执行。Actions 出来后等待 encoder
-完成（大概率已完成），将 actions 和 latents 一起返回给 client。
+After all camera SigLIP features are ready, the callback records a CUDA event
+and submits QFAE work to a dedicated non-default CUDA stream. The Pi0.5 thread
+continues with language embedding, transformer, and denoising on its current
+stream. The two results are joined before returning one actions/latents bundle.
 
-时序（实测）:
-  t=0     三相机 SigLIP forward
-  t=13    完成，触发回调 → 提交 encoder 到后台线程（6.4ms）
-          同时主线程继续：语言 embedding → transformer → 去噪循环（80ms）
-  t=19.4  【encoder 完成】
-  t=93    去噪循环完成，actions 出来
-          等待 encoder：future.result() 立即返回（不阻塞）
-          打包 {actions, latents} 返回
-
-  总延迟 93ms（SigLIP 13ms + pi05后续 80ms），encoder 6.4ms 被完全隐藏。
+Actual overlap is hardware- and workload-dependent: separate streams make
+concurrent execution possible, but GPU resource contention can still serialize
+or slow some kernels. Encoder failures and timeouts degrade to actions-only.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +26,14 @@ import torch
 from src.serving.policy import BasePolicy
 
 logger = logging.getLogger(__name__)
+
+
+
+@dataclass(frozen=True)
+class _EncoderResult:
+    inference_id: int
+    latents: np.ndarray | None
+    gpu_ms: float | None
 
 
 class PolicyWithEncoder(BasePolicy):
@@ -57,13 +60,24 @@ class PolicyWithEncoder(BasePolicy):
         # 加载 encoder（QueryEncoder only，不含 SigLIP / decoders / proj head）
         self.encoder = self._load_encoder(encoder_checkpoint)
 
-        # 单线程池：GPU 串行执行，多线程无收益
+        self._encoder_device = next(self.encoder.encoder.parameters()).device
+        if self._encoder_device.type != "cuda":
+            raise ValueError(
+                "PolicyWithEncoder requires a CUDA encoder for stream parallelism; "
+                f"got {self._encoder_device}."
+            )
+        self._encoder_stream = torch.cuda.Stream(device=self._encoder_device)
+
+        # The worker enqueues QFAE kernels onto _encoder_stream while the main
+        # thread continues enqueueing Pi0.5 kernels onto its current stream.
         self._encoder_pool = ThreadPoolExecutor(
             max_workers=1,
-            thread_name_prefix="qfae-encoder"
+            thread_name_prefix="qfae-encoder",
         )
-        self._encoder_future = None
-        self._encode_calls = 0
+        self._encoder_future: Future[_EncoderResult] | None = None
+        self._outstanding_encoder_future: Future[_EncoderResult] | None = None
+        self._inference_id = 0
+        self._active_inference_id = 0
 
         # 注册回调：三路 SigLIP 完成时触发
         model = self.base_policy._model
@@ -82,6 +96,47 @@ class PolicyWithEncoder(BasePolicy):
     def metadata(self):
         """代理到 base_policy 的 metadata"""
         return self.base_policy.metadata
+
+    def _begin_inference(self) -> int:
+        self._inference_id += 1
+        self._active_inference_id = self._inference_id
+        self._encoder_future = None
+        return self._active_inference_id
+
+    def warm_up(self, num_iterations: int = 3) -> None:
+        """在 encoder callback 安装后整体预热 pi05 与 encoder 两条分支。
+
+        启动阶段不使用运行时的 50ms encoder timeout：首次 CUDA kernel 初始化
+        或 torch.compile 可能很慢，但应在开始接收真机观测前完整跑通。callback
+        没触发或 encoder 返回 None 都视为部署配置错误，直接阻止服务带病启动。
+        """
+        logger.info("Beginning Pi05 + QFAE encoder warm-up...")
+        with torch.inference_mode():
+            for iteration in range(num_iterations):
+                inference_id = self._begin_inference()
+                obs = self.base_policy._processor.generate_mock_observation()
+                self.base_policy.infer(obs)
+
+                encoder_future = self._encoder_future
+                if encoder_future is None:
+                    raise RuntimeError(
+                        "QFAE encoder warm-up callback was not triggered. "
+                        "The Pi05 model did not expose vision features."
+                    )
+                encoder_result = encoder_future.result()
+                if encoder_result.inference_id != inference_id:
+                    raise RuntimeError(
+                        "QFAE encoder warm-up returned a result for the wrong "
+                        f"inference: expected {inference_id}, got "
+                        f"{encoder_result.inference_id}."
+                    )
+                if encoder_result.latents is None:
+                    raise RuntimeError(
+                        f"QFAE encoder warm-up failed at iteration {iteration + 1}."
+                    )
+                if self._outstanding_encoder_future is encoder_future:
+                    self._outstanding_encoder_future = None
+        logger.info("Finished Pi05 + QFAE encoder warm-up")
 
     def _load_encoder(self, checkpoint: str):
         """
@@ -149,94 +204,179 @@ class PolicyWithEncoder(BasePolicy):
 
         return EncoderWrapper(encoder)
 
-    def _warmup_encoder_thread(self):
-        """预热后台线程的 CUDA context，避免首次推理时的警告。"""
-        def init_cuda():
-            import torch
-            # 在后台线程执行一次简单的 CUDA 操作，建立 context
-            _ = torch.zeros(1, device=self.device)
+    def _warmup_encoder_thread(self) -> None:
+        """Initialize the worker thread and its dedicated CUDA stream."""
 
-        # 同步执行，确保预热完成
+        def init_cuda() -> None:
+            with torch.cuda.device(self._encoder_device):
+                with torch.cuda.stream(self._encoder_stream):
+                    _ = torch.zeros(1, device=self._encoder_device)
+                self._encoder_stream.synchronize()
+
         self._encoder_pool.submit(init_cuda).result()
-        logger.info("Encoder thread CUDA context initialized")
-
-    def _on_vision_features(self, vision_features: list[torch.Tensor]):
-        """
-        回调：三路 SigLIP 完成时被 Pi05Model.embed_prefix 调用。
-
-        立即提交 encoder 到后台线程，主线程不阻塞，继续去噪循环。
-        在 pi05 主线程内调用，异常已由调用方捕获，不需要再 try-except。
-        """
-        # Clone 避免主线程后续修改影响 encoder 线程
-        cloned = [f.detach().clone() for f in vision_features]
-
-        # 提交到后台，立即返回 future
-        self._encoder_future = self._encoder_pool.submit(
-            self._encode_safe, cloned
+        logger.info(
+            "Encoder worker initialized on dedicated CUDA stream %s",
+            self._encoder_stream.cuda_stream,
         )
 
-    def _encode_safe(self, vision_features: list[torch.Tensor]) -> np.ndarray | None:
-        """
-        Encoder 线程执行。独立的异常边界，出错返回 None 而不是崩溃。
-        """
+    @torch.compiler.disable
+    def _on_vision_features(self, vision_features: list[torch.Tensor]) -> None:
+        """Submit this inference's SigLIP features to the encoder CUDA stream."""
+
+        pending = self._outstanding_encoder_future
+        if pending is not None and not pending.done():
+            logger.error(
+                "Previous QFAE encoder job is still running; skipping inference %s "
+                "instead of building an unbounded encoder queue.",
+                self._active_inference_id,
+            )
+            return
+
+        features = tuple(feature.detach() for feature in vision_features)
+        if not features:
+            return
+        if any(feature.device != self._encoder_device for feature in features):
+            devices = sorted({str(feature.device) for feature in features})
+            raise RuntimeError(
+                "SigLIP features and QFAE encoder must be on the same CUDA device; "
+                f"features={devices}, encoder={self._encoder_device}."
+            )
+
+        # The producer event makes the cross-stream dependency explicit. The
+        # main stream does not wait for the encoder and continues with Pi0.5.
+        producer_stream = torch.cuda.current_stream(device=self._encoder_device)
+        features_ready = torch.cuda.Event()
+        features_ready.record(producer_stream)
+
+        # The Future keeps Python references alive; record_stream additionally
+        # protects the underlying CUDA allocations from premature reuse.
+        for feature in features:
+            feature.record_stream(self._encoder_stream)
+
+        encoder_future = self._encoder_pool.submit(
+            self._encode_safe,
+            self._active_inference_id,
+            features,
+            features_ready,
+        )
+        self._encoder_future = encoder_future
+        self._outstanding_encoder_future = encoder_future
+
+    def _encode_safe(
+        self,
+        inference_id: int,
+        vision_features: tuple[torch.Tensor, ...],
+        features_ready: torch.cuda.Event,
+    ) -> _EncoderResult:
+        """Run QFAE on its CUDA stream; failures never block Pi0.5 actions."""
+
         try:
-            import time
-            t0 = time.perf_counter()
+            wall_start = time.perf_counter()
+            start_event = torch.cuda.Event(enable_timing=True)
+            end_event = torch.cuda.Event(enable_timing=True)
 
-            latents = self.encoder.encode_from_features(vision_features)
-            latents_np = latents.cpu().numpy().astype(np.float32)
+            with torch.cuda.device(self._encoder_device):
+                with torch.cuda.stream(self._encoder_stream):
+                    self._encoder_stream.wait_event(features_ready)
+                    start_event.record(self._encoder_stream)
+                    latents = self.encoder.encode_from_features(list(vision_features))
+                    end_event.record(self._encoder_stream)
 
-            elapsed_ms = (time.perf_counter() - t0) * 1000
-            # 前几帧慢是这个线程首次建立 CUDA context + kernel 预热，属正常，
-            # 不报警以免掩盖真正的性能问题。稳态实测约 6ms。
-            self._encode_calls += 1
-            if self._encode_calls > 3 and elapsed_ms > 50:
-                logger.warning(
-                    "Encoder slow: %.1fms (steady state ~6ms). "
-                    "Check GPU contention; latents may start dropping.",
-                    elapsed_ms,
-                )
+                # Synchronize only the encoder branch. The Pi0.5 main stream is
+                # independent and continues unless infer() has reached its join.
+                end_event.synchronize()
+                gpu_ms = float(start_event.elapsed_time(end_event))
 
-            return latents_np  # (48, 1152) float32
+            latents_np = (
+                latents.detach()
+                .to(device="cpu", dtype=torch.float32)
+                .numpy()
+            )
+            wall_ms = (time.perf_counter() - wall_start) * 1000.0
+
+            logger.debug(
+                "QFAE encoder inference_id=%s wall=%.2fms gpu=%.2fms stream=%s",
+                inference_id,
+                wall_ms,
+                gpu_ms,
+                self._encoder_stream.cuda_stream,
+            )
+            return _EncoderResult(inference_id, latents_np, gpu_ms)
 
         except Exception:
-            logger.exception("Encoder error (non-fatal; will return None latents)")
-            return None
+            logger.exception(
+                "Encoder error for inference %s (non-fatal; returning no latents)",
+                inference_id,
+            )
+            return _EncoderResult(inference_id, None, None)
 
     def infer(self, obs: dict[str, Any]) -> dict[str, Any]:
-        """
-        主推理入口。
+        """Run Pi0.5 and QFAE concurrently after their shared SigLIP prefix."""
 
-        并行执行：
-          - Pi05 主线程：SigLIP → projector → transformer → denoise → actions
-          - Encoder 后台线程：启动于 SigLIP 完成时，6.4ms 后完成
+        inference_id = self._begin_inference()
+        pi05_start = time.perf_counter()
 
-        Actions 出来时等待 encoder（timeout 50ms，正常 <1ms 因为早就完成了）。
-        Encoder 失败或超时时 latents 为 None，actions 照常返回。
-        """
-        self._encoder_future = None  # 每次 infer 都重置
-
-        # Pi05 主推理（内部会触发 _on_vision_features → 启动 encoder）
+        # embed_prefix triggers _on_vision_features. The callback places QFAE
+        # work on _encoder_stream; this thread continues on the Pi0.5 stream.
         result = self.base_policy.infer(obs)
+        pi05_ms = (time.perf_counter() - pi05_start) * 1000.0
 
-        # Actions 出来了，等待 encoder 完成
         latents = None
-        if self._encoder_future is not None:
+        encoder_gpu_ms = None
+        join_start = time.perf_counter()
+        encoder_future = self._encoder_future
+        if encoder_future is None:
+            logger.warning(
+                "No QFAE encoder job for inference %s; returning actions only.",
+                inference_id,
+            )
+        else:
             try:
-                # 超时 50ms：正常 encoder 6.4ms 早完成，超时说明 GPU 争用或异常
-                latents = self._encoder_future.result(timeout=0.05)
-                if latents is None:
-                    logger.warning(
-                        "Encoder returned None (check error logs above); "
-                        "latents will be missing this frame"
+                encoder_result = encoder_future.result(timeout=0.05)
+                if encoder_result.inference_id != inference_id:
+                    logger.error(
+                        "Dropping mismatched QFAE result: expected inference %s, "
+                        "got %s.",
+                        inference_id,
+                        encoder_result.inference_id,
                     )
+                else:
+                    latents = encoder_result.latents
+                    encoder_gpu_ms = encoder_result.gpu_ms
+                    if latents is None:
+                        logger.warning(
+                            "Encoder returned no latents for inference %s; "
+                            "actions are unaffected.",
+                            inference_id,
+                        )
+                if self._outstanding_encoder_future is encoder_future:
+                    self._outstanding_encoder_future = None
             except TimeoutError:
+                cancelled = encoder_future.cancel()
+                if cancelled and self._outstanding_encoder_future is encoder_future:
+                    self._outstanding_encoder_future = None
                 logger.error(
-                    "Encoder timeout (>50ms), frame will have no latents. "
-                    "Expected ~6ms; check GPU load or model configuration."
+                    "Encoder timeout for inference %s (>50ms, cancelled=%s); "
+                    "returning actions without latents.",
+                    inference_id,
+                    cancelled,
                 )
             except Exception:
-                logger.exception("Failed to retrieve encoder result")
+                if self._outstanding_encoder_future is encoder_future:
+                    self._outstanding_encoder_future = None
+                logger.exception(
+                    "Failed to retrieve encoder result for inference %s",
+                    inference_id,
+                )
+
+        join_ms = (time.perf_counter() - join_start) * 1000.0
+        logger.debug(
+            "Parallel inference id=%s pi05=%.2fms encoder_gpu_ms=%s join=%.2fms",
+            inference_id,
+            pi05_ms,
+            encoder_gpu_ms,
+            join_ms,
+        )
 
         result["qfae_latents"] = latents
         return result
