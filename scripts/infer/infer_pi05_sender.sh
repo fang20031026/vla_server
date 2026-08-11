@@ -5,8 +5,8 @@
 # 由 QFAE encoder 把三路相机压成 48x1152 latents，随 actions 一起返回给
 # A 的 client，再由 client 转发给 B。
 #
-# Encoder 在后台线程与去噪循环并行（实测 6.4ms vs 80ms），耗时被完全隐藏；
-# encoder 出错或超时时 latents 为 None，actions 照常输出，不影响 A 自身动作。
+# Encoder 使用独立 CUDA stream 与 Pi0.5 后半段并行；实际重叠程度取决于 GPU
+# 资源竞争。encoder 出错或 join 超时时 latents 为 None，A 的 actions 照常输出。
 #
 # 对照：B 侧（接收端）用 scripts/infer/infer_pi05_qfae.sh，不传 encoder。
 
@@ -27,9 +27,9 @@ RTC_DELAY="${RTC_DELAY:-0}"
 PORT="${PORT:-8000}"
 ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
 TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
-# sync：观测整包直达 policy，latents 随 actions 一起返回，最简单。
-# async：经共享内存中转，支持 obs_timestamp 回传（warmup 脚本需要）。
-#        latents 回传需要额外的输出缓冲区（暂未实现，返回的 latents 为 None）。
+# sync：观测整包直达 policy，latents 随 actions 一起返回。
+# async：经共享内存中转，action/latents/timestamp 以 frame_id 原子提交并返回。
+# 两种模式都支持 A 侧 sender。
 SERVER_TYPE="${SERVER_TYPE:-async}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

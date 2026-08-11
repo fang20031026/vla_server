@@ -68,6 +68,43 @@ class BufferConfig:
     output_qfae_latents: bool = False
 
 
+class QfaeLatentUseLimiter:
+    """Allow each monotonically identified latent into at most N inferences."""
+
+    def __init__(self, max_uses: int) -> None:
+        if max_uses < 1:
+            raise ValueError(f"qfae_max_uses must be >= 1, got {max_uses}")
+        self.max_uses = max_uses
+        self.last_generation: int | None = None
+        self.use_count = 0
+
+    def reset(self) -> None:
+        self.last_generation = None
+        self.use_count = 0
+
+    def decide(self, generation: int | None) -> tuple[bool, str, int]:
+        """Return (should_use, status, use_index) for one real inference."""
+        if generation is None:
+            return False, "missing", 0
+
+        generation = int(generation)
+        if self.last_generation is not None and generation < self.last_generation:
+            # A newer latent has already been observed. Never regress to an older
+            # value, even if a buggy/reconnected client delivers it later.
+            return False, "skip_regressed_generation", 0
+
+        if self.last_generation is None or generation > self.last_generation:
+            self.last_generation = generation
+            self.use_count = 0
+
+        if self.use_count >= self.max_uses:
+            return False, "skip_exhausted", 0
+
+        self.use_count += 1
+        status = "used_new" if self.use_count == 1 else "used_reuse"
+        return True, status, self.use_count
+
+
 def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.ndarray:
     """Return actions in the 34-dim executor layout by preserving observed chassis."""
     actions = np.asarray(actions)
@@ -127,6 +164,7 @@ class SharedBuffers:
     prompt: SharedDataBuffer
     input_timestamp: SharedDataBuffer
     output_timestamp: SharedDataBuffer
+    output_frame_id: SharedDataBuffer
     output_action: SharedDataBuffer
     reset_flag: SharedDataBuffer
     actual_action_executed: SharedDataBuffer | None = None
@@ -139,6 +177,7 @@ class SharedBuffers:
     # pairs zero-fill with a False mask. This flag carries that distinction
     # across the process boundary.
     qfae_latents_valid: SharedDataBuffer | None = None
+    qfae_latents_generation: SharedDataBuffer | None = None
     # Sender mode: output qfae_latents (A 侧编码后回传给 client)
     output_qfae_latents: SharedDataBuffer | None = None
     output_qfae_latents_valid: SharedDataBuffer | None = None
@@ -154,6 +193,7 @@ class SharedBuffers:
             prompt=SharedDataBuffer((config.prompt_size,), np.uint8),
             input_timestamp=SharedDataBuffer((1,), np.float64),
             output_timestamp=SharedDataBuffer((1,), np.float64),
+            output_frame_id=SharedDataBuffer((1,), np.uint64),
             output_action=SharedDataBuffer(config.action_size, np.float64),
             reset_flag=SharedDataBuffer((1,), np.uint8),
         )
@@ -164,6 +204,7 @@ class SharedBuffers:
         if config.use_qfae_latents:
             buffers.qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
             buffers.qfae_latents_valid = SharedDataBuffer((1,), np.uint8)
+            buffers.qfae_latents_generation = SharedDataBuffer((1,), np.uint64)
         # Sender mode: output qfae_latents (A 侧编码后回传给 client)
         if config.output_qfae_latents:
             buffers.output_qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
@@ -180,6 +221,7 @@ class SharedBuffers:
             self.prompt,
             self.input_timestamp,
             self.output_timestamp,
+            self.output_frame_id,
             self.output_action,
             self.reset_flag,
         ]:
@@ -192,6 +234,8 @@ class SharedBuffers:
             self.qfae_latents.close()
         if self.qfae_latents_valid is not None:
             self.qfae_latents_valid.close()
+        if self.qfae_latents_generation is not None:
+            self.qfae_latents_generation.close()
         if self.output_qfae_latents is not None:
             self.output_qfae_latents.close()
         if self.output_qfae_latents_valid is not None:
@@ -240,27 +284,35 @@ class SubAndPubWorker(mp.Process):
         )
         await server.wait_closed()
 
+    def _read_output_snapshot(self, last_frame_id: int) -> dict[str, Any] | None:
+        """Read one completely committed inference result."""
+
+        with _mp_lock:
+            frame_id = int(self._buffers.output_frame_id.read()[0])
+            if frame_id == last_frame_id:
+                return None
+
+            response = {
+                "frame_id": frame_id,
+                "obs_timestamp": float(self._buffers.output_timestamp.read()[0]),
+                "actions": self._buffers.output_action.read(),
+            }
+
+            # Sender mode: include output_qfae_latents from the same commit.
+            if self._buffers.output_qfae_latents is not None:
+                if bool(self._buffers.output_qfae_latents_valid.read()[0]):
+                    response["qfae_latents"] = self._buffers.output_qfae_latents.read()
+                else:
+                    response["qfae_latents"] = None
+
+            return response
+
     async def _broadcast_actions(self) -> None:
-        """Read inference results from shared memory and broadcast to receivers."""
-        last_timestamp = 0.0
+        """Read committed inference results and broadcast them to receivers."""
+        last_frame_id = 0
         while True:
-            timestamp = self._buffers.output_timestamp.read()
-            action = self._buffers.output_action.read()
-
-            if timestamp[0] != last_timestamp:
-                response = {
-                    "obs_timestamp": float(timestamp[0]),
-                    "actions": action,
-                }
-
-                # Sender mode: include output_qfae_latents if available
-                if self._buffers.output_qfae_latents is not None:
-                    if bool(self._buffers.output_qfae_latents_valid.read()[0]):
-                        latents = self._buffers.output_qfae_latents.read()
-                        response["qfae_latents"] = latents
-                    else:
-                        response["qfae_latents"] = None
-
+            response = self._read_output_snapshot(last_frame_id)
+            if response is not None:
                 packed_response = msgpack_numpy.packb(response)
 
                 for receiver in list(self._receiver_clients):
@@ -268,7 +320,7 @@ class SubAndPubWorker(mp.Process):
                         await receiver.send(packed_response)
                     except Exception:
                         continue
-                last_timestamp = timestamp[0]
+                last_frame_id = int(response["frame_id"])
 
             await asyncio.sleep(0.001)
 
@@ -306,6 +358,8 @@ class SubAndPubWorker(mp.Process):
         # New sender connection indicates new trajectory, set reset flag
         with _mp_lock:
             self._buffers.reset_flag.write(np.array([1], dtype=np.uint8))
+            if self._buffers.qfae_latents_valid is not None:
+                self._buffers.qfae_latents_valid.write(np.array([0], dtype=np.uint8))
         module_logger.info("Reset flag set for new trajectory")
 
         while True:
@@ -317,6 +371,8 @@ class SubAndPubWorker(mp.Process):
                 if isinstance(obs, dict) and obs.get("reset") == 1:
                     with _mp_lock:
                         self._buffers.reset_flag.write(np.array([1], dtype=np.uint8))
+                        if self._buffers.qfae_latents_valid is not None:
+                            self._buffers.qfae_latents_valid.write(np.array([0], dtype=np.uint8))
                     module_logger.info("Reset flag set via client message")
                     continue
 
@@ -342,6 +398,33 @@ class SubAndPubWorker(mp.Process):
 
     def _write_observation_to_buffers(self, obs: dict[str, Any]) -> None:
         """Write observation data to shared memory buffers."""
+        # Validate latent payload and generation before writing any observation
+        # fields. A malformed latent must not partially commit a new timestamp
+        # while leaving the previous latent marked valid.
+        incoming = None
+        latents = None
+        generation = None
+        if self._buffers.qfae_latents is not None:
+            incoming = obs.get("qfae_latents")
+            if incoming is not None:
+                latents = np.asarray(incoming, dtype=np.float32)
+                expected = self._buffers.qfae_latents.data_shape
+                if latents.shape != expected:
+                    raise ValueError(
+                        f"qfae_latents shape {latents.shape} does not match server "
+                        f"buffer {expected}. The client must send exactly "
+                        f"{expected[0]} x {expected[1]} float32 latents."
+                    )
+                raw_generation = obs.get("qfae_latents_generation")
+                if not isinstance(raw_generation, (int, np.integer)):
+                    raise ValueError(
+                        "qfae_latents_generation must be an integer whenever "
+                        "qfae_latents is present"
+                    )
+                generation = int(raw_generation)
+                if generation < 1 or generation > np.iinfo(np.uint64).max:
+                    raise ValueError(f"Invalid qfae_latents_generation: {generation}")
+
         with _mp_lock:
             self._buffers.state.write(np.array(obs["state"], dtype=np.float64))
             self._buffers.head.write(
@@ -375,23 +458,13 @@ class SubAndPubWorker(mp.Process):
                 )
 
             if self._buffers.qfae_latents is not None:
-                incoming = obs.get("qfae_latents")
                 if incoming is not None:
-                    latents = np.asarray(incoming, dtype=np.float32)
-                    expected = self._buffers.qfae_latents.data_shape
-                    # The buffer is fixed-size, so np.copyto would raise on a
-                    # mismatch anyway. Check first to name the actual problem:
-                    # a client sending a token count the server was not sized for.
-                    if latents.shape != expected:
-                        raise ValueError(
-                            f"qfae_latents shape {latents.shape} does not match server "
-                            f"buffer {expected}. The client must send exactly "
-                            f"{expected[0]} x {expected[1]} float32 latents."
-                        )
                     self._buffers.qfae_latents.write(latents)
-                # Written on both branches: a client that stops sending latents
-                # mid-run must not leave the previous frame's latents marked
-                # valid, or inference would silently reuse a stale external view.
+                    self._buffers.qfae_latents_generation.write(
+                        np.array([generation], dtype=np.uint64)
+                    )
+                # clientB normally repeats its cache on every observation. A
+                # missing value is therefore an explicit reset/degrade signal.
                 self._buffers.qfae_latents_valid.write(
                     np.array([1 if incoming is not None else 0], dtype=np.uint8)
                 )
@@ -409,17 +482,35 @@ class WebsocketPolicyServerAsynchronous:
         use_rtc: bool = False,
         use_qfae_latents: bool = False,
         output_qfae_latents: bool = False,
+        qfae_max_uses: int = 2,
+        qfae_stats_every: int = 100,
+        qfae_log_each_inference: bool = True,
     ) -> None:
+        if qfae_stats_every < 0:
+            raise ValueError("qfae_stats_every must be >= 0")
         self._policy = policy
         self._config = buffer_config or BufferConfig()
         self._config.use_rtc = use_rtc
         self._config.use_qfae_latents = use_qfae_latents
         self._config.output_qfae_latents = output_qfae_latents
         self._buffers = SharedBuffers.create(self._config)
+        self._output_frame_id = 0
+        self._qfae_limiter = QfaeLatentUseLimiter(qfae_max_uses)
+        self._qfae_stats_every = qfae_stats_every
+        self._qfae_log_each_inference = qfae_log_each_inference
+        self._qfae_total_inferences = 0
+        self._qfae_stats = {
+            "used_new": 0,
+            "used_reuse": 0,
+            "missing": 0,
+            "skip_exhausted": 0,
+            "skip_regressed_generation": 0,
+        }
         if use_qfae_latents:
             module_logger.info(
-                "QFAE latents relay enabled (input): %s x %s float32 per frame",
+                "QFAE latents relay enabled (input): %s x %s float32, max uses=%s",
                 *self._config.qfae_latents_size,
+                qfae_max_uses,
             )
         if output_qfae_latents:
             module_logger.info(
@@ -440,6 +531,43 @@ class WebsocketPolicyServerAsynchronous:
     def serve_forever(self) -> None:
         """Run inference loop indefinitely."""
         self._run_inference_loop()
+
+    def _reset_qfae_tracking(self) -> None:
+        self._qfae_limiter.reset()
+        self._qfae_total_inferences = 0
+        for key in self._qfae_stats:
+            self._qfae_stats[key] = 0
+
+    def _record_qfae_result(
+        self,
+        *,
+        generation: int | None,
+        status: str,
+        use_index: int,
+        action_shape: tuple[int, ...],
+        infer_ms: float,
+    ) -> None:
+        self._qfae_total_inferences += 1
+        self._qfae_stats[status] += 1
+        if self._qfae_log_each_inference:
+            module_logger.info(
+                "[QFAE] infer=%s generation=%s status=%s use=%s/%s "
+                "latent=%s action=%s infer_ms=%.2f",
+                self._qfae_total_inferences, generation, status, use_index,
+                self._qfae_limiter.max_uses,
+                self._config.qfae_latents_size if status.startswith("used_") else None,
+                action_shape, infer_ms,
+            )
+        if self._qfae_stats_every and self._qfae_total_inferences % self._qfae_stats_every == 0:
+            with_latent = self._qfae_stats["used_new"] + self._qfae_stats["used_reuse"]
+            module_logger.info(
+                "[QFAE STATS] total=%s with_latent=%s used_new=%s used_reuse=%s "
+                "missing=%s skip_exhausted=%s skip_regressed_generation=%s",
+                self._qfae_total_inferences, with_latent, self._qfae_stats["used_new"],
+                self._qfae_stats["used_reuse"], self._qfae_stats["missing"],
+                self._qfae_stats["skip_exhausted"],
+                self._qfae_stats["skip_regressed_generation"],
+            )
 
     def _run_inference_loop(self) -> None:
         """Main inference loop reading from shared memory."""
@@ -476,6 +604,7 @@ class WebsocketPolicyServerAsynchronous:
             if reset_flag:
                 self._buffers.reset_flag.write(np.array([0], dtype=np.uint8))
                 self._policy.reset()
+                self._reset_qfae_tracking()
                 module_logger.info("Policy reset for new trajectory")
 
             obs_head = self._buffers.head.read()
@@ -496,9 +625,20 @@ class WebsocketPolicyServerAsynchronous:
                 else None
             )
             qfae_latents = None
+            qfae_generation = None
+            qfae_status = "missing"
+            qfae_use_index = 0
             if self._buffers.qfae_latents is not None:
                 if bool(self._buffers.qfae_latents_valid.read()[0]):
                     qfae_latents = self._buffers.qfae_latents.read()
+                    qfae_generation = int(
+                        self._buffers.qfae_latents_generation.read()[0]
+                    )
+                should_use, qfae_status, qfae_use_index = self._qfae_limiter.decide(
+                    qfae_generation
+                )
+                if not should_use:
+                    qfae_latents = None
 
         obs_dict = {
             "state": obs_state.reshape(-1)[:MODEL_ACTION_DIM],
@@ -527,23 +667,38 @@ class WebsocketPolicyServerAsynchronous:
         action["actions"] = _append_chassis_from_state(action["actions"], obs_state)
         infer_ms = (time.perf_counter() - t0) * 1000.0
         module_logger.debug("Inference time: %.2f ms", infer_ms)
+        if self._config.use_qfae_latents:
+            self._record_qfae_result(
+                generation=qfae_generation,
+                status=qfae_status,
+                use_index=qfae_use_index,
+                action_shape=tuple(action["actions"].shape),
+                infer_ms=infer_ms,
+            )
 
-        self._buffers.output_timestamp.write(obs_timestamp)
-        self._buffers.output_action.write(action["actions"])
+        # Publish one atomic result snapshot. output_frame_id is written last
+        # and acts as the commit marker observed by the broadcaster.
+        with _mp_lock:
+            self._buffers.output_action.write(action["actions"])
 
-        # Sender mode: write output qfae_latents to shared memory
-        if self._buffers.output_qfae_latents is not None:
-            latents = action.get("qfae_latents")
-            if latents is not None:
+            if self._buffers.output_qfae_latents is not None:
+                latents = action.get("qfae_latents")
                 if isinstance(latents, np.ndarray):
-                    self._buffers.output_qfae_latents.write(latents.astype(np.float32))
-                    self._buffers.output_qfae_latents_valid.write(np.array([1], dtype=np.uint8))
+                    self._buffers.output_qfae_latents.write(
+                        latents.astype(np.float32)
+                    )
+                    valid = 1
                 else:
-                    # latents 为 None（encoder 失败）
-                    self._buffers.output_qfae_latents_valid.write(np.array([0], dtype=np.uint8))
-            else:
-                # policy 没返回 qfae_latents（不是 sender 模式）
-                self._buffers.output_qfae_latents_valid.write(np.array([0], dtype=np.uint8))
+                    valid = 0
+                self._buffers.output_qfae_latents_valid.write(
+                    np.array([valid], dtype=np.uint8)
+                )
+
+            self._buffers.output_timestamp.write(obs_timestamp)
+            self._output_frame_id += 1
+            self._buffers.output_frame_id.write(
+                np.array([self._output_frame_id], dtype=np.uint64)
+            )
 
 
 class DummyPolicy(BasePolicy):

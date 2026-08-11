@@ -18,6 +18,9 @@ PORT="${PORT:-8000}"
 ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
 TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
 SERVER_TYPE="${SERVER_TYPE:-async}"  # sync 或 async
+QFAE_MAX_USES="${QFAE_MAX_USES:-2}"
+QFAE_STATS_EVERY="${QFAE_STATS_EVERY:-100}"
+QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
 # async 服务端经共享内存在两进程间中转观测，缓冲区是定长的，
 # 需显式开启才会为 latents 分配空间并转发。sync 直接整包传递，此开关无作用。
 # tyro 为 bool 字段生成的是成对开关（--use-qfae-latents / --no-use-qfae-latents），
@@ -29,14 +32,16 @@ else
     QFAE_FLAG="--no-use-qfae-latents"
 fi
 
+if [ "$QFAE_LOG_EACH_INFERENCE" = "1" ]; then
+    QFAE_LOG_FLAG="--qfae-log-each-inference"
+else
+    QFAE_LOG_FLAG="--no-qfae-log-each-inference"
+fi
+
 # ==================== QFAE Latent 配置 ====================
-# 注意：当前版本需要客户端在每次推理请求中传入 qfae_latents
-# latents shape: (48, 1152) 或 (N, 1152)
-#
-# 未来可以扩展为：
-# - 从固定文件加载 latents
-# - 从实时编码器获取 latents
-# - 支持 latent 缓存
+# clientB 在每次观测中重复最近收到的 latent；服务端按 generation 限制
+# 同一份 latent 最多真正进入 QFAE 模型 QFAE_MAX_USES 次。
+# latents shape 固定为 (48, 1152)。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -51,6 +56,7 @@ echo "端口: $PORT"
 echo "服务类型: $SERVER_TYPE"
 echo "CFG Beta: $CFG_BETA"
 echo "去噪步数: $DENOISE_NUM_STEPS"
+echo "同一 latent 最大消费次数: $QFAE_MAX_USES"
 echo "=========================================="
 
 cd "$REPO_ROOT"
@@ -65,4 +71,7 @@ PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" python src/serving/serve_policy.py \
     --denoise_num_steps=${DENOISE_NUM_STEPS} \
     --rtc_delay=${RTC_DELAY} \
     --server_type="${SERVER_TYPE}" \
-    ${QFAE_FLAG}
+    --qfae-max-uses=${QFAE_MAX_USES} \
+    --qfae-stats-every=${QFAE_STATS_EVERY} \
+    ${QFAE_FLAG} \
+    ${QFAE_LOG_FLAG}

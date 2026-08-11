@@ -84,3 +84,208 @@ def test_append_chassis_from_state_rejects_unexpected_action_dim():
 
     with pytest.raises(ValueError, match="Expected action dim 31 or 34"):
         module._append_chassis_from_state(actions, state)
+
+
+def test_output_snapshot_is_invisible_until_frame_id_commit():
+    module = _load_async_server_module()
+    config = module.BufferConfig(
+        head_img_size=(1,),
+        left_img_size=(1,),
+        right_img_size=(1,),
+        state_size=(1,),
+        action_size=(2, 3),
+        prompt_size=1,
+        qfae_latents_size=(2, 4),
+        output_qfae_latents=True,
+    )
+    buffers = module.SharedBuffers.create(config)
+    worker = module.SubAndPubWorker(
+        host="127.0.0.1",
+        port=0,
+        buffers=buffers,
+        use_prompt=False,
+        prompt_size=1,
+    )
+
+    try:
+        assert worker._read_output_snapshot(last_frame_id=0) is None
+
+        actions_1 = np.full((2, 3), 1.0, dtype=np.float64)
+        latents_1 = np.full((2, 4), 10.0, dtype=np.float32)
+        buffers.output_action.write(actions_1)
+        buffers.output_qfae_latents.write(latents_1)
+        buffers.output_qfae_latents_valid.write(np.array([1], dtype=np.uint8))
+        buffers.output_timestamp.write(np.array([100.0], dtype=np.float64))
+
+        # Payload writes alone are not visible before the commit marker advances.
+        assert worker._read_output_snapshot(last_frame_id=0) is None
+
+        buffers.output_frame_id.write(np.array([1], dtype=np.uint64))
+        snapshot_1 = worker._read_output_snapshot(last_frame_id=0)
+        assert snapshot_1 is not None
+        assert snapshot_1["frame_id"] == 1
+        assert snapshot_1["obs_timestamp"] == 100.0
+        np.testing.assert_array_equal(snapshot_1["actions"], actions_1)
+        np.testing.assert_array_equal(snapshot_1["qfae_latents"], latents_1)
+
+        actions_2 = np.full((2, 3), 2.0, dtype=np.float64)
+        buffers.output_action.write(actions_2)
+        buffers.output_timestamp.write(np.array([200.0], dtype=np.float64))
+
+        # A reader that consumed frame 1 cannot observe a half-written frame 2.
+        assert worker._read_output_snapshot(last_frame_id=1) is None
+
+        buffers.output_qfae_latents_valid.write(np.array([0], dtype=np.uint8))
+        buffers.output_frame_id.write(np.array([2], dtype=np.uint64))
+        snapshot_2 = worker._read_output_snapshot(last_frame_id=1)
+        assert snapshot_2 is not None
+        assert snapshot_2["frame_id"] == 2
+        assert snapshot_2["obs_timestamp"] == 200.0
+        np.testing.assert_array_equal(snapshot_2["actions"], actions_2)
+        assert snapshot_2["qfae_latents"] is None
+    finally:
+        buffers.close()
+
+
+def test_qfae_limiter_uses_each_generation_at_most_twice_and_never_regresses():
+    module = _load_async_server_module()
+    limiter = module.QfaeLatentUseLimiter(max_uses=2)
+
+    assert limiter.decide(10) == (True, "used_new", 1)
+    assert limiter.decide(10) == (True, "used_reuse", 2)
+    assert limiter.decide(10) == (False, "skip_exhausted", 0)
+
+    # A newer latent immediately invalidates the old generation.
+    assert limiter.decide(11) == (True, "used_new", 1)
+    assert limiter.decide(10) == (False, "skip_regressed_generation", 0)
+    assert limiter.decide(11) == (True, "used_reuse", 2)
+    assert limiter.decide(11) == (False, "skip_exhausted", 0)
+
+    limiter.reset()
+    assert limiter.decide(None) == (False, "missing", 0)
+    assert limiter.decide(10) == (True, "used_new", 1)
+
+
+def test_input_buffer_commits_latent_and_generation_together():
+    module = _load_async_server_module()
+    config = module.BufferConfig(
+        head_img_size=(1,),
+        left_img_size=(1,),
+        right_img_size=(1,),
+        state_size=(1,),
+        action_size=(1, 1),
+        prompt_size=1,
+        use_prompt=False,
+        use_qfae_latents=True,
+        qfae_latents_size=(2, 4),
+    )
+    buffers = module.SharedBuffers.create(config)
+    worker = module.SubAndPubWorker(
+        host="127.0.0.1", port=0, buffers=buffers, use_prompt=False, prompt_size=1
+    )
+    base_obs = {
+        "state": np.array([1.0]),
+        "images": {
+            "cam_high": np.array([2.0]),
+            "cam_left_wrist": np.array([3.0]),
+            "cam_right_wrist": np.array([4.0]),
+        },
+        "obs_timestamp": 10.0,
+    }
+
+    try:
+        obs = dict(base_obs)
+        obs["images"] = dict(base_obs["images"])
+        obs["qfae_latents"] = np.full((2, 4), 7.0, dtype=np.float32)
+        obs["qfae_latents_generation"] = 9
+        worker._write_observation_to_buffers(obs)
+
+        assert bool(buffers.qfae_latents_valid.read()[0])
+        assert int(buffers.qfae_latents_generation.read()[0]) == 9
+        np.testing.assert_array_equal(
+            buffers.qfae_latents.read(), np.full((2, 4), 7.0, dtype=np.float32)
+        )
+
+        missing = dict(base_obs)
+        missing["images"] = dict(base_obs["images"])
+        missing["obs_timestamp"] = 11.0
+        worker._write_observation_to_buffers(missing)
+        assert not bool(buffers.qfae_latents_valid.read()[0])
+
+        # Invalid latent is rejected before timestamp or any other field commits.
+        malformed = dict(base_obs)
+        malformed["images"] = dict(base_obs["images"])
+        malformed["obs_timestamp"] = 12.0
+        malformed["qfae_latents"] = np.ones((1, 4), dtype=np.float32)
+        malformed["qfae_latents_generation"] = 10
+        with pytest.raises(ValueError, match="qfae_latents shape"):
+            worker._write_observation_to_buffers(malformed)
+        assert float(buffers.input_timestamp.read()[0]) == 11.0
+    finally:
+        buffers.close()
+
+
+def test_real_inference_path_consumes_same_latent_only_twice():
+    module = _load_async_server_module()
+
+    class FakePolicy:
+        def __init__(self):
+            self.received = []
+
+        def infer(self, obs):
+            self.received.append(obs.get("qfae_latents"))
+            return {"actions": np.zeros((32, 31), dtype=np.float64)}
+
+        def reset(self):
+            pass
+
+    config = module.BufferConfig(
+        head_img_size=(1,), left_img_size=(1,), right_img_size=(1,),
+        state_size=(34,), action_size=(32, 34), prompt_size=1,
+        use_prompt=False, use_qfae_latents=True, qfae_latents_size=(2, 4),
+    )
+    buffers = module.SharedBuffers.create(config)
+    server = object.__new__(module.WebsocketPolicyServerAsynchronous)
+    server._policy = FakePolicy()
+    server._config = config
+    server._buffers = buffers
+    server._output_frame_id = 0
+    server._qfae_limiter = module.QfaeLatentUseLimiter(max_uses=2)
+    server._qfae_stats_every = 0
+    server._qfae_log_each_inference = False
+    server._qfae_total_inferences = 0
+    server._qfae_stats = {
+        "used_new": 0, "used_reuse": 0, "missing": 0,
+        "skip_exhausted": 0, "skip_regressed_generation": 0,
+    }
+
+    try:
+        buffers.state.write(np.zeros(34, dtype=np.float64))
+        buffers.head.write(np.zeros(1, dtype=np.float32))
+        buffers.left.write(np.zeros(1, dtype=np.float32))
+        buffers.right.write(np.zeros(1, dtype=np.float32))
+        buffers.qfae_latents_valid.write(np.array([1], dtype=np.uint8))
+
+        # Same generation: first two model calls receive it, third does not.
+        # Generation 2 then supersedes 1; a later regression to 1 is rejected.
+        for timestamp, generation in enumerate([1, 1, 1, 2, 1], start=1):
+            buffers.qfae_latents.write(
+                np.full((2, 4), generation, dtype=np.float32)
+            )
+            buffers.qfae_latents_generation.write(
+                np.array([generation], dtype=np.uint64)
+            )
+            server._process_inference(float(timestamp))
+
+        assert [value is not None for value in server._policy.received] == [
+            True, True, False, True, False
+        ]
+        assert server._qfae_stats == {
+            "used_new": 2,
+            "used_reuse": 1,
+            "missing": 0,
+            "skip_exhausted": 1,
+            "skip_regressed_generation": 1,
+        }
+    finally:
+        buffers.close()

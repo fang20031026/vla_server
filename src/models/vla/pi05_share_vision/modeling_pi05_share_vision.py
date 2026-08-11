@@ -1747,18 +1747,24 @@ class Pi05ShareVisionModel(PreTrainedModel):
             latent_masks = torch.ones(
                 bsize, latents.shape[1], dtype=torch.bool, device=device
             )
-            # 外部 latents 时，images 只包含 B 的本体相机，不含外部视角
-            idx = 0  # body_images = images（全部）
+            # 外部 latents 时，images 只包含 B 的本体相机，不含外部视角。
+            # 必须保留全部 images：A 的 latent 是对 B 视觉的补充，不是替代。
+            # 旧实现把 idx 设成 0 后又执行 images[:idx]，结果会把 B 的三路
+            # 图像全部丢掉，prefix 只剩 A latent + language。
+            body_images = images
+            body_masks = image_masks
         else:
             # 原有逻辑：从 images[external_camera_index:] 提取外部相机并编码
             latents, latent_masks, _ = self._encode_external_view(images, image_masks)
             idx = self.config.external_camera_index
-        body_images = images[:idx] if images is not None and len(images) > idx else images
-        body_masks = (
-            image_masks[:idx]
-            if image_masks is not None and len(image_masks) > idx
-            else image_masks
-        )
+            body_images = (
+                images[:idx] if images is not None and len(images) > idx else images
+            )
+            body_masks = (
+                image_masks[:idx]
+                if image_masks is not None and len(image_masks) > idx
+                else image_masks
+            )
 
         prefix_embs, prefix_pad_masks, prefix_att_masks, num_img_embs_sum = self.embed_prefix(
             body_images, body_masks, input_ids, attention_mask,
