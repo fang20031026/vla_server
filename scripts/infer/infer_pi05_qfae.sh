@@ -7,7 +7,7 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== 模型配置 ====================
 # Pi05-QFAE 模型路径
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/checkpoint-10000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000}"
 
 # ==================== 推理参数 ====================
 DATASET_NAME="${DATASET_NAME:-astribot}"
