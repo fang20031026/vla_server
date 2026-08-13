@@ -109,41 +109,52 @@ def test_restore_rejects_wrong_compact_action_dimension():
         )
 
 
-def test_known_checkpoint_mask_is_repaired_and_transforms_are_rebuilt():
+def test_select_state_for_action_layout_skips_head_and_keeps_chassis():
     module = _load_policy_module()
+    state = np.arange(34, dtype=np.float64) + 1000
 
-    class Processor:
-        action_valid_dim = {
-            name: list(value) for name, value in CHASSIS_WITHOUT_HEAD_LAYOUT.items()
-        }
-        action_delta_mask = (9, 9, -1, 9, -1, -2, 3)
-
-        def __init__(self):
-            self.input_builds = 0
-            self.output_builds = 0
-
-        def build_input_transforms(self):
-            self.input_builds += 1
-            return ("input", self.input_builds)
-
-        def build_output_transforms(self):
-            self.output_builds += 1
-            return ("output", self.output_builds)
-
-    processor = Processor()
-
-    assert module.apply_checkpoint_compatibility(processor)
-    assert processor.action_delta_mask == (9, 9, -1, 9, -1, -3)
-    assert processor.input_transforms == ("input", 1)
-    assert processor.output_transforms == ("output", 1)
-
-
-def test_unrelated_checkpoint_mask_is_not_changed():
-    module = _load_policy_module()
-    processor = types.SimpleNamespace(
-        action_valid_dim={"torso": (0, 9)},
-        action_delta_mask=(9,),
+    compact = module.select_state_for_action_layout(
+        state, CHASSIS_WITHOUT_HEAD_LAYOUT
     )
 
-    assert not module.apply_checkpoint_compatibility(processor)
-    assert processor.action_delta_mask == (9,)
+    assert compact.shape == (32,)
+    np.testing.assert_array_equal(compact[:29], state[:29])
+    np.testing.assert_array_equal(compact[29:32], state[31:34])
+
+
+def test_post_process_restores_chassis_delta_against_chassis_state():
+    module = _load_policy_module()
+    state = np.arange(34, dtype=np.float64) + 1000
+    delta_actions = np.zeros((2, 32), dtype=np.float32)
+    delta_actions[:, 29:32] = [0.1, -0.2, 0.3]
+
+    class DeltaChassisProcessor:
+        action_valid_dim = CHASSIS_WITHOUT_HEAD_LAYOUT
+
+        def post_process(self, actions, compact_state, dataset_name):
+            assert dataset_name == "astribot"
+            np.testing.assert_array_equal(compact_state[:29], state[:29])
+            np.testing.assert_array_equal(
+                compact_state[29:32], state[31:34]
+            )
+            absolute = np.asarray(actions).copy()
+            absolute[:, 29:32] += compact_state[29:32]
+            return absolute
+
+    policy = module.Policy.__new__(module.Policy)
+    policy._processor = DeltaChassisProcessor()
+
+    restored = policy._post_process_actions(
+        delta_actions, state, "astribot"
+    )
+
+    assert restored.shape == (2, 34)
+    np.testing.assert_array_equal(
+        restored[:, 29:31], np.broadcast_to(state[29:31], (2, 2))
+    )
+    np.testing.assert_allclose(
+        restored[:, 31:34],
+        np.broadcast_to(
+            state[31:34] + [0.1, -0.2, 0.3], (2, 3)
+        ),
+    )

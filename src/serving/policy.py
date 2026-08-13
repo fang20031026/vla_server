@@ -34,45 +34,6 @@ _DEFAULT_KEY_MAPPING: dict[str, Any] = {
     "qfae_latents": "qfae_latents",
 }
 
-_CHASSIS_WITHOUT_HEAD_ACTION_VALID_DIM = {
-    "torso": (0, 9),
-    "left_arm": (9, 18),
-    "left_gripper": (18, 19),
-    "right_arm": (19, 28),
-    "right_gripper": (28, 29),
-    "chassis": (31, 34),
-}
-_LEGACY_CHASSIS_DELTA_MASK = (9, 9, -1, 9, -1, -2, 3)
-_ABSOLUTE_CHASSIS_COMPAT_MASK = (9, 9, -1, 9, -1, -3)
-
-
-def _normalized_action_valid_dim(processor: Any) -> dict[str, tuple[int, int]]:
-    action_valid_dim = getattr(processor, "action_valid_dim", None) or {}
-    return {name: tuple(value) for name, value in action_valid_dim.items()}
-
-
-def apply_checkpoint_compatibility(processor: Any) -> bool:
-    """Repair the known chassis mask typo in the affected Pi05 checkpoints."""
-    if (
-        _normalized_action_valid_dim(processor)
-        != _CHASSIS_WITHOUT_HEAD_ACTION_VALID_DIM
-        or tuple(getattr(processor, "action_delta_mask", ()) or ())
-        != _LEGACY_CHASSIS_DELTA_MASK
-    ):
-        return False
-
-    processor.action_delta_mask = _ABSOLUTE_CHASSIS_COMPAT_MASK
-    processor.input_transforms = processor.build_input_transforms()
-    processor.output_transforms = processor.build_output_transforms()
-    module_logger.warning(
-        "Detected legacy chassis action_delta_mask %s; using %s so the three "
-        "chassis dimensions remain absolute.",
-        _LEGACY_CHASSIS_DELTA_MASK,
-        _ABSOLUTE_CHASSIS_COMPAT_MASK,
-    )
-    return True
-
-
 def restore_actions_to_state_layout(
     actions: Any,
     state: Any,
@@ -112,6 +73,33 @@ def restore_actions_to_state_layout(
         ]
         compact_start += width
     return full_actions
+
+
+def select_state_for_action_layout(
+    state: Any,
+    action_valid_dim: dict[str, tuple[int, int]] | None,
+) -> np.ndarray:
+    """Select full-state dimensions in the compact model action layout."""
+    state_array = np.asarray(state).reshape(-1)
+    if not action_valid_dim:
+        return state_array
+
+    ranges = [
+        (int(start), int(end)) for start, end in action_valid_dim.values()
+    ]
+    if any(
+        start < 0 or end < start or end > state_array.size
+        for start, end in ranges
+    ):
+        raise ValueError(
+            f"action_valid_dim {ranges} is incompatible with state dim "
+            f"{state_array.size}"
+        )
+
+    return np.concatenate(
+        [state_array[start:end] for start, end in ranges],
+        axis=-1,
+    )
 
 
 class BasePolicy(abc.ABC):
@@ -322,13 +310,17 @@ class Policy(BasePolicy):
     def _post_process_actions(
         self, actions: Any, state: Any, dataset_name: str
     ) -> np.ndarray:
+        action_valid_dim = getattr(
+            self._processor, "action_valid_dim", None
+        )
+        compact_state = select_state_for_action_layout(state, action_valid_dim)
         compact_actions = self._processor.post_process(
-            actions, state, dataset_name
+            actions, compact_state, dataset_name
         )
         return restore_actions_to_state_layout(
             compact_actions,
             state,
-            getattr(self._processor, "action_valid_dim", None),
+            action_valid_dim,
         )
 
     def _calculate_execute_steps(self, current_obs_timestamp: float | None) -> int:
@@ -461,7 +453,6 @@ def create_trained_policy(
     }
     module_logger.info("Using key_mapping: %s", processor_args["key_mapping"])
     processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
-    apply_checkpoint_compatibility(processor)
 
     return Policy(
         model,
