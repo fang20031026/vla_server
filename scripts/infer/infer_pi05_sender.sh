@@ -15,7 +15,7 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== 模型配置 ====================
 # A 自己的原生 pi05（不是 stage B / joint）
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_coffee_all_pi05_20260629_1406/checkpoint-100000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/bind_box_pi05_sender/checkpoint-6000}"
 # 从 joint checkpoint 导出的 encoder（只含 QueryEncoder 权重）
 ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000/qfae_encoder}"
 

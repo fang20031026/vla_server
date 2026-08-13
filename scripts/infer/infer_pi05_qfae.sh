@@ -8,6 +8,8 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 # ==================== 模型配置 ====================
 # Pi05-QFAE 模型路径
 CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/checkpoint-10000}"
+
 
 # ==================== 推理参数 ====================
 DATASET_NAME="${DATASET_NAME:-astribot}"
@@ -18,7 +20,7 @@ PORT="${PORT:-8000}"
 ATTN_IMPLEMENTATION="${ATTN_IMPLEMENTATION:-eager}"
 TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
 SERVER_TYPE="${SERVER_TYPE:-async}"  # sync 或 async
-QFAE_MAX_USES="${QFAE_MAX_USES:-2}"
+QFAE_MAX_USES="${QFAE_MAX_USES:-100000}"
 QFAE_STATS_EVERY="${QFAE_STATS_EVERY:-100}"
 QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
 # async 服务端经共享内存在两进程间中转观测，缓冲区是定长的，
