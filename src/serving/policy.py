@@ -34,6 +34,85 @@ _DEFAULT_KEY_MAPPING: dict[str, Any] = {
     "qfae_latents": "qfae_latents",
 }
 
+_CHASSIS_WITHOUT_HEAD_ACTION_VALID_DIM = {
+    "torso": (0, 9),
+    "left_arm": (9, 18),
+    "left_gripper": (18, 19),
+    "right_arm": (19, 28),
+    "right_gripper": (28, 29),
+    "chassis": (31, 34),
+}
+_LEGACY_CHASSIS_DELTA_MASK = (9, 9, -1, 9, -1, -2, 3)
+_ABSOLUTE_CHASSIS_COMPAT_MASK = (9, 9, -1, 9, -1, -3)
+
+
+def _normalized_action_valid_dim(processor: Any) -> dict[str, tuple[int, int]]:
+    action_valid_dim = getattr(processor, "action_valid_dim", None) or {}
+    return {name: tuple(value) for name, value in action_valid_dim.items()}
+
+
+def apply_checkpoint_compatibility(processor: Any) -> bool:
+    """Repair the known chassis mask typo in the affected Pi05 checkpoints."""
+    if (
+        _normalized_action_valid_dim(processor)
+        != _CHASSIS_WITHOUT_HEAD_ACTION_VALID_DIM
+        or tuple(getattr(processor, "action_delta_mask", ()) or ())
+        != _LEGACY_CHASSIS_DELTA_MASK
+    ):
+        return False
+
+    processor.action_delta_mask = _ABSOLUTE_CHASSIS_COMPAT_MASK
+    processor.input_transforms = processor.build_input_transforms()
+    processor.output_transforms = processor.build_output_transforms()
+    module_logger.warning(
+        "Detected legacy chassis action_delta_mask %s; using %s so the three "
+        "chassis dimensions remain absolute.",
+        _LEGACY_CHASSIS_DELTA_MASK,
+        _ABSOLUTE_CHASSIS_COMPAT_MASK,
+    )
+    return True
+
+
+def restore_actions_to_state_layout(
+    actions: Any,
+    state: Any,
+    action_valid_dim: dict[str, tuple[int, int]] | None,
+) -> np.ndarray:
+    """Restore compact actions into the full robot-state layout.
+
+    Dimensions omitted by action_valid_dim keep their current state value.
+    """
+    actions_array = np.asarray(actions)
+    state_array = np.asarray(state).reshape(-1)
+    if not action_valid_dim:
+        return actions_array
+
+    ranges = sorted(
+        (int(start), int(end)) for start, end in action_valid_dim.values()
+    )
+    compact_dim = sum(end - start for start, end in ranges)
+    if actions_array.shape[-1] != compact_dim:
+        raise ValueError(
+            f"Expected compact action dim {compact_dim}, got {actions_array.shape[-1]}"
+        )
+    if any(start < 0 or end < start or end > state_array.size for start, end in ranges):
+        raise ValueError(
+            f"action_valid_dim {ranges} is incompatible with state dim "
+            f"{state_array.size}"
+        )
+
+    full_actions = np.broadcast_to(
+        state_array, actions_array.shape[:-1] + (state_array.size,)
+    ).astype(actions_array.dtype, copy=True)
+    compact_start = 0
+    for full_start, full_end in ranges:
+        width = full_end - full_start
+        full_actions[..., full_start:full_end] = actions_array[
+            ..., compact_start : compact_start + width
+        ]
+        compact_start += width
+    return full_actions
+
 
 class BasePolicy(abc.ABC):
     """Abstract base class for policy implementations."""
@@ -141,7 +220,7 @@ class Policy(BasePolicy):
                 actions = self._model.predict_actions(**batched_inputs)
 
         pred_actions = [
-            self._processor.post_process(action, state, ds_name)
+            self._post_process_actions(action, state, ds_name)
             for action, state, ds_name in zip(actions, raw_state, dataset_name)
         ]
 
@@ -175,7 +254,7 @@ class Policy(BasePolicy):
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)[0]
-            actions = self._processor.post_process(actions, state, dataset_name)
+            actions = self._post_process_actions(actions, state, dataset_name)
 
         return {"state": state, "actions": actions}
 
@@ -232,15 +311,25 @@ class Policy(BasePolicy):
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)[0]
 
-            self._last_absolute_actions = self._processor.post_process(
-                actions.clone(), state, dataset_name
-            )
-            actions = self._processor.post_process(actions, state, dataset_name)
+            actions = self._post_process_actions(actions, state, dataset_name)
+            self._last_absolute_actions = actions.copy()
 
         # Save current timestamp for next inference
         self._last_obs_timestamp = current_obs_timestamp
 
         return {"state": state, "actions": actions}
+
+    def _post_process_actions(
+        self, actions: Any, state: Any, dataset_name: str
+    ) -> np.ndarray:
+        compact_actions = self._processor.post_process(
+            actions, state, dataset_name
+        )
+        return restore_actions_to_state_layout(
+            compact_actions,
+            state,
+            getattr(self._processor, "action_valid_dim", None),
+        )
 
     def _calculate_execute_steps(self, current_obs_timestamp: float | None) -> int:
         """Calculate execute steps based on timestamp difference."""
@@ -372,6 +461,7 @@ def create_trained_policy(
     }
     module_logger.info("Using key_mapping: %s", processor_args["key_mapping"])
     processor = AutoProcessor.from_pretrained(checkpoint_dir, **processor_args)
+    apply_checkpoint_compatibility(processor)
 
     return Policy(
         model,
