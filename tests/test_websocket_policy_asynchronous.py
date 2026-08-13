@@ -86,7 +86,7 @@ def test_append_chassis_from_state_rejects_unexpected_action_dim():
         module._append_chassis_from_state(actions, state)
 
 
-def test_output_snapshot_is_invisible_until_frame_id_commit():
+def test_action_and_latent_snapshots_have_independent_commit_markers():
     module = _load_async_server_module()
     config = module.BufferConfig(
         head_img_size=(1,),
@@ -100,49 +100,43 @@ def test_output_snapshot_is_invisible_until_frame_id_commit():
     )
     buffers = module.SharedBuffers.create(config)
     worker = module.SubAndPubWorker(
-        host="127.0.0.1",
-        port=0,
-        buffers=buffers,
-        use_prompt=False,
-        prompt_size=1,
+        host="127.0.0.1", port=0, buffers=buffers, use_prompt=False, prompt_size=1
     )
 
     try:
-        assert worker._read_output_snapshot(last_frame_id=0) is None
-
-        actions_1 = np.full((2, 3), 1.0, dtype=np.float64)
-        latents_1 = np.full((2, 4), 10.0, dtype=np.float32)
-        buffers.output_action.write(actions_1)
-        buffers.output_qfae_latents.write(latents_1)
-        buffers.output_qfae_latents_valid.write(np.array([1], dtype=np.uint8))
+        actions = np.full((2, 3), 1.0, dtype=np.float64)
+        latents = np.full((2, 4), 10.0, dtype=np.float32)
+        buffers.output_action.write(actions)
         buffers.output_timestamp.write(np.array([100.0], dtype=np.float64))
+        buffers.output_qfae_latents.write(latents)
+        buffers.output_qfae_latents_timestamp.write(
+            np.array([101.0], dtype=np.float64)
+        )
+        buffers.output_qfae_latents_valid.write(np.array([1], dtype=np.uint8))
 
-        # Payload writes alone are not visible before the commit marker advances.
+        # Neither payload is visible before its own commit marker advances.
+        assert worker._read_output_snapshot(last_frame_id=0) is None
+        assert worker._read_latent_snapshot(last_generation=0) is None
+
+        buffers.output_qfae_latents_generation.write(
+            np.array([1], dtype=np.uint64)
+        )
+        latent_snapshot = worker._read_latent_snapshot(last_generation=0)
+        assert latent_snapshot is not None
+        assert latent_snapshot["type"] == "qfae_latent"
+        assert latent_snapshot["latent_generation"] == 1
+        assert latent_snapshot["source_obs_timestamp"] == 101.0
+        np.testing.assert_array_equal(latent_snapshot["qfae_latents"], latents)
+        # A latent commit does not make an unfinished action visible.
         assert worker._read_output_snapshot(last_frame_id=0) is None
 
         buffers.output_frame_id.write(np.array([1], dtype=np.uint64))
-        snapshot_1 = worker._read_output_snapshot(last_frame_id=0)
-        assert snapshot_1 is not None
-        assert snapshot_1["frame_id"] == 1
-        assert snapshot_1["obs_timestamp"] == 100.0
-        np.testing.assert_array_equal(snapshot_1["actions"], actions_1)
-        np.testing.assert_array_equal(snapshot_1["qfae_latents"], latents_1)
-
-        actions_2 = np.full((2, 3), 2.0, dtype=np.float64)
-        buffers.output_action.write(actions_2)
-        buffers.output_timestamp.write(np.array([200.0], dtype=np.float64))
-
-        # A reader that consumed frame 1 cannot observe a half-written frame 2.
-        assert worker._read_output_snapshot(last_frame_id=1) is None
-
-        buffers.output_qfae_latents_valid.write(np.array([0], dtype=np.uint8))
-        buffers.output_frame_id.write(np.array([2], dtype=np.uint64))
-        snapshot_2 = worker._read_output_snapshot(last_frame_id=1)
-        assert snapshot_2 is not None
-        assert snapshot_2["frame_id"] == 2
-        assert snapshot_2["obs_timestamp"] == 200.0
-        np.testing.assert_array_equal(snapshot_2["actions"], actions_2)
-        assert snapshot_2["qfae_latents"] is None
+        action_snapshot = worker._read_output_snapshot(last_frame_id=0)
+        assert action_snapshot is not None
+        assert action_snapshot["frame_id"] == 1
+        assert action_snapshot["obs_timestamp"] == 100.0
+        np.testing.assert_array_equal(action_snapshot["actions"], actions)
+        assert "qfae_latents" not in action_snapshot
     finally:
         buffers.close()
 
@@ -268,6 +262,7 @@ def test_real_inference_path_consumes_same_latent_only_twice():
 
         # Same generation: first two model calls receive it, third does not.
         # Generation 2 then supersedes 1; a later regression to 1 is rejected.
+        last_timestamp = None
         for timestamp, generation in enumerate([1, 1, 1, 2, 1], start=1):
             buffers.qfae_latents.write(
                 np.full((2, 4), generation, dtype=np.float32)
@@ -275,7 +270,15 @@ def test_real_inference_path_consumes_same_latent_only_twice():
             buffers.qfae_latents_generation.write(
                 np.array([generation], dtype=np.uint64)
             )
-            server._process_inference(float(timestamp))
+            buffers.input_timestamp.write(
+                np.array([float(timestamp)], dtype=np.float64)
+            )
+            snapshot = server._read_latest_observation(
+                last_timestamp, for_action=True
+            )
+            assert snapshot is not None
+            last_timestamp = snapshot["obs_timestamp"]
+            server._process_inference(snapshot)
 
         assert [value is not None for value in server._policy.received] == [
             True, True, False, True, False
@@ -287,5 +290,49 @@ def test_real_inference_path_consumes_same_latent_only_twice():
             "skip_exhausted": 1,
             "skip_regressed_generation": 1,
         }
+    finally:
+        buffers.close()
+
+
+def test_independent_encoder_commits_latent_without_an_action_result():
+    module = _load_async_server_module()
+
+    class FakeVisualEncoder:
+        def encode(self, images):
+            assert set(images) == {"cam_high", "cam_left_wrist", "cam_right_wrist"}
+            return np.full((2, 4), 3.0, dtype=np.float32), 5.0
+
+    config = module.BufferConfig(
+        head_img_size=(1,), left_img_size=(1,), right_img_size=(1,),
+        state_size=(1,), action_size=(1, 1), prompt_size=1,
+        use_prompt=False, output_qfae_latents=True, qfae_latents_size=(2, 4),
+    )
+    buffers = module.SharedBuffers.create(config)
+    server = object.__new__(module.WebsocketPolicyServerAsynchronous)
+    server._config = config
+    server._buffers = buffers
+    server._visual_encoder = FakeVisualEncoder()
+    server._latent_generation = 0
+    snapshots = iter([
+        {
+            "obs_timestamp": 42.0,
+            "obs_head": np.array([1.0], dtype=np.float32),
+            "obs_left": np.array([2.0], dtype=np.float32),
+            "obs_right": np.array([3.0], dtype=np.float32),
+        }
+    ])
+    server._read_latest_observation = lambda *args, **kwargs: next(snapshots)
+
+    try:
+        with pytest.raises(StopIteration):
+            server._run_encoder_loop()
+        assert int(buffers.output_qfae_latents_generation.read()[0]) == 1
+        assert float(buffers.output_qfae_latents_timestamp.read()[0]) == 42.0
+        np.testing.assert_array_equal(
+            buffers.output_qfae_latents.read(),
+            np.full((2, 4), 3.0, dtype=np.float32),
+        )
+        # The action commit marker remains untouched.
+        assert int(buffers.output_frame_id.read()[0]) == 0
     finally:
         buffers.close()

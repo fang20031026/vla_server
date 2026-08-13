@@ -29,10 +29,10 @@ class Args:
     qfae_max_uses: int = 2  # Maximum B inferences allowed to consume one latent generation
     qfae_stats_every: int = 100  # Print aggregate QFAE stats every N inferences; 0 disables
     qfae_log_each_inference: bool = True  # Print one compact QFAE line per B inference
-    # Sender-side (robot A): path to the exported QFAE encoder. When set, the policy
-    # is wrapped so that each inference also emits compressed external-view latents
-    # for the peer robot. Empty (default) = receiver mode, no encoder is loaded.
+    # Sender-side: self-contained SigLIP+QFAE export. When set, an
+    # independent latest-only pipeline emits local visual latents for the peer. Empty (default) = receiver mode, no encoder is loaded.
     encoder_checkpoint: str = ""
+    encoder_device: str = "cuda"  # Device for the independent SigLIP+QFAE pipeline
 
 
 def create_policy(args: Args) -> Policy:
@@ -41,9 +41,9 @@ def create_policy(args: Args) -> Policy:
         args.checkpoint,
         attn_implementation=args.attn_implementation,
         torch_dtype=args.torch_dtype,
-        # Sender 必须先挂载 encoder callback，再整体 warm-up；否则只会编译
-        # 原生 pi05 分支，第一帧才触发 encoder 与可能的 torch.compile 重编译。
-        warm_up_model=not bool(args.encoder_checkpoint),
+        # Action and visual encoding are independent pipelines. Warm Pi0.5 here;
+        # the standalone visual encoder is warmed separately below.
+        warm_up_model=True,
         cfg_beta=args.cfg_beta,
         denoise_num_steps=args.denoise_num_steps,
         rtc_delay=args.rtc_delay,
@@ -56,16 +56,28 @@ def main(args: Args) -> None:
     """Main entry point for serve_policy script."""
     policy = create_policy(args)
 
-    # Sender mode (robot A): wrap with the parallel QFAE encoder branch.
-    # Receiver mode (robot B) leaves encoder_checkpoint empty and is unaffected.
+    visual_encoder = None
     if args.encoder_checkpoint:
-        from src.serving.policy_with_encoder import PolicyWithEncoder
+        if args.server_type != "async":
+            raise ValueError(
+                "Independent QFAE visual encoding requires --server-type=async"
+            )
+        from src.serving.qfae_visual_encoder import (
+            IndependentQfaeVisualEncoder,
+        )
 
-        logging.info("Sender mode: loading QFAE encoder from %s", args.encoder_checkpoint)
-        policy = PolicyWithEncoder(policy, args.encoder_checkpoint)
-        policy.warm_up()
+        logging.info(
+            "Loading independent QFAE visual encoder from %s",
+            args.encoder_checkpoint,
+        )
+        visual_encoder = IndependentQfaeVisualEncoder(
+            args.encoder_checkpoint,
+            processor=policy._processor,
+            device=args.encoder_device,
+        )
+        visual_encoder.warm_up()
     else:
-        logging.info("Receiver mode: no QFAE encoder")
+        logging.info("Local QFAE visual encoding disabled")
 
     hostname = socket.gethostname()
     local_ip = socket.gethostbyname(hostname)
@@ -87,15 +99,13 @@ def main(args: Args) -> None:
             metadata=policy.metadata,
         )
     else:
-        # Sender mode: output_qfae_latents=True when encoder is loaded
-        output_qfae_latents = bool(args.encoder_checkpoint)
         server = WebsocketPolicyServerAsynchronous(
             policy=policy,
             host="0.0.0.0",
             port=args.port,
             use_rtc=args.rtc_delay > 0,
             use_qfae_latents=args.use_qfae_latents,
-            output_qfae_latents=output_qfae_latents,
+            visual_encoder=visual_encoder,
             qfae_max_uses=args.qfae_max_uses,
             qfae_stats_every=args.qfae_stats_every,
             qfae_log_each_inference=args.qfae_log_each_inference,
