@@ -47,18 +47,26 @@ PYTHON_BIN="${PYTHON_BIN:-${CONDA_PREFIX}/bin/python}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/organize_items_in_su_pi05_20260511_1402/checkpoint-20000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Pick_up_garbage_pi05_20260523_1334/checkpoint-40000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_cocktail_drink_pi05_20260519_1043/checkpoint-100000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/pick_and_move_from_table_to_wash/checkpoint-10000}"
 
 
 
 
 # BASE_DIR, JOB_NAME, MODEL_DIR 拼起来是模型的路径
-echo $CHECKPOINT_DIR
+if [[ -z "$CHECKPOINT_DIR" ]]; then
+    echo "Error: CHECKPOINT_DIR is empty" >&2
+    exit 1
+fi
+if [[ ! -f "$CHECKPOINT_DIR/config.json" ]]; then
+    echo "Error: checkpoint config not found: $CHECKPOINT_DIR/config.json" >&2
+    exit 1
+fi
+echo "$CHECKPOINT_DIR"
 
 cd "$REPO_ROOT"
 
 PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" "$PYTHON_BIN" src/serving/serve_policy.py \
-    --checkpoint=${CHECKPOINT_DIR} \
+    --checkpoint="${CHECKPOINT_DIR}" \
     --attn_implementation="${ATTN_IMPLEMENTATION}" \
     --port=${PORT} \
     --torch_dtype="${TORCH_DTYPE}" \
