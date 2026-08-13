@@ -55,37 +55,6 @@ def _load_async_server_module():
     return module
 
 
-def test_append_chassis_from_state_expands_31_dim_actions_to_34_dim():
-    module = _load_async_server_module()
-    actions = np.arange(32 * 31, dtype=np.float64).reshape(32, 31)
-    state = np.arange(34, dtype=np.float64)
-
-    expanded = module._append_chassis_from_state(actions, state)
-
-    assert expanded.shape == (32, 34)
-    np.testing.assert_array_equal(expanded[:, :31], actions)
-    np.testing.assert_array_equal(expanded[:, 31:], np.tile(state[31:34], (32, 1)))
-
-
-def test_append_chassis_from_state_leaves_34_dim_actions_unchanged():
-    module = _load_async_server_module()
-    actions = np.arange(32 * 34, dtype=np.float64).reshape(32, 34)
-    state = np.arange(34, dtype=np.float64)
-
-    expanded = module._append_chassis_from_state(actions, state)
-
-    np.testing.assert_array_equal(expanded, actions)
-
-
-def test_append_chassis_from_state_rejects_unexpected_action_dim():
-    module = _load_async_server_module()
-    actions = np.arange(32 * 30, dtype=np.float64).reshape(32, 30)
-    state = np.arange(34, dtype=np.float64)
-
-    with pytest.raises(ValueError, match="Expected action dim 31 or 34"):
-        module._append_chassis_from_state(actions, state)
-
-
 def test_action_and_latent_snapshots_have_independent_commit_markers():
     module = _load_async_server_module()
     config = module.BufferConfig(
@@ -228,7 +197,8 @@ def test_real_inference_path_consumes_same_latent_only_twice():
 
         def infer(self, obs):
             self.received.append(obs.get("qfae_latents"))
-            return {"actions": np.zeros((32, 31), dtype=np.float64)}
+            assert obs["state"].shape == (34,)
+            return {"actions": np.zeros((32, 34), dtype=np.float64)}
 
         def reset(self):
             pass
