@@ -18,6 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$REPO_ROOT/scripts/common/conda.sh"
 conda_activate_env
+PYTHON_BIN="${PYTHON_BIN:-${CONDA_PREFIX}/bin/python}"
 
 # CHECKPOINT_DIR="${BASE_DIR}/${JOB_NAME}/${MODEL_DIR}" # 
 # CHECKPOINT_DIR="/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/tea_bag_0228_pi05_20260228_1207/checkpoint-50000"
@@ -56,7 +57,7 @@ echo $CHECKPOINT_DIR
 
 cd "$REPO_ROOT"
 
-PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" python src/serving/serve_policy.py \
+PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" "$PYTHON_BIN" src/serving/serve_policy.py \
     --checkpoint=${CHECKPOINT_DIR} \
     --attn_implementation="${ATTN_IMPLEMENTATION}" \
     --port=${PORT} \
