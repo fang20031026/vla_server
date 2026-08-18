@@ -84,19 +84,20 @@ class IndependentQfaeVisualEncoder:
     def _prepare_images(self, images: dict[str, np.ndarray]) -> list[torch.Tensor]:
         sample = {key: images[key] for key in self._dataset_keys}
         sample = self._image_transform(sample)
-        return [
-            sample[key].unsqueeze(0).to(self.device, non_blocking=True)
-            for key in self._dataset_keys
-        ]
+        return [sample[key].unsqueeze(0) for key in self._dataset_keys]
 
     @torch.inference_mode()
     def encode(self, images: dict[str, np.ndarray]) -> tuple[np.ndarray, float]:
         """Return ``(latents float32, GPU milliseconds)`` for one observation."""
-        camera_tensors = self._prepare_images(images)
+        cpu_camera_tensors = self._prepare_images(images)
         start = torch.cuda.Event(enable_timing=True)
         end = torch.cuda.Event(enable_timing=True)
         with torch.cuda.device(self.device):
             with torch.cuda.stream(self._stream):
+                camera_tensors = [
+                    tensor.to(self.device, non_blocking=True)
+                    for tensor in cpu_camera_tensors
+                ]
                 start.record(self._stream)
                 # Pi0.5 deliberately keeps patch embeddings and layer norms in
                 # FP32 while the bulk of SigLIP is BF16. The original policy
@@ -105,10 +106,12 @@ class IndependentQfaeVisualEncoder:
                 with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                     latents = self.model(camera_tensors)
                 end.record(self._stream)
-            end.synchronize()
+                result = latents.squeeze(0).to(
+                    device="cpu", dtype=torch.float32, non_blocking=True
+                )
+            self._stream.synchronize()
         gpu_ms = float(start.elapsed_time(end))
-        result = latents.squeeze(0).to(device="cpu", dtype=torch.float32).numpy()
-        return result, gpu_ms
+        return result.numpy(), gpu_ms
 
     def warm_up(self, iterations: int = 3) -> None:
         """Warm the independent tower and QueryEncoders before serving traffic."""
