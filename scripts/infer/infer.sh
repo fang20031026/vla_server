@@ -47,6 +47,8 @@ conda_activate_env
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Pick_up_garbage_pi05_20260523_1334/checkpoint-40000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
 CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/bind_box_pi05_sender/checkpoint-6000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lingbot-vla/s1_stationary_head_badlabels_20260813_inference/s1_stationary_head_badlabels_20260813/checkpoints/global_step_60000/hf_ckpt}"
+
 
 
 

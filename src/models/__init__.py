@@ -17,6 +17,7 @@ _MODEL_IMPORTS = {
     "pi05": "src.models.vla.pi05",
     "pi05_qfae": "src.models.vla.pi05_qfae",
     "pi05_share_vision": "src.models.vla.pi05_share_vision",
+    "lingbotvla": "src.models.vla.lingbotvla",
     "lumo1": "src.models.vla.lumo1",
 }
 
@@ -47,6 +48,5 @@ def ensure_model_registered(model_name_or_path: str):
         ensure_model_registered(config.model_type)
     except Exception:
         raise ValueError(f"Model {model_name_or_path} not found")
-
 
 
