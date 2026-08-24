@@ -20,6 +20,9 @@ TORCH_DTYPE="${TORCH_DTYPE:-bfloat16}"
 SERVER_TYPE="${SERVER_TYPE:-async}"  # sync 或 async
 QFAE_MAX_USES="${QFAE_MAX_USES:-2}"
 QFAE_STATS_EVERY="${QFAE_STATS_EVERY:-100}"
+# Fallback only: serve_policy.py first reads checkpoint config.json.
+QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-48}"
+QFAE_LATENT_DIM="${QFAE_LATENT_DIM:-1152}"
 QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
 # async 服务端经共享内存在两进程间中转观测，缓冲区是定长的，
 # 需显式开启才会为 latents 分配空间并转发。sync 直接整包传递，此开关无作用。
@@ -41,7 +44,7 @@ fi
 # ==================== QFAE Latent 配置 ====================
 # clientB 在每次观测中重复最近收到的 latent；服务端按 generation 限制
 # 同一份 latent 最多真正进入 QFAE 模型 QFAE_MAX_USES 次。
-# latents shape 固定为 (48, 1152)。
+# latents shape 优先从 checkpoint config 读取；读不到时使用上面的 fallback。
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -57,6 +60,7 @@ echo "服务类型: $SERVER_TYPE"
 echo "CFG Beta: $CFG_BETA"
 echo "去噪步数: $DENOISE_NUM_STEPS"
 echo "同一 latent 最大消费次数: $QFAE_MAX_USES"
+echo "QFAE fallback shape: ${QFAE_NUM_LATENTS} x ${QFAE_LATENT_DIM}"
 echo "=========================================="
 
 cd "$REPO_ROOT"
@@ -73,5 +77,7 @@ PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" python src/serving/serve_policy.py \
     --server_type="${SERVER_TYPE}" \
     --qfae-max-uses=${QFAE_MAX_USES} \
     --qfae-stats-every=${QFAE_STATS_EVERY} \
+    --qfae-num-latents-fallback=${QFAE_NUM_LATENTS} \
+    --qfae-latent-dim-fallback=${QFAE_LATENT_DIM} \
     ${QFAE_FLAG} \
     ${QFAE_LOG_FLAG}

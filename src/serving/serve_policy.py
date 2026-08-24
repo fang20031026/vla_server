@@ -1,13 +1,18 @@
 """Serve a trained policy via a WebSocket inference server."""
 
 import dataclasses
+import json
 import logging
 import socket
+from pathlib import Path
 
 import tyro
 
 from src.serving.policy import Policy, create_trained_policy
-from src.serving.websocket_policy_asynchronous import WebsocketPolicyServerAsynchronous
+from src.serving.websocket_policy_asynchronous import (
+    BufferConfig,
+    WebsocketPolicyServerAsynchronous,
+)
 from src.serving.websocket_policy_synchronous import WebsocketPolicyServerSynchronous
 from src.utils.logging import setup_logging
 
@@ -33,6 +38,8 @@ class Args:
     # independent latest-only pipeline emits local visual latents for the peer. Empty (default) = receiver mode, no encoder is loaded.
     encoder_checkpoint: str = ""
     encoder_device: str = "cuda"  # Device for the independent SigLIP+QFAE pipeline
+    qfae_num_latents_fallback: int = 48  # Used only if config files do not expose QFAE shape
+    qfae_latent_dim_fallback: int = 1152  # Used only if config files do not expose QFAE shape
 
 
 def create_policy(args: Args) -> Policy:
@@ -50,6 +57,66 @@ def create_policy(args: Args) -> Policy:
         control_freq=args.control_freq,
         metadata={"dataset_name": args.dataset_name},
     )
+
+
+def _parse_num_query_tokens(value: object) -> int | None:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, list) and value:
+        try:
+            return sum(int(item) for item in value)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _read_qfae_shape_from_config(config_path: Path) -> tuple[int, int] | None:
+    if not config_path.is_file():
+        return None
+
+    try:
+        config = json.loads(config_path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        logging.warning("Could not read QFAE shape from %s: %s", config_path, exc)
+        return None
+
+    candidates = [
+        config,
+        config.get("latent_encoder_kwargs", {})
+        if isinstance(config.get("latent_encoder_kwargs"), dict)
+        else {},
+    ]
+    for candidate in candidates:
+        num_latents = _parse_num_query_tokens(candidate.get("num_query_tokens"))
+        latent_dim = candidate.get("latent_dim")
+        if num_latents is not None and latent_dim is not None:
+            return num_latents, int(latent_dim)
+    return None
+
+
+def resolve_qfae_latents_size(args: Args) -> tuple[int, int]:
+    """Resolve QFAE latent shape from configs, then fall back to script defaults."""
+    config_paths = []
+    if args.encoder_checkpoint:
+        config_paths.append(Path(args.encoder_checkpoint) / "config.json")
+    config_paths.append(Path(args.checkpoint) / "config.json")
+
+    for config_path in config_paths:
+        shape = _read_qfae_shape_from_config(config_path)
+        if shape is not None:
+            logging.info("Resolved QFAE latent shape from %s: %s", config_path, shape)
+            return shape
+
+    shape = (
+        int(args.qfae_num_latents_fallback),
+        int(args.qfae_latent_dim_fallback),
+    )
+    logging.warning(
+        "Could not resolve QFAE latent shape from checkpoint configs; "
+        "using fallback shape %s",
+        shape,
+    )
+    return shape
 
 
 def main(args: Args) -> None:
@@ -99,10 +166,12 @@ def main(args: Args) -> None:
             metadata=policy.metadata,
         )
     else:
+        qfae_latents_size = resolve_qfae_latents_size(args)
         server = WebsocketPolicyServerAsynchronous(
             policy=policy,
             host="0.0.0.0",
             port=args.port,
+            buffer_config=BufferConfig(qfae_latents_size=qfae_latents_size),
             use_rtc=args.rtc_delay > 0,
             use_qfae_latents=args.use_qfae_latents,
             visual_encoder=visual_encoder,

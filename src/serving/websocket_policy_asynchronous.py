@@ -44,7 +44,8 @@ USE_PROMPT = True
 
 # Pi05-QFAE external-view latents. Only allocated when use_qfae_latents is set,
 # so pi0/pi05/lumo1 servers are byte-for-byte unaffected.
-# Must match the checkpoint's qfae_num_latents / qfae_latent_dim.
+# Fallback defaults for direct server construction. serve_policy.py normally
+# passes a shape resolved from encoder/checkpoint config or shell fallback.
 QFAE_NUM_LATENTS = 48
 QFAE_LATENT_DIM = 1152
 
