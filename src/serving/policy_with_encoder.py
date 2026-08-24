@@ -149,7 +149,7 @@ class PolicyWithEncoder(BasePolicy):
             └── qfae_encoder_inference.py  # 自包含推理代码
 
         输入：三路相机的 vision_tower 原始输出 [(B,256,1152), ...]
-        输出：压缩后的 latents (48, 1152) float32
+        输出：压缩后的 latents (num_query_tokens, latent_dim) float32
         """
         import importlib.util
 

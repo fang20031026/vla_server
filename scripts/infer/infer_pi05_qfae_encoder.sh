@@ -23,6 +23,9 @@ PYTHON_BIN="${PYTHON_BIN:-python}"
 SERVER_TYPE="${SERVER_TYPE:-async}"
 QFAE_MAX_USES="${QFAE_MAX_USES:-2}"
 QFAE_STATS_EVERY="${QFAE_STATS_EVERY:-100}"
+# Fallback only: serve_policy.py first reads encoder/checkpoint config.json.
+QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-32}"
+QFAE_LATENT_DIM="${QFAE_LATENT_DIM:-1152}"
 QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
 
 if [[ "$QFAE_LOG_EACH_INFERENCE" == "1" ]]; then
@@ -56,6 +59,7 @@ echo "Encoder device: $ENCODER_DEVICE"
 echo "Port:           $PORT"
 echo "Denoise steps:  $DENOISE_NUM_STEPS"
 echo "QFAE max uses:  $QFAE_MAX_USES"
+echo "QFAE fallback:  ${QFAE_NUM_LATENTS} x ${QFAE_LATENT_DIM}"
 echo "=========================================="
 
 cd "$REPO_ROOT"
@@ -74,5 +78,7 @@ PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" "$PYTHON_BIN" src/serving/serve_policy.p
     --server_type="${SERVER_TYPE}" \
     --qfae-max-uses="${QFAE_MAX_USES}" \
     --qfae-stats-every="${QFAE_STATS_EVERY}" \
+    --qfae-num-latents-fallback="${QFAE_NUM_LATENTS}" \
+    --qfae-latent-dim-fallback="${QFAE_LATENT_DIM}" \
     --use-qfae-latents \
     ${QFAE_LOG_FLAG}
