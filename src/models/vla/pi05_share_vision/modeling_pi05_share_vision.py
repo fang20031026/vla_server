@@ -706,10 +706,11 @@ class Pi05ShareVisionModel(PreTrainedModel):
         # _encode_external_view 里 —— 两者缺一不可：光设 requires_grad=False
         # 仍然会白跑一遍 decoder 的前向。
         if self.config.train_mode == "vla_only":
-            # 编码器冻结。等价于在线版的"预编码 latent"，用来与离线方案对照。
-            self.latent_encoder.eval()
-            for params in self.latent_encoder.parameters():
-                params.requires_grad = False
+            # 编码器冻结。推理侧独立 encoder 架构下 latent_encoder 可能为 None。
+            if self.latent_encoder is not None:
+                self.latent_encoder.eval()
+                for params in self.latent_encoder.parameters():
+                    params.requires_grad = False
         elif self.config.train_mode == "encoder_only":
             # 只训编码器：VLA 整个冻结。注意 VLA 在这个模式下**连前向都不跑**
             # （见 forward），所以这里设 requires_grad=False 主要是为了让
