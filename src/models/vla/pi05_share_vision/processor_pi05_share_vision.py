@@ -94,12 +94,16 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
         # 不用只是浪费一次增强，不发而模型要用则会静默退化成单视图（对比 loss
         # 不会被计算）。两处不一致不报错，所以配 yaml 时要一起改。
         emit_second_view: bool = False,
+        qfae_num_latents: Optional[int] = None,
+        qfae_latent_dim: int = 1152,
         **kwargs: Any,
     ) -> None:
         # [SV] 两个新字段。放在最前面赋值，因为下面 build_input_transforms()
         # 之类的调用可能会间接读到它们。
         self.external_camera_key = external_camera_key
         self.emit_second_view = bool(emit_second_view)
+        self.qfae_num_latents = qfae_num_latents
+        self.qfae_latent_dim = int(qfae_latent_dim)
 
         # Phase flag
         self.phase = phase
@@ -177,6 +181,8 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
             # 属于最难查的那类失败，所以这一条不能漏。
             "external_camera_key": self.external_camera_key,
             "emit_second_view": self.emit_second_view,
+            "qfae_num_latents": self.qfae_num_latents,
+            "qfae_latent_dim": self.qfae_latent_dim,
         }
 
     @property
@@ -187,6 +193,12 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
         [推理侧补丁] 支持接收外部 latents 以配合 predict_actions 的分支。
         """
         return self.key_mapping.get("qfae_latents")
+
+    def _qfae_latent_shape(self) -> tuple[int, int]:
+        num_latents = self.qfae_num_latents
+        if num_latents is None:
+            num_latents = 48
+        return int(num_latents), int(self.qfae_latent_dim)
 
     @classmethod
     def register_auto(cls) -> None:
@@ -274,6 +286,20 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
 
         if "action_delta_mask" in init_config and init_config["action_delta_mask"] is not None:
             init_config["action_delta_mask"] = tuple(init_config["action_delta_mask"])
+
+        model_config_path = Path(pretrained_model_name_or_path) / "config.json"
+        if model_config_path.is_file():
+            with open(model_config_path, "r", encoding="utf-8") as f:
+                model_config = json.load(f)
+            latent_kwargs = model_config.get("latent_encoder_kwargs", {}) or {}
+            tokens = latent_kwargs.get("num_query_tokens")
+            if tokens is not None and "qfae_num_latents" not in init_config:
+                if isinstance(tokens, int):
+                    init_config["qfae_num_latents"] = int(tokens)
+                else:
+                    init_config["qfae_num_latents"] = sum(int(item) for item in tokens)
+            if "latent_dim" in latent_kwargs and "qfae_latent_dim" not in init_config:
+                init_config["qfae_latent_dim"] = int(latent_kwargs["latent_dim"])
 
         # Load tokenizer unless explicitly provided
         tokenizer = kwargs.pop("tokenizer", None)
@@ -515,7 +541,7 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
           # [推理侧补丁] 如果配置了 qfae_latents_key，生成假的 latents 用于 warm-up
           # 避免 warm-up 时触发 encoder 延迟构建（训练依赖不存在）
           if self.qfae_latents_key:
-              obs[self.qfae_latents_key] = np.zeros((48, 1152), dtype=np.float32)
+              obs[self.qfae_latents_key] = np.zeros(self._qfae_latent_shape(), dtype=np.float32)
 
           return obs
 
@@ -666,11 +692,7 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
                     # 如果是拍平的 1D array (55296,) 需要 reshape
                     if isinstance(lat, np.ndarray):
                         if lat.ndim == 1:
-                            # 从 config 读取 token 布局
-                            tokens_per_group = self.config.latent_encoder_kwargs.get("num_query_tokens", [32, 8, 8])
-                            total_tokens = sum(tokens_per_group)
-                            latent_dim = self.config.latent_encoder_kwargs.get("latent_dim", 1152)
-                            lat = lat.reshape(total_tokens, latent_dim)
+                            lat = lat.reshape(self._qfae_latent_shape())
                         latents_list.append(torch.from_numpy(lat.astype(np.float32)))
                     elif torch.is_tensor(lat):
                         latents_list.append(lat.float())
@@ -682,7 +704,9 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
             if any(x is not None for x in latents_list):
                 # 只有至少一个 instance 有 latents 时才添加（避免全 None 的无效批次）
                 processed["qfae_latents"] = torch.stack([
-                    x if x is not None else torch.zeros(48, 1152)  # 缺失时用零占位
+                    x if x is not None else torch.zeros(
+                        self._qfae_latent_shape(), dtype=torch.float32
+                    )  # 缺失时用零占位
                     for x in latents_list
                 ])
 

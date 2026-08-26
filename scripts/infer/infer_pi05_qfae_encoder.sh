@@ -7,6 +7,7 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
+
 CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageB_headonly_160_joint_a_nodrop/checkpoint-16000}"
 ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageB_headonly_160_joint_b_nodrop/checkpoint-16000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
