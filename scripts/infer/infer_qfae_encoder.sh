@@ -5,7 +5,7 @@ set -euo pipefail
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
-ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000/qfae_encoder}"
+ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageB_headonly_160_joint_b/checkpoint-20000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
 HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-8001}"
