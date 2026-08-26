@@ -7,8 +7,8 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pi05_qfae_twobot_blind_box_stage_b/twobot_blind_box_pi05_qfae_stage_b/checkpoint-10000}"
-ENCODER_DIR="${ENCODER_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pi05_share_vision_twobot_full_10pairs/twobot_joint_full_10pairs_fix/checkpoint-10000/qfae_encoder}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pick_marker/pick_marker_pi05_a_zeroshot_share_vision/checkpoint-20000}"
+ENCODER_DIR="${ENCODER_DIR:-/kpfs-intern/frank/robot-learning-framework-aug-siglip-qfae/examples/checkpoints/pick_marker_stageB/pick_marker_stageB_headonly_160_joint_a/checkpoint-20000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
 
 # ==================== Inference configuration ====================
