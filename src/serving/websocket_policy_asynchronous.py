@@ -37,6 +37,7 @@ LEFT_IMG_SIZE = (3, 224, 224)
 RIGHT_IMG_SIZE = (3, 224, 224)
 STATE_SIZE = (34,)
 MODEL_ACTION_DIM = 31
+HEADLESS_ACTION_DIM = 32
 FULL_ACTION_DIM = 34
 ACTION_SIZE = (32, FULL_ACTION_DIM)
 PROMPT_SIZE = 128
@@ -106,15 +107,22 @@ class QfaeLatentUseLimiter:
         return True, status, self.use_count
 
 
-def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.ndarray:
-    """Return actions in the 34-dim executor layout by preserving observed chassis."""
+def _restore_full_action_from_state(actions: np.ndarray, state: np.ndarray) -> np.ndarray:
+    """Return actions in the 34-dim executor layout using observed missing groups.
+
+    Supported checkpoint output layouts:
+    - 31D: torso, arms, grippers, head; append observed chassis.
+    - 32D: torso, arms, grippers, chassis; insert observed head.
+    - 34D: already full executor layout.
+    """
     actions = np.asarray(actions)
     action_dim = actions.shape[-1]
     if action_dim == FULL_ACTION_DIM:
         return actions
-    if action_dim != MODEL_ACTION_DIM:
+    if action_dim not in (MODEL_ACTION_DIM, HEADLESS_ACTION_DIM):
         raise ValueError(
-            f"Expected action dim {MODEL_ACTION_DIM} or {FULL_ACTION_DIM}, got {action_dim}"
+            f"Expected action dim {MODEL_ACTION_DIM}, {HEADLESS_ACTION_DIM}, "
+            f"or {FULL_ACTION_DIM}, got {action_dim}"
         )
 
     flat_state = np.asarray(state).reshape(-1)
@@ -123,11 +131,18 @@ def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.nda
             f"Expected state dim at least {FULL_ACTION_DIM}, got {flat_state.shape[0]}"
         )
 
-    chassis = np.broadcast_to(
-        flat_state[MODEL_ACTION_DIM:FULL_ACTION_DIM].astype(actions.dtype, copy=False),
-        actions.shape[:-1] + (FULL_ACTION_DIM - MODEL_ACTION_DIM,),
+    if action_dim == MODEL_ACTION_DIM:
+        chassis = np.broadcast_to(
+            flat_state[MODEL_ACTION_DIM:FULL_ACTION_DIM].astype(actions.dtype, copy=False),
+            actions.shape[:-1] + (FULL_ACTION_DIM - MODEL_ACTION_DIM,),
+        )
+        return np.concatenate([actions, chassis], axis=-1)
+
+    head = np.broadcast_to(
+        flat_state[29:31].astype(actions.dtype, copy=False),
+        actions.shape[:-1] + (2,),
     )
-    return np.concatenate([actions, chassis], axis=-1)
+    return np.concatenate([actions[..., :29], head, actions[..., 29:32]], axis=-1)
 
 
 class SharedDataBuffer:
@@ -783,7 +798,7 @@ class WebsocketPolicyServerAsynchronous:
                 qfae_latents = None
 
         obs_dict = {
-            "state": obs_state.reshape(-1)[:MODEL_ACTION_DIM],
+            "state": obs_state.reshape(-1),
             "cam_high": obs_head.reshape(self._config.head_img_size),
             "cam_left_wrist": obs_left.reshape(self._config.left_img_size),
             "cam_right_wrist": obs_right.reshape(self._config.right_img_size),
@@ -803,7 +818,7 @@ class WebsocketPolicyServerAsynchronous:
         if qfae_latents is not None:
             obs_dict["qfae_latents"] = qfae_latents
         action = self._policy.infer(obs_dict)
-        action["actions"] = _append_chassis_from_state(action["actions"], obs_state)
+        action["actions"] = _restore_full_action_from_state(action["actions"], obs_state)
         infer_ms = (time.perf_counter() - t0) * 1000.0
         module_logger.info("[ACTION] %.2f ms", infer_ms)
         if self._config.use_qfae_latents:
