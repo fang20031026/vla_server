@@ -48,7 +48,8 @@ PYTHON_BIN="${PYTHON_BIN:-${CONDA_PREFIX}/bin/python}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/Pick_up_garbage_pi05_20260523_1334/checkpoint-40000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/make_egg_pi05_20260511_1404/checkpoint-100000}"
 
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/S1_data/processed_data/cognition/ckpt/pi05/pick_and_move_from_table_to_wash/checkpoint-10000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/open_refrigerator_with_move_stereo/checkpoint-10000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/open_refrigerator_with_move/checkpoint-10000}"
 
 
 
