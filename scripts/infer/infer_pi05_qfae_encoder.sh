@@ -8,8 +8,8 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
 
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageB_headonly_160_vla_only_a/checkpoint-20000}"
-ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageA_headonly_160_qfae_encoder}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_pi05_a_zeroshot_share_vision/checkpoint-20000}"
+ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageB_headonly_160_joint_b_nodrop/checkpoint-20000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
 
 # ==================== Inference configuration ====================
