@@ -156,7 +156,12 @@ class Policy(BasePolicy):
         # Extract qfae_latents if present (for pi05_qfae model)
         qfae_latents = obs.pop("qfae_latents", None)
 
-        obs = (self._processor.input_transforms(obs),)
+        transformed_obs = self._processor.input_transforms(obs)
+        post_process_state = transformed_obs.get(
+            self._processor.key_mapping["state"],
+            transformed_obs.get("state", state),
+        )
+        obs = (transformed_obs,)
         batched_inputs = self._processor(obs).data
         batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
         batched_inputs["denoise_num_steps"] = self._denoise_num_steps
@@ -175,7 +180,9 @@ class Policy(BasePolicy):
         with torch.inference_mode():
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 actions = self._model.predict_actions(**batched_inputs)[0]
-            actions = self._processor.post_process(actions, state, dataset_name)
+            actions = self._processor.post_process(
+                actions, post_process_state, dataset_name
+            )
 
         return {"state": state, "actions": actions}
 
@@ -208,7 +215,12 @@ class Policy(BasePolicy):
 
         action_prefix = self._prepare_action_prefix(state, self._rtc_delay, execute_steps)
 
-        obs = (self._processor.input_transforms(obs),)
+        transformed_obs = self._processor.input_transforms(obs)
+        post_process_state = transformed_obs.get(
+            self._processor.key_mapping["state"],
+            transformed_obs.get("state", state),
+        )
+        obs = (transformed_obs,)
         batched_inputs = self._processor(obs).data
         batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
         batched_inputs["denoise_num_steps"] = self._denoise_num_steps
@@ -233,9 +245,11 @@ class Policy(BasePolicy):
                 actions = self._model.predict_actions(**batched_inputs)[0]
 
             self._last_absolute_actions = self._processor.post_process(
-                actions.clone(), state, dataset_name
+                actions.clone(), post_process_state, dataset_name
             )
-            actions = self._processor.post_process(actions, state, dataset_name)
+            actions = self._processor.post_process(
+                actions, post_process_state, dataset_name
+            )
 
         # Save current timestamp for next inference
         self._last_obs_timestamp = current_obs_timestamp

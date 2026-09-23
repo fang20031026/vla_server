@@ -131,6 +131,43 @@ def _append_chassis_from_state(actions: np.ndarray, state: np.ndarray) -> np.nda
     return np.concatenate([actions, chassis], axis=-1)
 
 
+def _expand_actions_to_full_layout(
+    actions: np.ndarray,
+    state: np.ndarray,
+    action_valid_dim: dict[str, tuple[int, int]] | None = None,
+) -> np.ndarray:
+    """Expand packed processor actions into the 34-dim executor layout."""
+    actions = np.asarray(actions)
+    action_dim = actions.shape[-1]
+    if action_dim == FULL_ACTION_DIM:
+        return actions
+
+    if action_valid_dim is None:
+        return _append_chassis_from_state(actions, state)
+
+    ranges = list(action_valid_dim.values())
+    packed_dim = sum(max(0, end - start) for start, end in ranges)
+    if action_dim != packed_dim:
+        return _append_chassis_from_state(actions, state)
+
+    flat_state = np.asarray(state).reshape(-1)
+    if flat_state.shape[0] < FULL_ACTION_DIM:
+        raise ValueError(
+            f"Expected state dim at least {FULL_ACTION_DIM}, got {flat_state.shape[0]}"
+        )
+
+    output = np.broadcast_to(
+        flat_state[:FULL_ACTION_DIM].astype(actions.dtype, copy=False),
+        actions.shape[:-1] + (FULL_ACTION_DIM,),
+    ).copy()
+    offset = 0
+    for start, end in ranges:
+        segment_len = end - start
+        output[..., start:end] = actions[..., offset:offset + segment_len]
+        offset += segment_len
+    return output
+
+
 class SharedDataBuffer:
     """Shared-memory buffer used to exchange numpy arrays between processes."""
 
@@ -784,7 +821,7 @@ class WebsocketPolicyServerAsynchronous:
                 qfae_latents = None
 
         obs_dict = {
-            "state": obs_state.reshape(-1)[:MODEL_ACTION_DIM],
+            "state": obs_state.reshape(-1),
             "cam_high": obs_head.reshape(self._config.head_img_size),
             "cam_left_wrist": obs_left.reshape(self._config.left_img_size),
             "cam_right_wrist": obs_right.reshape(self._config.right_img_size),
@@ -804,7 +841,11 @@ class WebsocketPolicyServerAsynchronous:
         if qfae_latents is not None:
             obs_dict["qfae_latents"] = qfae_latents
         action = self._policy.infer(obs_dict)
-        action["actions"] = _append_chassis_from_state(action["actions"], obs_state)
+        processor = getattr(self._policy, "_processor", None)
+        action_valid_dim = getattr(processor, "action_valid_dim", None)
+        action["actions"] = _expand_actions_to_full_layout(
+            action["actions"], obs_state, action_valid_dim
+        )
         infer_ms = (time.perf_counter() - t0) * 1000.0
         module_logger.info("[ACTION] %.2f ms", infer_ms)
         if self._config.use_qfae_latents:
