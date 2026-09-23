@@ -8,8 +8,8 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
 
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_pi05_a_zeroshot_share_vision/checkpoint-20000}"
-ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/pick_marker/pick_marker_stageB_headonly_160_joint_b_nodrop/checkpoint-20000/qfae_encoder}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/new_marker/new_marker_stageB_contra_1/checkpoint-10000}"
+ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/new_marker/new_marker_stageB_contra_1/checkpoint-10000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
 
 # ==================== Inference configuration ====================
@@ -26,6 +26,7 @@ QFAE_MAX_USES="${QFAE_MAX_USES:-2}"
 QFAE_STATS_EVERY="${QFAE_STATS_EVERY:-100}"
 # Fallback only: serve_policy.py first reads encoder/checkpoint config.json.
 QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-32}"
+# QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-160}"
 QFAE_LATENT_DIM="${QFAE_LATENT_DIM:-1152}"
 QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
 
