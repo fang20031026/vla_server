@@ -86,6 +86,29 @@ def test_append_chassis_from_state_rejects_unexpected_action_dim():
         module._append_chassis_from_state(actions, state)
 
 
+def test_expand_actions_to_full_layout_scatters_packed_chassis_actions():
+    module = _load_async_server_module()
+    actions = np.arange(32 * 32, dtype=np.float64).reshape(32, 32)
+    state = np.arange(34, dtype=np.float64)
+    action_valid_dim = {
+        "torso": (0, 9),
+        "left_arm": (9, 18),
+        "left_gripper": (18, 19),
+        "right_arm": (19, 28),
+        "right_gripper": (28, 29),
+        "chassis": (31, 34),
+    }
+
+    expanded = module._expand_actions_to_full_layout(
+        actions, state, action_valid_dim
+    )
+
+    assert expanded.shape == (32, 34)
+    np.testing.assert_array_equal(expanded[:, :29], actions[:, :29])
+    np.testing.assert_array_equal(expanded[:, 29:31], np.tile(state[29:31], (32, 1)))
+    np.testing.assert_array_equal(expanded[:, 31:34], actions[:, 29:32])
+
+
 def test_action_and_latent_snapshots_have_independent_commit_markers():
     module = _load_async_server_module()
     config = module.BufferConfig(
