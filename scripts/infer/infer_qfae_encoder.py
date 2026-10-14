@@ -16,6 +16,7 @@ import websockets
 
 from src.serving import msgpack_numpy
 from src.serving.qfae_visual_encoder import IndependentQfaeVisualEncoder
+from src.serving.qfae_encoder_config import resolve_encoder_layout
 from src.utils.BaseProcessor import BaseProcessor
 from src.utils.logging import setup_logging
 
@@ -35,7 +36,7 @@ class _EncoderImageProcessor:
 
     def __init__(self, export_dir: Path) -> None:
         config = json.loads((export_dir / "config.json").read_text())
-        required = tuple(config["required_cameras"])
+        required = resolve_encoder_layout(config).cameras
         unknown = [name for name in required if name not in _CAMERA_KEYS]
         if unknown:
             raise ValueError(f"Unsupported required cameras in export: {unknown}")

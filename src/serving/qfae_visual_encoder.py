@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import logging
 import sys
 from pathlib import Path
@@ -10,6 +11,8 @@ from typing import Any
 
 import numpy as np
 import torch
+
+from src.serving.qfae_encoder_config import resolve_encoder_layout
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +29,11 @@ class IndependentQfaeVisualEncoder:
         self.export_dir = Path(export_dir)
         self.device = torch.device(device)
         self.model = self._load_model(self.export_dir, self.device)
-        self.required_cameras = tuple(self.model.required_cameras)
+        self.layout = resolve_encoder_layout(
+            json.loads((self.export_dir / "config.json").read_text())
+        )
+        self.required_cameras = self.layout.cameras
+        self.latent_shape = self.layout.latent_shape
 
         images_mapping = dict(processor.key_mapping["images"])
         missing = [name for name in self.required_cameras if name not in images_mapping]
@@ -58,7 +65,7 @@ class IndependentQfaeVisualEncoder:
             self.export_dir,
             self.device,
             self.required_cameras,
-            self.model.num_query_tokens,
+            self.layout.tokens_per_camera,
         )
 
     @staticmethod
@@ -87,6 +94,16 @@ class IndependentQfaeVisualEncoder:
         return [sample[key].unsqueeze(0) for key in self._dataset_keys]
 
     @torch.inference_mode()
+    def _encode_camera_tensors(self, camera_tensors: list[torch.Tensor]) -> torch.Tensor:
+        if self.layout.shared_single_encoder:
+            # Treat views as batch items so both SigLIP and the single exported
+            # QueryEncoder run once, with no mixing between camera features.
+            batch_size = camera_tensors[0].shape[0]
+            latents = self.model([torch.cat(camera_tensors, dim=0)])
+            return torch.cat(latents.split(batch_size, dim=0), dim=1)
+        return self.model(camera_tensors)
+
+    @torch.inference_mode()
     def encode(self, images: dict[str, np.ndarray]) -> tuple[np.ndarray, float]:
         """Return ``(latents float32, GPU milliseconds)`` for one observation."""
         cpu_camera_tensors = self._prepare_images(images)
@@ -104,7 +121,7 @@ class IndependentQfaeVisualEncoder:
                 # forward supplies autocast around that mixed-dtype graph; this
                 # independent worker must provide the same execution context.
                 with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
-                    latents = self.model(camera_tensors)
+                    latents = self._encode_camera_tensors(camera_tensors)
                 end.record(self._stream)
                 result = latents.squeeze(0).to(
                     device="cpu", dtype=torch.float32, non_blocking=True
@@ -121,10 +138,7 @@ class IndependentQfaeVisualEncoder:
             images[key] = np.zeros((3, height, width), dtype=np.float32)
         for _ in range(iterations):
             latents, _ = self.encode(images)
-            if latents.shape != (
-                sum(self.model.num_query_tokens),
-                self.model.latent_dim,
-            ):
+            if latents.shape != self.latent_shape:
                 raise RuntimeError(f"Unexpected QFAE warm-up shape: {latents.shape}")
         logger.info("Independent QFAE visual encoder warm-up complete")
 

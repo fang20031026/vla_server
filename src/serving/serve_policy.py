@@ -9,6 +9,7 @@ from pathlib import Path
 import tyro
 
 from src.serving.policy import Policy, create_trained_policy
+from src.serving.qfae_encoder_config import resolve_encoder_layout
 from src.serving.websocket_policy_asynchronous import (
     BufferConfig,
     WebsocketPolicyServerAsynchronous,
@@ -79,6 +80,9 @@ def _read_qfae_shape_from_config(config_path: Path) -> tuple[int, int] | None:
     except (OSError, json.JSONDecodeError) as exc:
         logging.warning("Could not read QFAE shape from %s: %s", config_path, exc)
         return None
+
+    if config.get("export_type") == "qfae_visual_encoder" or "required_cameras" in config:
+        return resolve_encoder_layout(config).latent_shape
 
     candidates = [
         config,

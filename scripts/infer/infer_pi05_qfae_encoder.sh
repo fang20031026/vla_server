@@ -8,8 +8,9 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
 
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/fold_quilt/checkpoint-40000}"
-ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/fold_quilt/checkpoint-40000/qfae_encoder}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/load_dumbbel_plates/all_cameras/checkpoint-40000}"
+# Camera count and latent shape are resolved from this export's config.json.
+ENCODER_DIR="${ENCODER_DIR:-${CHECKPOINT_DIR}/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
 
 # ==================== Inference configuration ====================
