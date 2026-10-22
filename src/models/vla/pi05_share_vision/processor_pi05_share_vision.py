@@ -110,17 +110,48 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
         # Base displacement: stats从checkpoint的processor_config.json加载
         self.base_displacement_enabled = bool(base_displacement_enabled)
         self.base_displacement_stats = base_displacement_stats or {}
-        if self.base_displacement_enabled and self.base_displacement_stats:
-            method = self.base_displacement_stats.get("method", "mean_std")
+        if self.base_displacement_enabled:
+            if not self.base_displacement_stats:
+                raise ValueError(
+                    "base_displacement_enabled=True requires base_displacement_stats in processor config"
+                )
+            # 校验stats格式
+            method = self.base_displacement_stats.get("method")
             if method != "mean_std":
                 raise ValueError(f"Unsupported base_displacement normalization: {method}")
-            self._base_disp_mean = np.array(self.base_displacement_stats["mean"], dtype=np.float32)
-            self._base_disp_std = np.array(self.base_displacement_stats["std"], dtype=np.float32)
+
+            unit = self.base_displacement_stats.get("unit")
+            if unit != "m":
+                raise ValueError(f"base_displacement_stats unit must be 'm', got {unit!r}")
+
+            feature_order = self.base_displacement_stats.get("feature_order")
+            expected_order = ["self_dx", "self_dy", "peer_dx", "peer_dy"]
+            if feature_order != expected_order:
+                raise ValueError(
+                    f"base_displacement_stats feature_order mismatch: "
+                    f"expected {expected_order}, got {feature_order}"
+                )
+
+            mean = self.base_displacement_stats.get("mean")
+            std = self.base_displacement_stats.get("std")
+            if mean is None or std is None:
+                raise ValueError("base_displacement_stats missing 'mean' or 'std'")
+
+            self._base_disp_mean = np.array(mean, dtype=np.float32)
+            self._base_disp_std = np.array(std, dtype=np.float32)
+
             if self._base_disp_mean.shape != (2,) or self._base_disp_std.shape != (2,):
                 raise ValueError(
                     f"base_displacement_stats mean/std shape mismatch: "
                     f"mean={self._base_disp_mean.shape} std={self._base_disp_std.shape}, expected (2,)"
                 )
+
+            if not np.all(np.isfinite(self._base_disp_mean)) or not np.all(np.isfinite(self._base_disp_std)):
+                raise ValueError("base_displacement_stats mean/std contain non-finite values")
+
+            if not np.all(self._base_disp_std > 0):
+                raise ValueError(f"base_displacement_stats std must be positive, got {self._base_disp_std}")
+
             logging.info(
                 "[BaseDisplacement] Processor normalization enabled: mean=%s std=%s",
                 self._base_disp_mean.tolist(), self._base_disp_std.tolist()
@@ -589,6 +620,10 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
           # 避免 warm-up 时触发 encoder 延迟构建（训练依赖不存在）
           if self.qfae_latents_key:
               obs[self.qfae_latents_key] = np.zeros(self._qfae_latent_shape(), dtype=np.float32)
+
+          # Base displacement: 预热时提供原始零位移（经过同一归一化路径）
+          if self.base_displacement_enabled:
+              obs["base_displacement"] = np.zeros(4, dtype=np.float32)
 
           return obs
 

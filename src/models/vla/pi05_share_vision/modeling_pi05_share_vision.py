@@ -26,6 +26,7 @@ except ImportError:
     info_nce = None  # 推理环境没有训练仓库的依赖，占位避免后续 NameError
 
 from .configuration_pi05_share_vision import Pi05ShareVisionConfig
+from .base_displacement_embedding import BaseDisplacementEmbedding
 # [推理侧补丁] encoders 仅训练时需要（joint 模式自己编码），推理时用外部 latents 不构建
 # from .encoders import build_latent_encoder
 from transformers import PreTrainedModel
@@ -620,6 +621,13 @@ class Pi05ShareVisionModel(PreTrainedModel):
         self.use_recon = (
             config.recon_loss_weight > 0.0 and config.train_mode != "vla_only"
         )
+
+        # Base displacement embedding (4 tokens: self_dx, self_dy, peer_dx, peer_dy)
+        if config.base_displacement_enabled:
+            self.base_displacement_embedding = BaseDisplacementEmbedding(
+                width=config.paligemma_config.width,
+                hidden_dim=config.base_displacement_hidden_dim,
+            )
 
         torch.set_float32_matmul_precision("high")
         # [推理侧补丁] 恢复 torch.compile（与 pi05_qfae 对齐）。
@@ -1319,7 +1327,8 @@ class Pi05ShareVisionModel(PreTrainedModel):
         # 默认 None 时，本方法与原生 pi0.5 完全等价。
         latents: Optional[Tensor] = None,
         latent_masks: Optional[Tensor] = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        base_displacement: Optional[Tensor] = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, int]:
         """Embed images with SigLIP and language tokens with embedding layer to prepare
         for PaliGemma transformer processing.
 
@@ -1414,6 +1423,48 @@ class Pi05ShareVisionModel(PreTrainedModel):
         else:
             # 显式置 None，避免 extra_metrics 读到上一个 batch 的残留值。
             self._latent_keep_frac = None
+        # [SV] ====================================================
+
+        # [SV] ============ Base Displacement 插在这里 ============
+        # 位置：本体图像 → 对方视觉latent → 四个位移token → 语言
+        # 不能放语言之后（AR loss的尾部切片会错位）
+        # 不能放suffix（每步重算且不进KV cache）
+        if getattr(self.config, "base_displacement_enabled", False):
+            if base_displacement is None:
+                raise ValueError(
+                    "base_displacement input is required when "
+                    "config.base_displacement_enabled=True"
+                )
+
+            displacement_emb = self.base_displacement_embedding(base_displacement)
+
+            # dtype对齐到已有embedding
+            if embs:
+                displacement_emb = displacement_emb.to(dtype=embs[0].dtype)
+
+            # batch size校验
+            if displacement_emb.shape[0] != lang_tokens.shape[0]:
+                raise ValueError(
+                    f"base_displacement batch size {displacement_emb.shape[0]} != "
+                    f"lang_tokens batch size {lang_tokens.shape[0]}"
+                )
+
+            embs.append(displacement_emb)
+
+            # pad_mask: 4个token全部有效
+            pad_masks.append(torch.ones(
+                displacement_emb.shape[:2],
+                device=displacement_emb.device,
+                dtype=torch.bool,
+            ))
+
+            # att_masks: 4个0表示延续当前双向块
+            att_masks += [0] * 4
+
+        elif base_displacement is not None:
+            raise ValueError(
+                "base_displacement supplied but config.base_displacement_enabled=False"
+            )
         # [SV] ====================================================
 
         # Process language tokens
@@ -1719,6 +1770,7 @@ class Pi05ShareVisionModel(PreTrainedModel):
         noise: Optional[torch.Tensor] = None,
         denoise_num_steps: int = 10,
         qfae_latents: Optional[torch.Tensor] = None,  # [推理侧补丁] 外部传入的 latents（来自 A 的 encoder）
+        base_displacement: Optional[torch.Tensor] = None,  # Base displacement: [B, 4] normalized
         **kwargs,
         ) -> Tensor:
         """Do a full inference forward and compute the action (batch_size x num_steps x num_motors)
@@ -1771,6 +1823,7 @@ class Pi05ShareVisionModel(PreTrainedModel):
             body_images, body_masks, input_ids, attention_mask,
             latents=latents,
             latent_masks=latent_masks,
+            base_displacement=base_displacement,
         )
 
         prefix_att_2d_masks = make_att_2d_masks(prefix_pad_masks, prefix_att_masks)

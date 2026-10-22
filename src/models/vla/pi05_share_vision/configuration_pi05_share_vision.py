@@ -193,6 +193,10 @@ class Pi05ShareVisionConfig(PretrainedConfig):
         # 末尾 LayerNorm 的结果。留这个开关是备用的尺度校正手段 —— 换成别的
         # 编码器后，输出尺度未必还落在同一量级。
         latent_pre_norm: bool = False,
+
+        # Base displacement: 双机协作时的底座位移感知（4个token: self_dx, self_dy, peer_dx, peer_dy）
+        base_displacement_enabled: bool = False,
+        base_displacement_hidden_dim: int = 128,
         # [SV] ==============================================================
         **kwargs):
 
@@ -229,5 +233,9 @@ class Pi05ShareVisionConfig(PretrainedConfig):
         self.latent_drop_prob = latent_drop_prob
         self.freeze_latent_projector = freeze_latent_projector
         self.latent_pre_norm = latent_pre_norm
+
+        # Base displacement: 双机底座位移感知（fold_quilt displacement checkpoint）
+        self.base_displacement_enabled = base_displacement_enabled
+        self.base_displacement_hidden_dim = base_displacement_hidden_dim
 
         super().__init__(**kwargs)
