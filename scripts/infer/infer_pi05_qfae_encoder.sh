@@ -8,9 +8,10 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
 
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/load_dumbbel_plates/all_cameras/checkpoint-40000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/build_box/mask_head_interval/checkpoint-40000}"
 # Camera count and latent shape are resolved from this export's config.json.
 ENCODER_DIR="${ENCODER_DIR:-${CHECKPOINT_DIR}/qfae_encoder}"
+# ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/load_dumbbel_plates/19/checkpoint-2000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"
 
 # ==================== Inference configuration ====================
@@ -26,7 +27,7 @@ SERVER_TYPE="${SERVER_TYPE:-async}"
 QFAE_MAX_USES="${QFAE_MAX_USES:-2}"
 QFAE_STATS_EVERY="${QFAE_STATS_EVERY:-100}"
 # Fallback only: serve_policy.py first reads encoder/checkpoint config.json.
-QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-32}"
+QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-16}"
 # QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-160}"
 QFAE_LATENT_DIM="${QFAE_LATENT_DIM:-1152}"
 QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
