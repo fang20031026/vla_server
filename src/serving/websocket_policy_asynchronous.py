@@ -672,11 +672,10 @@ class WebsocketPolicyServerAsynchronous:
 
         if self._config.use_base_displacement:
             self._base_disp_limiter = QfaeLatentUseLimiter(base_disp_max_uses)
-            self._base_disp_next_skip_log = 0.0
-            self._base_disp_skipped = 0
+            self._base_disp_next_wait_log = 0.0
             module_logger.info(
                 "Base displacement enabled: input order [self_dx, self_dy, peer_dx, peer_dy] "
-                "(raw meters), mean=%s std=%s, max uses=%s",
+                "(raw meters), mean=%s std=%s, max uses=%s. Missing displacement → None (model degrades)",
                 processor.base_displacement_stats["mean"],
                 processor.base_displacement_stats["std"],
                 base_disp_max_uses,
@@ -908,32 +907,35 @@ class WebsocketPolicyServerAsynchronous:
 
         base_displacement = None
         if self._config.use_base_displacement:
-            # 位移是必需输入：缺失或复用次数用尽时不调用动作模型，不填零
-            should_use, disp_status, disp_use_index = self._base_disp_limiter.decide(
-                snapshot["base_disp_generation"]
-            )
-            if not should_use:
-                now = time.perf_counter()
-                if now >= self._base_disp_next_skip_log:
-                    module_logger.warning(
-                        "[BASE_DISP] skip inference: status=%s generation=%s "
-                        "(skipped %s since last log)",
-                        disp_status, snapshot["base_disp_generation"],
-                        self._base_disp_skipped + 1,
-                    )
-                    self._base_disp_next_skip_log = now + 1.0
-                    self._base_disp_skipped = 0
-                else:
-                    self._base_disp_skipped += 1
-                return
-            base_displacement = snapshot["base_displacement"]
-            if self._qfae_log_each_inference:
-                module_logger.info(
-                    "[BASE_DISP] raw[self_dx,self_dy,peer_dx,peer_dy]=%s generation=%s "
-                    "status=%s use=%s/%s",
-                    np.round(base_displacement, 4).tolist(), snapshot["base_disp_generation"],
-                    disp_status, disp_use_index, self._base_disp_limiter.max_uses,
+            # 位移缺失或过期时传None（类似latent），不skip推理
+            base_disp_raw = snapshot["base_displacement"]
+            base_disp_generation = snapshot["base_disp_generation"]
+            if base_disp_raw is not None:
+                should_use, disp_status, disp_use_index = self._base_disp_limiter.decide(
+                    base_disp_generation
                 )
+                if should_use:
+                    base_displacement = base_disp_raw
+                    if self._qfae_log_each_inference:
+                        module_logger.info(
+                            "[BASE_DISP] raw[self_dx,self_dy,peer_dx,peer_dy]=%s generation=%s "
+                            "status=%s use=%s/%s",
+                            np.round(base_displacement, 4).tolist(), base_disp_generation,
+                            disp_status, disp_use_index, self._base_disp_limiter.max_uses,
+                        )
+                else:
+                    # 有数据但过期/用尽，传None给模型
+                    if self._qfae_log_each_inference:
+                        module_logger.info(
+                            "[BASE_DISP] skip stale/exhausted: status=%s generation=%s",
+                            disp_status, base_disp_generation,
+                        )
+            else:
+                # 首次等待peer数据时偶尔打印（避免刷屏）
+                now = time.perf_counter()
+                if now >= self._base_disp_next_wait_log:
+                    module_logger.info("[BASE_DISP] waiting for peer displacement")
+                    self._base_disp_next_wait_log = now + 2.0
 
         obs_dict = {
             "state": obs_state.reshape(-1),

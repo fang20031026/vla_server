@@ -1430,36 +1430,33 @@ class Pi05ShareVisionModel(PreTrainedModel):
         # 不能放语言之后（AR loss的尾部切片会错位）
         # 不能放suffix（每步重算且不进KV cache）
         if getattr(self.config, "base_displacement_enabled", False):
-            if base_displacement is None:
-                raise ValueError(
-                    "base_displacement input is required when "
-                    "config.base_displacement_enabled=True"
-                )
+            if base_displacement is not None:
+                # 有位移时添加4个token
+                displacement_emb = self.base_displacement_embedding(base_displacement)
 
-            displacement_emb = self.base_displacement_embedding(base_displacement)
+                # dtype对齐到已有embedding
+                if embs:
+                    displacement_emb = displacement_emb.to(dtype=embs[0].dtype)
 
-            # dtype对齐到已有embedding
-            if embs:
-                displacement_emb = displacement_emb.to(dtype=embs[0].dtype)
+                # batch size校验
+                if displacement_emb.shape[0] != lang_tokens.shape[0]:
+                    raise ValueError(
+                        f"base_displacement batch size {displacement_emb.shape[0]} != "
+                        f"lang_tokens batch size {lang_tokens.shape[0]}"
+                    )
 
-            # batch size校验
-            if displacement_emb.shape[0] != lang_tokens.shape[0]:
-                raise ValueError(
-                    f"base_displacement batch size {displacement_emb.shape[0]} != "
-                    f"lang_tokens batch size {lang_tokens.shape[0]}"
-                )
+                embs.append(displacement_emb)
 
-            embs.append(displacement_emb)
+                # pad_mask: 4个token全部有效
+                pad_masks.append(torch.ones(
+                    displacement_emb.shape[:2],
+                    device=displacement_emb.device,
+                    dtype=torch.bool,
+                ))
 
-            # pad_mask: 4个token全部有效
-            pad_masks.append(torch.ones(
-                displacement_emb.shape[:2],
-                device=displacement_emb.device,
-                dtype=torch.bool,
-            ))
-
-            # att_masks: 4个0表示延续当前双向块
-            att_masks += [0] * 4
+                # att_masks: 4个0表示延续当前双向块
+                att_masks += [0] * 4
+            # else: 缺失时不添加这4个token，模型自动退化
 
         elif base_displacement is not None:
             raise ValueError(
