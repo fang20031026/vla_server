@@ -41,6 +41,7 @@ class Args:
     encoder_device: str = "cuda"  # Device for the independent SigLIP+QFAE pipeline
     qfae_num_latents_fallback: int = 48  # Used only if config files do not expose QFAE shape
     qfae_latent_dim_fallback: int = 1152  # Used only if config files do not expose QFAE shape
+    base_disp_max_uses: int = 10  # Maximum reuse count for peer base_displacement (XY meters, raw)
 
 
 def create_policy(args: Args) -> Policy:
@@ -182,6 +183,7 @@ def main(args: Args) -> None:
             qfae_max_uses=args.qfae_max_uses,
             qfae_stats_every=args.qfae_stats_every,
             qfae_log_each_inference=args.qfae_log_each_inference,
+            base_disp_max_uses=args.base_disp_max_uses,
         )
 
     server.serve_forever()

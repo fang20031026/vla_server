@@ -31,6 +31,7 @@ QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-16}"
 # QFAE_NUM_LATENTS="${QFAE_NUM_LATENTS:-160}"
 QFAE_LATENT_DIM="${QFAE_LATENT_DIM:-1152}"
 QFAE_LOG_EACH_INFERENCE="${QFAE_LOG_EACH_INFERENCE:-1}"
+BASE_DISP_MAX_USES="${BASE_DISP_MAX_USES:-10}"
 
 if [[ "$QFAE_LOG_EACH_INFERENCE" == "1" ]]; then
     QFAE_LOG_FLAG="--qfae-log-each-inference"
@@ -64,6 +65,7 @@ echo "Port:           $PORT"
 echo "Denoise steps:  $DENOISE_NUM_STEPS"
 echo "QFAE max uses:  $QFAE_MAX_USES"
 echo "QFAE fallback:  ${QFAE_NUM_LATENTS} x ${QFAE_LATENT_DIM}"
+echo "Base disp uses: $BASE_DISP_MAX_USES"
 echo "=========================================="
 
 cd "$REPO_ROOT"
@@ -85,4 +87,5 @@ PYTHONPATH="$REPO_ROOT:${PYTHONPATH:-}" "$PYTHON_BIN" src/serving/serve_policy.p
     --qfae-num-latents-fallback="${QFAE_NUM_LATENTS}" \
     --qfae-latent-dim-fallback="${QFAE_LATENT_DIM}" \
     --use-qfae-latents \
+    --base-disp-max-uses="${BASE_DISP_MAX_USES}" \
     ${QFAE_LOG_FLAG}

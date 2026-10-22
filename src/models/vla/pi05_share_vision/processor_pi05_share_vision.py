@@ -96,6 +96,8 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
         emit_second_view: bool = False,
         qfae_num_latents: Optional[int] = None,
         qfae_latent_dim: int = 1152,
+        base_displacement_enabled: bool = False,
+        base_displacement_stats: Optional[Dict[str, Any]] = None,
         **kwargs: Any,
     ) -> None:
         # [SV] 两个新字段。放在最前面赋值，因为下面 build_input_transforms()
@@ -104,6 +106,25 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
         self.emit_second_view = bool(emit_second_view)
         self.qfae_num_latents = qfae_num_latents
         self.qfae_latent_dim = int(qfae_latent_dim)
+
+        # Base displacement: stats从checkpoint的processor_config.json加载
+        self.base_displacement_enabled = bool(base_displacement_enabled)
+        self.base_displacement_stats = base_displacement_stats or {}
+        if self.base_displacement_enabled and self.base_displacement_stats:
+            method = self.base_displacement_stats.get("method", "mean_std")
+            if method != "mean_std":
+                raise ValueError(f"Unsupported base_displacement normalization: {method}")
+            self._base_disp_mean = np.array(self.base_displacement_stats["mean"], dtype=np.float32)
+            self._base_disp_std = np.array(self.base_displacement_stats["std"], dtype=np.float32)
+            if self._base_disp_mean.shape != (2,) or self._base_disp_std.shape != (2,):
+                raise ValueError(
+                    f"base_displacement_stats mean/std shape mismatch: "
+                    f"mean={self._base_disp_mean.shape} std={self._base_disp_std.shape}, expected (2,)"
+                )
+            logging.info(
+                "[BaseDisplacement] Processor normalization enabled: mean=%s std=%s",
+                self._base_disp_mean.tolist(), self._base_disp_std.tolist()
+            )
 
         # Phase flag
         self.phase = phase
@@ -183,6 +204,8 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
             "emit_second_view": self.emit_second_view,
             "qfae_num_latents": self.qfae_num_latents,
             "qfae_latent_dim": self.qfae_latent_dim,
+            "base_displacement_enabled": self.base_displacement_enabled,
+            "base_displacement_stats": self.base_displacement_stats,
         }
 
     @property
@@ -193,6 +216,30 @@ class Pi05ShareVisionProcessor(ProcessorMixin, BaseProcessor):
         [推理侧补丁] 支持接收外部 latents 以配合 predict_actions 的分支。
         """
         return self.key_mapping.get("qfae_latents")
+
+    def normalize_base_displacement(self, raw_displacement: np.ndarray) -> np.ndarray:
+        """将4维原始位移(米)归一化为z-score。
+
+        Args:
+            raw_displacement: shape (4,) float32, [self_dx, self_dy, peer_dx, peer_dy], 单位米
+
+        Returns:
+            normalized: shape (4,) float32, z-score归一化后
+        """
+        if not self.base_displacement_enabled:
+            raise RuntimeError("base_displacement_enabled=False，不能调用normalize_base_displacement")
+        raw = np.asarray(raw_displacement, dtype=np.float32).reshape(-1)
+        if raw.shape != (4,):
+            raise ValueError(f"raw_displacement shape {raw.shape} != (4,)")
+        if not np.all(np.isfinite(raw)):
+            raise ValueError(f"raw_displacement包含非有限值: {raw}")
+
+        # 4维输入: [self_dx, self_dy, peer_dx, peer_dy]
+        # stats只有2维: mean/std for [dx, dy]，self和peer共享统计
+        # 归一化公式: normalized = (raw - mean) / std，对每个维度独立
+        self_norm = (raw[:2] - self._base_disp_mean) / self._base_disp_std
+        peer_norm = (raw[2:] - self._base_disp_mean) / self._base_disp_std
+        return np.concatenate([self_norm, peer_norm]).astype(np.float32)
 
     def _qfae_latent_shape(self) -> tuple[int, int]:
         num_latents = self.qfae_num_latents

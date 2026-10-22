@@ -68,6 +68,8 @@ class BufferConfig:
     qfae_latents_size: tuple[int, ...] = (QFAE_NUM_LATENTS, QFAE_LATENT_DIM)
     # Sender mode: output qfae_latents back to client (A 侧编码后回传)
     output_qfae_latents: bool = False
+    # Base displacement: 4D raw meters [self_dx, self_dy, peer_dx, peer_dy]
+    use_base_displacement: bool = False
 
 
 class QfaeLatentUseLimiter:
@@ -217,6 +219,10 @@ class SharedBuffers:
     # across the process boundary.
     qfae_latents_valid: SharedDataBuffer | None = None
     qfae_latents_generation: SharedDataBuffer | None = None
+    # Base displacement (4D raw meters): [self_dx, self_dy, peer_dx, peer_dy]
+    base_displacement: SharedDataBuffer | None = None
+    base_displacement_valid: SharedDataBuffer | None = None
+    base_displacement_generation: SharedDataBuffer | None = None
     # Sender mode: output qfae_latents (A 侧编码后回传给 client)
     output_qfae_latents: SharedDataBuffer | None = None
     output_qfae_latents_valid: SharedDataBuffer | None = None
@@ -246,6 +252,11 @@ class SharedBuffers:
             buffers.qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
             buffers.qfae_latents_valid = SharedDataBuffer((1,), np.uint8)
             buffers.qfae_latents_generation = SharedDataBuffer((1,), np.uint64)
+        # Base displacement (4D raw meters from client)
+        if config.use_base_displacement:
+            buffers.base_displacement = SharedDataBuffer((4,), np.float32)
+            buffers.base_displacement_valid = SharedDataBuffer((1,), np.uint8)
+            buffers.base_displacement_generation = SharedDataBuffer((1,), np.uint64)
         # Sender mode: output qfae_latents (A 侧编码后回传给 client)
         if config.output_qfae_latents:
             buffers.output_qfae_latents = SharedDataBuffer(config.qfae_latents_size, np.float32)
@@ -279,6 +290,12 @@ class SharedBuffers:
             self.qfae_latents_valid.close()
         if self.qfae_latents_generation is not None:
             self.qfae_latents_generation.close()
+        if self.base_displacement is not None:
+            self.base_displacement.close()
+        if self.base_displacement_valid is not None:
+            self.base_displacement_valid.close()
+        if self.base_displacement_generation is not None:
+            self.base_displacement_generation.close()
         if self.output_qfae_latents is not None:
             self.output_qfae_latents.close()
         if self.output_qfae_latents_valid is not None:
@@ -513,6 +530,31 @@ class SubAndPubWorker(mp.Process):
                 if generation < 1 or generation > np.iinfo(np.uint64).max:
                     raise ValueError(f"Invalid qfae_latents_generation: {generation}")
 
+        # Validate base_displacement before committing timestamp
+        disp_incoming = None
+        disp_array = None
+        disp_generation = None
+        if self._buffers.base_displacement is not None:
+            disp_incoming = obs.get("base_displacement")
+            if disp_incoming is not None:
+                disp_array = np.asarray(disp_incoming, dtype=np.float32)
+                if disp_array.shape != (4,):
+                    raise ValueError(
+                        f"base_displacement shape {disp_array.shape} != (4,). "
+                        "Client must send [self_dx, self_dy, peer_dx, peer_dy] in meters."
+                    )
+                if not np.all(np.isfinite(disp_array)):
+                    raise ValueError(f"base_displacement contains non-finite values: {disp_array}")
+                raw_disp_gen = obs.get("base_displacement_generation")
+                if not isinstance(raw_disp_gen, (int, np.integer)):
+                    raise ValueError(
+                        "base_displacement_generation must be an integer whenever "
+                        "base_displacement is present"
+                    )
+                disp_generation = int(raw_disp_gen)
+                if disp_generation < 1 or disp_generation > np.iinfo(np.uint64).max:
+                    raise ValueError(f"Invalid base_displacement_generation: {disp_generation}")
+
         with _mp_lock:
             self._buffers.state.write(np.array(obs["state"], dtype=np.float64))
             self._buffers.head.write(
@@ -557,6 +599,17 @@ class SubAndPubWorker(mp.Process):
                     np.array([1 if incoming is not None else 0], dtype=np.uint8)
                 )
 
+            if self._buffers.base_displacement is not None:
+                if disp_incoming is not None:
+                    self._buffers.base_displacement.write(disp_array)
+                    self._buffers.base_displacement_generation.write(
+                        np.array([disp_generation], dtype=np.uint64)
+                    )
+                # 未带位移时不调用动作模型（只编码本机latent给对端）
+                self._buffers.base_displacement_valid.write(
+                    np.array([1 if disp_incoming is not None else 0], dtype=np.uint8)
+                )
+
 
 class WebsocketPolicyServerAsynchronous:
     """Run inference in the main process and communicate via shared memory."""
@@ -574,6 +627,7 @@ class WebsocketPolicyServerAsynchronous:
         qfae_max_uses: int = 2,
         qfae_stats_every: int = 100,
         qfae_log_each_inference: bool = True,
+        base_disp_max_uses: int = 10,
     ) -> None:
         if qfae_stats_every < 0:
             raise ValueError("qfae_stats_every must be >= 0")
@@ -584,6 +638,11 @@ class WebsocketPolicyServerAsynchronous:
         self._visual_encoder = visual_encoder
         self._config.output_qfae_latents = bool(
             output_qfae_latents or visual_encoder is not None
+        )
+        # 位移功能以 checkpoint 的 processor 配置为准；旧 checkpoint 无此字段，保持关闭
+        processor = getattr(policy, "_processor", None)
+        self._config.use_base_displacement = bool(
+            getattr(processor, "base_displacement_enabled", False)
         )
         self._buffers = SharedBuffers.create(self._config)
         self._output_frame_id = 0
@@ -610,6 +669,20 @@ class WebsocketPolicyServerAsynchronous:
                 "QFAE latents relay enabled (output): %s x %s float32 per frame",
                 *self._config.qfae_latents_size,
             )
+
+        if self._config.use_base_displacement:
+            self._base_disp_limiter = QfaeLatentUseLimiter(base_disp_max_uses)
+            self._base_disp_next_skip_log = 0.0
+            self._base_disp_skipped = 0
+            module_logger.info(
+                "Base displacement enabled: input order [self_dx, self_dy, peer_dx, peer_dy] "
+                "(raw meters), mean=%s std=%s, max uses=%s",
+                processor.base_displacement_stats["mean"],
+                processor.base_displacement_stats["std"],
+                base_disp_max_uses,
+            )
+        else:
+            module_logger.info("Base displacement disabled (checkpoint config)")
 
         self._worker = SubAndPubWorker(
             host=host,
@@ -790,6 +863,17 @@ class WebsocketPolicyServerAsynchronous:
                     )
             snapshot["qfae_latents"] = qfae_latents
             snapshot["qfae_generation"] = qfae_generation
+
+            base_displacement = None
+            base_disp_generation = None
+            if self._buffers.base_displacement is not None:
+                if bool(self._buffers.base_displacement_valid.read()[0]):
+                    base_displacement = self._buffers.base_displacement.read()
+                    base_disp_generation = int(
+                        self._buffers.base_displacement_generation.read()[0]
+                    )
+            snapshot["base_displacement"] = base_displacement
+            snapshot["base_disp_generation"] = base_disp_generation
             return snapshot
 
     def _process_inference(self, snapshot: dict[str, Any]) -> None:
@@ -807,6 +891,8 @@ class WebsocketPolicyServerAsynchronous:
         if snapshot["reset"]:
             self._policy.reset()
             self._reset_qfae_tracking()
+            if self._config.use_base_displacement:
+                self._base_disp_limiter.reset()
             module_logger.info("Policy reset for new trajectory")
 
         qfae_latents = snapshot["qfae_latents"]
@@ -819,6 +905,35 @@ class WebsocketPolicyServerAsynchronous:
             )
             if not should_use:
                 qfae_latents = None
+
+        base_displacement = None
+        if self._config.use_base_displacement:
+            # 位移是必需输入：缺失或复用次数用尽时不调用动作模型，不填零
+            should_use, disp_status, disp_use_index = self._base_disp_limiter.decide(
+                snapshot["base_disp_generation"]
+            )
+            if not should_use:
+                now = time.perf_counter()
+                if now >= self._base_disp_next_skip_log:
+                    module_logger.warning(
+                        "[BASE_DISP] skip inference: status=%s generation=%s "
+                        "(skipped %s since last log)",
+                        disp_status, snapshot["base_disp_generation"],
+                        self._base_disp_skipped + 1,
+                    )
+                    self._base_disp_next_skip_log = now + 1.0
+                    self._base_disp_skipped = 0
+                else:
+                    self._base_disp_skipped += 1
+                return
+            base_displacement = snapshot["base_displacement"]
+            if self._qfae_log_each_inference:
+                module_logger.info(
+                    "[BASE_DISP] raw[self_dx,self_dy,peer_dx,peer_dy]=%s generation=%s "
+                    "status=%s use=%s/%s",
+                    np.round(base_displacement, 4).tolist(), snapshot["base_disp_generation"],
+                    disp_status, disp_use_index, self._base_disp_limiter.max_uses,
+                )
 
         obs_dict = {
             "state": obs_state.reshape(-1),
@@ -840,6 +955,8 @@ class WebsocketPolicyServerAsynchronous:
             obs_dict["actual_times_executed"] = actual_times
         if qfae_latents is not None:
             obs_dict["qfae_latents"] = qfae_latents
+        if base_displacement is not None:
+            obs_dict["base_displacement"] = base_displacement
         action = self._policy.infer(obs_dict)
         processor = getattr(self._policy, "_processor", None)
         action_valid_dim = getattr(processor, "action_valid_dim", None)

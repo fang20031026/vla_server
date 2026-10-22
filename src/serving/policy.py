@@ -212,6 +212,9 @@ class Policy(BasePolicy):
         # Extract qfae_latents if present (for pi05_qfae model)
         qfae_latents = obs.pop("qfae_latents", None)
 
+        # Extract base_displacement if present (for fold_quilt displacement checkpoint)
+        base_displacement = obs.pop("base_displacement", None)
+
         obs = (self._processor.input_transforms(obs),)
         batched_inputs = self._processor(obs).data
         batched_inputs["cfg_beta"] = torch.tensor(self._cfg_beta)
@@ -225,6 +228,13 @@ class Policy(BasePolicy):
             if qfae_latents.ndim == 2:
                 qfae_latents = qfae_latents.unsqueeze(0)
             batched_inputs["qfae_latents"] = qfae_latents
+
+        # Add base_displacement to batched_inputs if provided
+        if base_displacement is not None:
+            if not getattr(self._processor, "base_displacement_enabled", False):
+                raise RuntimeError("base_displacement provided but processor.base_displacement_enabled=False")
+            normalized = self._processor.normalize_base_displacement(base_displacement)
+            batched_inputs["base_displacement"] = torch.from_numpy(normalized).float().unsqueeze(0)
 
         batched_inputs = self.move_to_device(batched_inputs)
 
@@ -243,6 +253,9 @@ class Policy(BasePolicy):
 
         # Extract qfae_latents if present (for pi05_qfae model)
         qfae_latents = obs.pop("qfae_latents", None)
+
+        # Extract base_displacement if present
+        base_displacement = obs.pop("base_displacement", None)
 
         current_obs_timestamp = obs.get("obs_timestamp")
 
@@ -281,6 +294,13 @@ class Policy(BasePolicy):
             if qfae_latents.ndim == 2:
                 qfae_latents = qfae_latents.unsqueeze(0)
             batched_inputs["qfae_latents"] = qfae_latents
+
+        # Add base_displacement to batched_inputs if provided
+        if base_displacement is not None:
+            if not getattr(self._processor, "base_displacement_enabled", False):
+                raise RuntimeError("base_displacement provided but processor.base_displacement_enabled=False")
+            normalized = self._processor.normalize_base_displacement(base_displacement)
+            batched_inputs["base_displacement"] = torch.from_numpy(normalized).float().unsqueeze(0)
 
         batched_inputs = self.move_to_device(batched_inputs)
 
