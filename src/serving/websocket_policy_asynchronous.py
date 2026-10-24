@@ -766,7 +766,7 @@ class WebsocketPolicyServerAsynchronous:
                 ),
             }
             try:
-                latents, gpu_ms = self._visual_encoder.encode(images)
+                latents, gpu_ms = _encode_latest_visual(self._visual_encoder, images, snapshot)
                 latents = np.asarray(latents, dtype=np.float32)
                 if latents.shape != expected:
                     raise ValueError(
@@ -832,6 +832,10 @@ class WebsocketPolicyServerAsynchronous:
                 "obs_right": self._buffers.right.read(),
             }
             if not for_action:
+                if getattr(self._visual_encoder, "requires_prompt", False):
+                    snapshot["obs_prompt"] = (
+                        self._buffers.prompt.read() if self._config.use_prompt else None
+                    )
                 return snapshot
 
             snapshot["obs_state"] = self._buffers.state.read()
@@ -986,6 +990,17 @@ class WebsocketPolicyServerAsynchronous:
             self._buffers.output_frame_id.write(
                 np.array([self._output_frame_id], dtype=np.uint64)
             )
+
+
+def _encode_latest_visual(encoder, images, snapshot):
+    """Opt-in language sender dispatch; legacy encoder API is unchanged."""
+    if not getattr(encoder, "requires_prompt", False):
+        return encoder.encode(images)
+    raw = snapshot.get("obs_prompt")
+    if raw is None:
+        raise ValueError("Language-conditioned sender requires a local observation prompt")
+    prompt = bytes(raw).decode("utf-8", errors="strict").split("\0")[0]
+    return encoder.encode(images, prompt=prompt)
 
 
 class DummyPolicy(BasePolicy):
