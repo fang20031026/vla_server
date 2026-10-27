@@ -11,6 +11,7 @@ from src.models.vla.pi05.processor_pi05 import Pi05Processor
 from src.serving.policy import Policy, _DEFAULT_KEY_MAPPING
 from src.serving.stageb_v2_checkpoint import load_receiver, read_config
 from src.serving.stageb_v2_encoder import StageBV2Encoder
+from src.serving.stageb_v2_encoder_multicam import StageBV2EncoderMultiCam
 from src.serving.websocket_policy_asynchronous import BufferConfig, WebsocketPolicyServerAsynchronous
 from src.utils.logging import setup_logging
 
@@ -36,12 +37,26 @@ def create_components(args):
         str(root / "receiver_assets"), phase="eval", key_mapping=_DEFAULT_KEY_MAPPING,
     )
     model = load_receiver(root, config, args.device, args.attn_implementation)
+
+    # Determine if multi-camera or single-camera
+    num_cameras = config["sender_config"].get("visual_compression_num_cameras", 1)
+
+    if num_cameras == 1:
+        # Use original single-camera encoder
+        encoder = StageBV2Encoder(root, processor, args.encoder_device)
+        logging.info("Using single-camera encoder (head only)")
+    else:
+        # Use multi-camera encoder
+        encoder = StageBV2EncoderMultiCam(root, processor, args.encoder_device)
+        logging.info("Using multi-camera encoder with %d cameras: %s",
+                    num_cameras, config["sender_config"]["visual_compression_camera_names"])
+
     policy = Policy(model, processor, denoise_num_steps=args.denoise_num_steps,
         rtc_delay=0, metadata={"dataset_name": args.dataset_name,
                             "model_type": config["model_type"],
-                            "qfae_latents_size": [config["sender_config"]["num_query_tokens"][0],
+                            "qfae_latents_size": [sum(config["sender_config"]["num_query_tokens"]),
                                                    config["sender_config"]["latent_dim"]]})
-    encoder = StageBV2Encoder(root, processor, args.encoder_device)
+
     if args.warm_up:
         encoder.warm_up()
         # Warm the real latent-bearing prefix, without invoking paired training transforms.
@@ -50,6 +65,7 @@ def create_components(args):
             observation[key] = observation.pop(camera)
         observation["qfae_latents"] = torch.zeros(encoder.latent_shape).numpy()
         policy.infer(observation)
+
     logging.info("Loaded v2 receiver and language sender directly from %s; latent shape=%s; action layout=%s",
                  root, encoder.latent_shape, processor.action_valid_dim)
     return policy, encoder

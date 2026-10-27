@@ -13,15 +13,26 @@ def read_config(checkpoint):
     if config.get("model_type") != "pi05_share_vision_v2":
         raise ValueError("The v2 entrypoint requires a pi05_share_vision_v2 checkpoint")
     sender = config["sender_config"]
-    # Initial deployment deliberately covers the audited current-frame head model.
-    if (sender.get("visual_compression_num_cameras") != 1
-            or not isinstance(sender.get("num_query_tokens"), list)
-            or len(sender["num_query_tokens"]) != 1
-            or type(sender["num_query_tokens"][0]) is not int
-            or sender["num_query_tokens"][0] <= 0
-            or sender.get("visual_history_offsets") != [0]
-            or not sender.get("use_language_branch")):
-        raise ValueError("v2 deployment currently requires one head camera, per-camera queries, history [0], and language")
+    # Support both single-camera and multi-camera configurations
+    num_cameras = sender.get("visual_compression_num_cameras", 1)
+    num_query_tokens = sender.get("num_query_tokens")
+
+    if not isinstance(num_query_tokens, list):
+        raise ValueError("num_query_tokens must be a list")
+
+    # Validate num_query_tokens matches num_cameras
+    if len(num_query_tokens) != num_cameras:
+        raise ValueError(f"num_query_tokens length ({len(num_query_tokens)}) must match num_cameras ({num_cameras})")
+
+    if any(type(n) is not int or n <= 0 for n in num_query_tokens):
+        raise ValueError("All num_query_tokens values must be positive integers")
+
+    if sender.get("visual_history_offsets") != [0]:
+        raise ValueError("v2 deployment requires history [0]")
+
+    if not sender.get("use_language_branch"):
+        raise ValueError("v2 deployment requires language branch")
+
     if config.get("prefix_latent_camera_mode") not in ("all", "head"):
         raise ValueError("Unsupported prefix_latent_camera_mode")
     if sender["latent_dim"] != config["receiver_config"]["qfae_latent_dim"]:
