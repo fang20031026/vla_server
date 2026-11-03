@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 # Direct joint-checkpoint loading; existing inference scripts are unchanged.
 set -euo pipefail
-: "${CHECKPOINT_DIR:?Set CHECKPOINT_DIR to a pi05_share_vision_v2 checkpoint-N directory}"
+#==========================  马克笔  ==========================
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_attention_unfrozen/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_attention_frozen_dev/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_mean_unfrozen/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_mean_frozen_dev/checkpoint-40000}"
+
+#==========================  哑铃  ==========================
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/load_dumbel_plates/load_dumbel_plates_stageB_attention_unfrozen/checkpoint-40000}"
+: "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/load_dumbel_plates/dumbel_stageB_onlyright/checkpoint-40000}"
+
+#==========================  盲盒  ==========================
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/box/box_stageB_noprogress/checkpoint-15000}"
+
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"

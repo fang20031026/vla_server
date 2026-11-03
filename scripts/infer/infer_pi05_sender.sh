@@ -15,7 +15,7 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== 模型配置 ====================
 # A 自己的原生 pi05（不是 stage B / joint）
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/bind_box_pi05_sender/checkpoint-6000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_pi05_sender/checkpoint-6000}"
 # joint checkpoint 自动导出的自包含 SigLIP + QFAE 权重
 ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/blind_box_joint/checkpoint-10000/qfae_encoder}"
 ENCODER_DEVICE="${ENCODER_DEVICE:-cuda}"

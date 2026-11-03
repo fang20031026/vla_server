@@ -8,7 +8,19 @@ export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda-12.4}"
 
 # ==================== Model configuration ====================
 
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/build_box/mask_head_interval/checkpoint-40000}"
+# =================== 叠被子+装箱子 ====================
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/fold_quilt/fold_quilt_stageB_allcamera_displacement/checkpoint-40000}"
+# =================== 叠被子+装箱子+关箱子 ====================
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/fold_quilt/fold_quilt_stageB_allcamera_displacement_close_box/checkpoint-40000}"
+
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/refrigerator/twobot_refrigerator_stageB_stereo_stand/checkpoint-40000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/build_box/mask_head_interval/checkpoint-40000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/build_box/checkpoint-40000}"
+
+
+
+
+
 # Camera count and latent shape are resolved from this export's config.json.
 ENCODER_DIR="${ENCODER_DIR:-${CHECKPOINT_DIR}/qfae_encoder}"
 # ENCODER_DIR="${ENCODER_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/load_dumbbel_plates/19/checkpoint-2000/qfae_encoder}"

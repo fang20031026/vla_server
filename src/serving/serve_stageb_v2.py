@@ -38,18 +38,18 @@ def create_components(args):
     )
     model = load_receiver(root, config, args.device, args.attn_implementation)
 
-    # Determine if multi-camera or single-camera
-    num_cameras = config["sender_config"].get("visual_compression_num_cameras", 1)
+    sender_config = config["sender_config"]
+    num_cameras = sender_config.get("visual_compression_num_cameras", 1)
+    camera_names = sender_config.get("visual_compression_camera_names", ["head"])
 
-    if num_cameras == 1:
-        # Use original single-camera encoder
+    # The original single-camera encoder supports only head images.
+    # The configurable encoder also supports a single wrist camera.
+    if num_cameras == 1 and camera_names == ["head"]:
         encoder = StageBV2Encoder(root, processor, args.encoder_device)
-        logging.info("Using single-camera encoder (head only)")
     else:
-        # Use multi-camera encoder
         encoder = StageBV2EncoderMultiCam(root, processor, args.encoder_device)
-        logging.info("Using multi-camera encoder with %d cameras: %s",
-                    num_cameras, config["sender_config"]["visual_compression_camera_names"])
+    logging.info("Using %s with %d cameras: %s",
+                 type(encoder).__name__, num_cameras, camera_names)
 
     policy = Policy(model, processor, denoise_num_steps=args.denoise_num_steps,
         rtc_delay=0, metadata={"dataset_name": args.dataset_name,
