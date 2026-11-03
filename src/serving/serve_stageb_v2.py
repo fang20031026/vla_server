@@ -40,7 +40,16 @@ def create_components(args):
 
     sender_config = config["sender_config"]
     num_cameras = sender_config.get("visual_compression_num_cameras", 1)
-    camera_names = sender_config.get("visual_compression_camera_names", ["head"])
+    # Older single-camera checkpoints stored this field as JSON null. Their
+    # sender contract was the original head-camera encoder.
+    camera_names = sender_config.get("visual_compression_camera_names")
+    if camera_names is None:
+        if num_cameras != 1:
+            raise ValueError(
+                "Checkpoint omits visual_compression_camera_names but declares "
+                f"{num_cameras} cameras"
+            )
+        camera_names = ["head"]
 
     # The original single-camera encoder supports only head images.
     # The configurable encoder also supports a single wrist camera.

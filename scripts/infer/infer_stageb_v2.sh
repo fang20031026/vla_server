@@ -6,10 +6,12 @@ set -euo pipefail
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_attention_frozen_dev/checkpoint-40000}"
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_mean_unfrozen/checkpoint-40000}"
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_mean_frozen_dev/checkpoint-40000}"
+: "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_nocontra/checkpoint-40000}"
+
 
 #==========================  哑铃  ==========================
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/load_dumbel_plates/load_dumbel_plates_stageB_attention_unfrozen/checkpoint-40000}"
-: "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/load_dumbel_plates/dumbel_stageB_onlyright/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/load_dumbel_plates/dumbel_stageB_onlyright/checkpoint-40000}"
 
 #==========================  盲盒  ==========================
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/box/box_stageB_noprogress/checkpoint-15000}"
