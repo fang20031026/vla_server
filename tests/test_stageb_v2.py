@@ -58,18 +58,20 @@ def test_tied_weights_and_learned_projection_are_preserved():
     torch.testing.assert_close(model.qfae_proj.weight, weights["qfae_proj.weight"])
 
 
-@pytest.mark.parametrize("change", [
-    {"visual_history_offsets": [-1, 0]}, {"use_language_branch": False},
-    {"num_query_tokens": 32}, {"visual_compression_num_cameras": 3},
+@pytest.mark.parametrize("change, message", [
+    ({"visual_history_offsets": [-1, 0]}, "history"),
+    ({"use_language_branch": False}, "language branch"),
+    ({"num_query_tokens": 32}, "must be a list"),
+    ({"visual_compression_num_cameras": 3}, "must match num_cameras"),
 ])
-def test_unsupported_contract_fails_before_loading_weights(tmp_path, change):
+def test_unsupported_contract_fails_before_loading_weights(tmp_path, change, message):
     loader = load_file("stageb_v2_checkpoint")
     sender = dict(visual_compression_num_cameras=1, num_query_tokens=[32],
                   visual_history_offsets=[0], use_language_branch=True, latent_dim=1152)
     sender.update(change)
     (tmp_path / "config.json").write_text(json.dumps(dict(model_type="pi05_share_vision_v2",
         sender_config=sender, receiver_config={"qfae_latent_dim": 1152}, prefix_latent_camera_mode="all")))
-    with pytest.raises(ValueError, match="currently requires"):
+    with pytest.raises(ValueError, match=message):
         loader.read_config(tmp_path)
 
 

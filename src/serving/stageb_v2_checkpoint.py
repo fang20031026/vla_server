@@ -7,6 +7,16 @@ from pathlib import Path
 from safetensors import safe_open
 
 
+def is_raw_sender(config):
+    sender = config["sender_config"]
+    raw = config.get("use_raw_sender", sender.get("use_raw_siglip", False))
+    if type(raw) is not bool:
+        raise ValueError("use_raw_sender must be a boolean")
+    if "use_raw_siglip" in sender and sender["use_raw_siglip"] != raw:
+        raise ValueError("use_raw_sender and use_raw_siglip disagree")
+    return raw
+
+
 def read_config(checkpoint):
     root = Path(checkpoint).expanduser().resolve()
     config = json.loads((root / "config.json").read_text())
@@ -16,6 +26,23 @@ def read_config(checkpoint):
     # Support both single-camera and multi-camera configurations
     num_cameras = sender.get("visual_compression_num_cameras", 1)
     num_query_tokens = sender.get("num_query_tokens")
+
+    raw = is_raw_sender(config)
+    if raw:
+        if num_cameras != 1 or sender.get("visual_compression_camera_names") != ["head"]:
+            raise ValueError("Raw v2 deployment requires a single head camera")
+        if sender.get("use_language_branch", False):
+            raise ValueError("Raw v2 deployment does not use a language branch")
+        feature_slice = sender.get("visual_compression_remove_image_padding")
+        if feature_slice is not None and (
+            not isinstance(feature_slice, list) or len(feature_slice) != 2
+            or any(type(n) is not int for n in feature_slice)
+            or not 0 <= feature_slice[0] < feature_slice[1]
+        ):
+            raise ValueError("Raw token slice must be [start, end] with 0 <= start < end")
+        # Keep the checkpoint config intact; these counts are only for validation.
+        if type(num_query_tokens) is int:
+            num_query_tokens = [num_query_tokens]
 
     if not isinstance(num_query_tokens, list):
         raise ValueError("num_query_tokens must be a list")
@@ -30,7 +57,7 @@ def read_config(checkpoint):
     if sender.get("visual_history_offsets") != [0]:
         raise ValueError("v2 deployment requires history [0]")
 
-    if not sender.get("use_language_branch"):
+    if not raw and not sender.get("use_language_branch"):
         raise ValueError("v2 deployment requires language branch")
 
     if config.get("prefix_latent_camera_mode") not in ("all", "head"):
