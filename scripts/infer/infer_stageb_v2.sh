@@ -6,7 +6,10 @@ set -euo pipefail
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_attention_frozen_dev/checkpoint-40000}"
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_mean_unfrozen/checkpoint-40000}"
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_mean_frozen_dev/checkpoint-40000}"
-: "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_nocontra/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_nocontra/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_nopredict/checkpoint-40000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/marker/marker_stageB_16/checkpoint-40000}"
+
 
 
 #==========================  哑铃  ==========================
@@ -15,6 +18,9 @@ set -euo pipefail
 
 #==========================  盲盒  ==========================
 # : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/box/box_stageB_noprogress/checkpoint-15000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/box/box_stageB_allcamera/checkpoint-10000}"
+# : "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/box/pi05/box_stageB_allcamera_fix/checkpoint-8000}"
+: "${CHECKPOINT_DIR:=/mnt/nfs_share/temp-data/frank_data/ckpt/multibot_v2/box/box_noprogress_1104/checkpoint-6000}"
 
 export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
