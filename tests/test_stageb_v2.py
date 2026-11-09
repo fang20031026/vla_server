@@ -60,7 +60,7 @@ def test_tied_weights_and_learned_projection_are_preserved():
 
 @pytest.mark.parametrize("change, message", [
     ({"visual_history_offsets": [-1, 0]}, "history"),
-    ({"use_language_branch": False}, "language branch"),
+    ({"use_language_branch": "yes"}, "use_language_branch must be a boolean"),
     ({"num_query_tokens": 32}, "must be a list"),
     ({"visual_compression_num_cameras": 3}, "must match num_cameras"),
 ])
@@ -73,6 +73,39 @@ def test_unsupported_contract_fails_before_loading_weights(tmp_path, change, mes
         sender_config=sender, receiver_config={"qfae_latent_dim": 1152}, prefix_latent_camera_mode="all")))
     with pytest.raises(ValueError, match=message):
         loader.read_config(tmp_path)
+
+
+def _write_sender_weights(root, keys):
+    save_file({k: torch.zeros(1) for k in keys}, root / "model.safetensors")
+
+
+@pytest.mark.parametrize("declared, keys, text_dir", [
+    (True, ["sender.text_encoder.text_model.w", "sender.encoders.0.language_proj.weight"], True),
+    (False, ["sender.encoders.0.input_proj.weight", "sender.siglip_teacher.model.w"], False),
+])
+def test_language_branch_follows_checkpoint(tmp_path, declared, keys, text_dir):
+    loader = load_file("stageb_v2_checkpoint")
+    _write_sender_weights(tmp_path, keys)
+    if text_dir:
+        (tmp_path / "sender_text").mkdir()
+    config = {"sender_config": {"use_language_branch": declared}}
+    assert loader.uses_language(tmp_path, config) is declared
+
+
+@pytest.mark.parametrize("declared, keys, text_dir, message", [
+    (True, ["sender.encoders.0.input_proj.weight"], True, "disagrees with checkpoint weights"),
+    (False, ["sender.text_encoder.text_model.w", "sender.encoders.0.language_proj.weight"], False,
+     "disagrees with checkpoint weights"),
+    (True, ["sender.text_encoder.text_model.w", "sender.encoders.0.language_proj.weight"], False,
+     "missing sender_text"),
+])
+def test_language_branch_mismatch_fails(tmp_path, declared, keys, text_dir, message):
+    loader = load_file("stageb_v2_checkpoint")
+    _write_sender_weights(tmp_path, keys)
+    if text_dir:
+        (tmp_path / "sender_text").mkdir()
+    with pytest.raises(ValueError, match=message):
+        loader.uses_language(tmp_path, {"sender_config": {"use_language_branch": declared}})
 
 
 def test_legacy_encoder_keeps_original_signature():

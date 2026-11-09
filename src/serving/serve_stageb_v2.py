@@ -38,7 +38,8 @@ def create_components(args):
     model = load_receiver(root, config, args.device, args.attn_implementation)
 
     encoder = create_sender(root, processor, args.encoder_device)
-    logging.info("Using %s with cameras: %s", type(encoder).__name__, encoder.required_cameras)
+    logging.info("Using %s with cameras: %s; sender language branch: %s", type(encoder).__name__,
+                 encoder.required_cameras, "on" if encoder.requires_prompt else "off")
 
     policy = Policy(model, processor, denoise_num_steps=args.denoise_num_steps,
         rtc_delay=0, metadata={"dataset_name": args.dataset_name,

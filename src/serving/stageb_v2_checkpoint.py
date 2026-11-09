@@ -57,14 +57,37 @@ def read_config(checkpoint):
     if sender.get("visual_history_offsets") != [0]:
         raise ValueError("v2 deployment requires history [0]")
 
-    if not raw and not sender.get("use_language_branch"):
-        raise ValueError("v2 deployment requires language branch")
+    if type(sender.get("use_language_branch", False)) is not bool:
+        raise ValueError("use_language_branch must be a boolean")
 
     if config.get("prefix_latent_camera_mode") not in ("all", "head"):
         raise ValueError("Unsupported prefix_latent_camera_mode")
     if sender["latent_dim"] != config["receiver_config"]["qfae_latent_dim"]:
         raise ValueError("Sender and receiver latent dimensions disagree")
     return root, config
+
+
+def checkpoint_keys(checkpoint):
+    root = Path(checkpoint)
+    index = root / "model.safetensors.index.json"
+    if index.is_file():
+        return set(json.loads(index.read_text())["weight_map"])
+    with safe_open(root / "model.safetensors", framework="pt", device="cpu") as handle:
+        return set(handle.keys())
+
+
+def uses_language(checkpoint, config):
+    """Language conditioning follows the config, verified against saved weights."""
+    declared = config["sender_config"].get("use_language_branch", False)
+    keys = checkpoint_keys(checkpoint)
+    has_text = any(k.startswith("sender.text_encoder.text_model.") for k in keys)
+    has_proj = any(k.startswith("sender.encoders.") and ".language_proj." in k for k in keys)
+    if declared != has_text or declared != has_proj:
+        raise ValueError(f"use_language_branch={declared} disagrees with checkpoint weights "
+                         f"(text_encoder={has_text}, language_proj={has_proj})")
+    if declared and not (Path(checkpoint) / "sender_text").is_dir():
+        raise ValueError("Language-conditioned checkpoint is missing sender_text")
+    return declared
 
 
 def load_component(checkpoint, prefix):

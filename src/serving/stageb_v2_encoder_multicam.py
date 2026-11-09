@@ -1,4 +1,4 @@
-"""Multi-camera language-conditioned sender for Stage-B v2 inference."""
+"""Multi-camera sender for Stage-B v2 inference, language-conditioned when the checkpoint has a language branch."""
 from __future__ import annotations
 
 import json
@@ -9,17 +9,18 @@ import torch
 from accelerate import init_empty_weights
 from transformers import AutoTokenizer, PaliGemmaConfig, SiglipTextConfig, SiglipTextModel, SiglipVisionModel
 
-from src.serving.stageb_v2_checkpoint import assign_weights, load_component, read_config
+from src.serving.stageb_v2_checkpoint import assign_weights, load_component, read_config, uses_language
 from src.serving.stageb_v2_layers import QueryEncoder
 
 
 class StageBV2EncoderMultiCam:
     """Multi-camera encoder supporting 1-3 cameras (head, left_wrist, right_wrist)."""
-    requires_prompt = True
 
     def __init__(self, checkpoint, processor, device="cuda"):
         root, config = read_config(checkpoint)
         cfg = SimpleNamespace(**config["sender_config"])
+        # Vision-only senders never read the prompt; the dispatcher keys off this.
+        self.requires_prompt = uses_language(root, config)
         self.device = torch.device(device)
         if self.device.type != "cuda":
             raise ValueError("The independent v2 sender requires a CUDA device")
@@ -49,25 +50,30 @@ class StageBV2EncoderMultiCam:
         vision.projection_dim = cfg.vision_projection_dim
         vision.projector_hidden_act = "gelu_fast"
 
-        # Text model configuration
-        text_path = root / "sender_text"
-        text_config = SiglipTextConfig.from_pretrained(text_path, local_files_only=True)
-        self.tokenizer = AutoTokenizer.from_pretrained(text_path, local_files_only=True)
-        self.max_length = text_config.max_position_embeddings
+        # Text model configuration (language branch only)
+        language_dim = None
+        if self.requires_prompt:
+            text_path = root / "sender_text"
+            text_config = SiglipTextConfig.from_pretrained(text_path, local_files_only=True)
+            self.tokenizer = AutoTokenizer.from_pretrained(text_path, local_files_only=True)
+            self.max_length = text_config.max_position_embeddings
+            language_dim = text_config.hidden_size
 
         # Initialize models
         with init_empty_weights():
             self.vision_tower = SiglipVisionModel(vision)
-            self.text_model = SiglipTextModel(text_config).text_model
+            if self.requires_prompt:
+                self.text_model = SiglipTextModel(text_config).text_model
             # Create one encoder per camera
             self.encoders = torch.nn.ModuleList([
-                QueryEncoder(vision.hidden_size, num_tokens, cfg, text_config.hidden_size)
+                QueryEncoder(vision.hidden_size, num_tokens, cfg, language_dim)
                 for num_tokens in self.num_query_tokens
             ])
 
         # Load weights
         assign_weights(self.vision_tower, load_component(root, "sender.feature_extractor.vit.")).to(self.device)
-        assign_weights(self.text_model, load_component(root, "sender.text_encoder.text_model.")).to(self.device)
+        if self.requires_prompt:
+            assign_weights(self.text_model, load_component(root, "sender.text_encoder.text_model.")).to(self.device)
 
         for idx, encoder in enumerate(self.encoders):
             prefix = f"sender.encoders.{idx}."
@@ -114,7 +120,7 @@ class StageBV2EncoderMultiCam:
         return self._cached_text
 
     @torch.inference_mode()
-    def encode(self, images, prompt):
+    def encode(self, images, prompt=None):
         # Validate all required cameras are present
         for camera in self.camera_names:
             key = self._camera_keys[camera]
@@ -143,7 +149,7 @@ class StageBV2EncoderMultiCam:
             start.record(self._stream)
 
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                text, text_mask = self._text_features(prompt)
+                text, text_mask = self._text_features(prompt) if self.requires_prompt else (None, None)
                 dtype = self.vision_tower.vision_model.embeddings.patch_embedding.weight.dtype
 
                 # Encode each camera
@@ -181,5 +187,5 @@ class StageBV2EncoderMultiCam:
         images = {self._camera_keys[cam]: np.zeros((3, size, size), dtype=np.float32)
                  for cam in self.camera_names}
         for _ in range(iterations):
-            self.encode(images, "Warm up")
+            self.encode(images, "Warm up" if self.requires_prompt else None)
         self.clear_prompt_cache()

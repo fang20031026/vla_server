@@ -1,4 +1,4 @@
-"""Current-frame, language-conditioned sender; no Stage-A training heads."""
+"""Current-frame sender, language-conditioned when the checkpoint has a language branch."""
 from __future__ import annotations
 
 import json
@@ -10,16 +10,16 @@ from accelerate import init_empty_weights
 from transformers import AutoTokenizer, PaliGemmaConfig, SiglipTextConfig, SiglipTextModel, SiglipVisionModel
 
 from src.serving.qfae_encoder_config import QfaeEncoderLayout
-from src.serving.stageb_v2_checkpoint import assign_weights, load_component, read_config
+from src.serving.stageb_v2_checkpoint import assign_weights, load_component, read_config, uses_language
 from src.serving.stageb_v2_layers import QueryEncoder
 
 
 class StageBV2Encoder:
-    requires_prompt = True
-
     def __init__(self, checkpoint, processor, device="cuda"):
         root, config = read_config(checkpoint)
         cfg = SimpleNamespace(**config["sender_config"])
+        # Vision-only senders never read the prompt; the dispatcher keys off this.
+        self.requires_prompt = uses_language(root, config)
         self.device = torch.device(device)
         if self.device.type != "cuda":
             raise ValueError("The independent v2 sender requires a CUDA device")
@@ -33,19 +33,22 @@ class StageBV2Encoder:
         vision.intermediate_size = cfg.vision_intermediate_size
         vision.projection_dim = cfg.vision_projection_dim
         vision.projector_hidden_act = "gelu_fast"
-        text_path = root / "sender_text"
-        text_config = SiglipTextConfig.from_pretrained(text_path, local_files_only=True)
-        self.tokenizer = AutoTokenizer.from_pretrained(text_path, local_files_only=True)
-        self.max_length = text_config.max_position_embeddings
+        language_dim = None
+        if self.requires_prompt:
+            text_path = root / "sender_text"
+            text_config = SiglipTextConfig.from_pretrained(text_path, local_files_only=True)
+            self.tokenizer = AutoTokenizer.from_pretrained(text_path, local_files_only=True)
+            self.max_length = text_config.max_position_embeddings
+            language_dim = text_config.hidden_size
         with init_empty_weights():
             self.vision_tower = SiglipVisionModel(vision)
-            self.text_model = SiglipTextModel(text_config).text_model
-            self.encoder = QueryEncoder(vision.hidden_size, cfg.num_query_tokens[0], cfg, text_config.hidden_size)
-        for model, prefix in (
-            (self.vision_tower, "sender.feature_extractor.vit."),
-            (self.text_model, "sender.text_encoder.text_model."),
-            (self.encoder, "sender.encoders.0."),
-        ):
+            self.encoder = QueryEncoder(vision.hidden_size, cfg.num_query_tokens[0], cfg, language_dim)
+            components = [(self.vision_tower, "sender.feature_extractor.vit."),
+                          (self.encoder, "sender.encoders.0.")]
+            if self.requires_prompt:
+                self.text_model = SiglipTextModel(text_config).text_model
+                components.append((self.text_model, "sender.text_encoder.text_model."))
+        for model, prefix in components:
             assign_weights(model, load_component(root, prefix)).to(self.device)
         sender_processor = json.loads((root / "sender_assets/processor/processor_config.json").read_text())
         if list(sender_processor["key_mapping"]["images"]) != ["head"]:
@@ -79,7 +82,7 @@ class StageBV2Encoder:
         return self._cached_text
 
     @torch.inference_mode()
-    def encode(self, images, prompt):
+    def encode(self, images, prompt=None):
         sample = self._image_transform({self._head_key: images[self._head_key]})
         image = sample[self._head_key].unsqueeze(0).to(self.device)
         if not torch.isfinite(image).all():
@@ -91,7 +94,7 @@ class StageBV2Encoder:
             self._stream.wait_stream(caller_stream)
             start.record(self._stream)
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                text, text_mask = self._text_features(prompt)
+                text, text_mask = self._text_features(prompt) if self.requires_prompt else (None, None)
                 dtype = self.vision_tower.vision_model.embeddings.patch_embedding.weight.dtype
                 features = self.vision_tower(pixel_values=image.to(dtype=dtype)).last_hidden_state
                 if self.feature_slice is not None:
@@ -111,5 +114,5 @@ class StageBV2Encoder:
         size = self.vision_tower.config.image_size
         images = {self._head_key: np.zeros((3, size, size), dtype=np.float32)}
         for _ in range(iterations):
-            self.encode(images, "Warm up")
+            self.encode(images, "Warm up" if self.requires_prompt else None)
         self.clear_prompt_cache()
