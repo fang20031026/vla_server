@@ -394,14 +394,7 @@ def _load_lora_model(
     ensure_model_registered(base_model_path)
     module_logger.info("Loading base model from: %s", base_model_path)
 
-    base_model = AutoModel.from_pretrained(
-        str(base_model_path),
-        trust_remote_code=True,
-        attn_implementation=attn_implementation,
-        torch_dtype=torch_dtype,
-        local_files_only=True,
-        device_map="auto",
-    )
+    base_model = _load_full_model(base_model_path, attn_implementation, torch_dtype)
 
     module_logger.info("Loading LoRA adapter from: %s", checkpoint_path)
     model = PeftModel.from_pretrained(base_model, checkpoint_path, is_trainable=False)
@@ -416,8 +409,21 @@ def _load_full_model(
     torch_dtype: str,
 ) -> AutoModel:
     """Load a regular full model checkpoint."""
+    from transformers import AutoConfig
+
+    config = AutoConfig.from_pretrained(
+        checkpoint_dir, trust_remote_code=True, local_files_only=True
+    )
+    # Pi models read this public field instead of HF's _attn_implementation.
+    # Override the checkpoint value before constructing the vision tower.
+    for name in ("paligemma_config", "action_expert_config"):
+        sub_config = getattr(config, name, None)
+        if sub_config is not None and hasattr(sub_config, "attn_implementation"):
+            sub_config.attn_implementation = attn_implementation
+
     return AutoModel.from_pretrained(
         checkpoint_dir,
+        config=config,
         trust_remote_code=True,
         attn_implementation=attn_implementation,
         torch_dtype=torch_dtype,
