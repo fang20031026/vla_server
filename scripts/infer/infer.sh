@@ -53,8 +53,12 @@ conda_activate_env
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/toast_bread_20261115_070015_117378cf/checkpoint-50000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/Put_pen_in_holder_20261117_032606_c579de7e/checkpoint-50000}"
 # CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/bake_in_ven_20261117_033412_bcde8e93/checkpoint-40000}"
-CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/frige_test_20261117_080332_1027a1fa/checkpoint-10000}"
-
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/pnp_20261118_034052_ec39939f_clone_20261118_034129_9dd3d491/checkpoint-10000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/put_eggs_in_bowl_20261117_031946_921570ad/checkpoint-30000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/fridge_test2_20261119_074904_d0408dcd/checkpoint-30000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/wipe_table_20261125_083946_20261125_084240_8b95e2d0/checkpoint-25000}"
+# CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/bread_maker_move_20261125_025513_443ebe74/checkpoint-60000}"
+CHECKPOINT_DIR="${CHECKPOINT_DIR:-/mnt/nfs_share/temp-data/frank_data/ckpt/lumo3/ice_latte_20261126_031102_5856e33f/checkpoint-40000}"
 
 
 
